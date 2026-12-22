@@ -2,11 +2,41 @@
 
 Two cats fight over the warmest spot on a car. A third cat gets there first.
 
-Open **gallery.html** after extracting the entire folder. It works offline. The 11 PNGs are concept art. This repository starts with a design brief, skills, and a tested combat rules prototype. It contains no playable renderer, rigged models or recorded audio.
+This branch is the first playable encounter: Mango (orange tabby, gold chain) against Cash (black tuxedo) on a dented sedan outside the Marlin Deli. It's a portrait game for one thumb. Watch Cash's mouth: when the gum chewing stops, a paw is coming.
 
-## Start here
+## Play it
 
-Open this folder in Claude Code with Node 24 available. Paste the following.
+Needs Node 24.
+
+    npm install
+    npm run dev          # http://localhost:5173 (on a desktop the game sits in a centred portrait column)
+    npm run dev:phone    # serves on your LAN; open the printed Network address on a phone
+
+| Action | Touch | Keyboard |
+| --- | --- | --- |
+| Start, rematch | tap | Space or Enter |
+| Growl while Cash chews (hold 400 ms to bank a charge) | press and hold | hold Space |
+| Dodge when Cash goes silent and lifts a shoulder | swipe left | Left arrow or A |
+| Counter after a dodge (two taps within 600 ms) | tap, tap | Space, Space |
+| Finisher after a charged double counter | hold, release inside the ring (300–650 ms) | hold and release Space |
+| Mute / pause | SOUND button / app switch | M / P or Esc |
+
+The corner buttons show and switch the current setting: SOUND / MUTED, MOTION / REDUCED (reduced motion) and RIGHTY / LEFTY (lefty mirrors the dodge swipe to the right).
+
+Checks: `node --test` (rules, sim, gestures, audio scheduling) and `npm run typecheck`.
+
+Inspection pages while `npm run dev` runs:
+- `/lab/anim.html`: the fight acting, with a deterministic `__lab.runTo(ms)`.
+- `/lab/set.html`: the street set.
+- `/?capture=1&plan=attract&seed=7`: a seekable capture mode used by `tools/review-pack.mjs` (stills, concept comparisons and a recording with sound).
+
+How it is built: [docs/DESIGN.md](docs/DESIGN.md) (rules, input, timing) and [docs/CUES.md](docs/CUES.md) (sound). The 3D assets are made by headless Blender scripts in `assets-src/`, and every imported texture is listed with its source and licence in `assets-src/textures/PROVENANCE.md`.
+
+## Concept art
+
+Open **gallery.html**; it works offline. The 11 PNGs in `art/` are generated concept stills. They are the visual target, not game assets.
+
+## Original brief
 
 > Read CLAUDE.md, GAME.md and art 01–07. Run node --test. Build the first playable Marlin Deli duel locally using the provided combat rules. Apply the acting and game-feel skills. Show me a running portrait game with one opponent, an expressive chewing tell, a dodge, counter, finisher and replay. Review it with phone-playtest and report what still differs from the artwork. Keep the roster, map and bosses for later. Follow CLOUD.md for GitHub checkpoints. No live deployment.
 
