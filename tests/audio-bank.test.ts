@@ -65,11 +65,11 @@ describe('voice bank manifest', () => {
     }
   })
 
-  test('syllable takes are long enough for the longest beat the tell can chop at their rate', () => {
-    // durMs clamps at 450 ms; Cash's hottest rate is about +1.8 st, his articulation glides around it
-    for (const g of ['cash.la', 'cash.la.hot', 'cash.wu', 'cash.wu.hot']) {
-      for (const i of groupClips(g)) assert.ok(BANK.clips[i]!.dur >= 0.44, `${BANK.clips[i]!.id} ${BANK.clips[i]!.dur}`)
-    }
+  test('syllable takes are long enough for their beats', () => {
+    // a la also holds the beat the tell chops (durMs clamps at 450 ms); a wu plays an uncut beat (at most
+    // 260 ms) end-aligned, up to about +2.4 st with the articulation glide
+    for (const g of ['cash.la', 'cash.la.hot']) for (const i of groupClips(g)) assert.ok(BANK.clips[i]!.dur >= 0.44, `${BANK.clips[i]!.id} ${BANK.clips[i]!.dur}`)
+    for (const g of ['cash.wu', 'cash.wu.hot']) for (const i of groupClips(g)) assert.ok(BANK.clips[i]!.dur >= 0.26 * 1.15, `${BANK.clips[i]!.id} ${BANK.clips[i]!.dur}`)
     // Mango's taunt beats are at most 290 ms
     for (const g of ['mango.la', 'mango.wu']) for (const i of groupClips(g)) assert.ok(BANK.clips[i]!.dur >= 0.3)
   })

@@ -33,6 +33,8 @@ export interface ClipPlay {
   pan?: number
   /** Lowpass cutoff (Hz), constant or a glide [start, end] (exponential); none when omitted. */
   lp?: number | readonly [number, number]
+  /** The onset: gain starts at `bite` (× gain) and eases to 1 by 60 ms (a yowl opens slower than a chew). */
+  bite?: number
   /** The voice closing: gain falls to `tail` (× gain) over the last `tailFrac` of the play. */
   tail?: number
   tailFrac?: number
@@ -82,7 +84,10 @@ export function playClip(s: SynthCtx, b: SampleBank, p: ClipPlay): ClipVoice {
   const fi = Math.min(p.fadeIn ?? 0.002, wall / 2)
   const fo = Math.min(p.fadeOut ?? 0.006, wall / 2)
   gn.gain.setValueAtTime(0, p.at)
-  gn.gain.linearRampToValueAtTime(level, p.at + fi)
+  if (p.bite !== undefined && wall > 0.09) {
+    gn.gain.linearRampToValueAtTime(level * p.bite, p.at + fi)
+    gn.gain.linearRampToValueAtTime(level, p.at + 0.06)
+  } else gn.gain.linearRampToValueAtTime(level, p.at + fi)
   if (p.tail !== undefined) {
     const tf = clamp(p.tailFrac ?? 0.4, 0, 1)
     gn.gain.setValueAtTime(level, p.at + Math.max(fi, wall * (1 - tf)))
@@ -163,16 +168,17 @@ interface Voice {
   /** Semitones per unit of intensity (around 0.5) and per semitone of the pattern's pitch. */
   perIntensity: number
   perPitch: number
-  /** Level (dB) at intensity 0 and 1. */
+  /** Level (dB) at intensity 0 and 1, and the wu's extra (its closing takes some of its body). */
   db: readonly [number, number]
+  wuDb: number
   /** Lowpass (Hz) at intensity 0 and 1 (log interpolated). */
   lp: readonly [number, number]
 }
 
 /** Cash: the big tom, low and rough (yowls pitched to ~330 Hz). Mango: younger, higher (~520 Hz). */
 export const LAWU_VOICES: Readonly<Record<Who, Voice>> = {
-  cash: { la: 'cash.la', wu: 'cash.wu', hot: 0.62, pan: 0.22, perIntensity: 1.6, perPitch: 0.5, db: [-1.6, 4.9], lp: [3200, 12000] },
-  mango: { la: 'mango.la', wu: 'mango.wu', hot: null, pan: -0.22, perIntensity: 1.0, perPitch: 0.5, db: [-0.3, 3.7], lp: [4000, 12000] },
+  cash: { la: 'cash.la', wu: 'cash.wu', hot: 0.62, pan: 0.22, perIntensity: 1.6, perPitch: 0.5, db: [-1.6, 4.9], wuDb: 1.5, lp: [3200, 12000] },
+  mango: { la: 'mango.la', wu: 'mango.wu', hot: null, pan: -0.22, perIntensity: 1.0, perPitch: 0.5, db: [-1.3, 2.7], wuDb: 1, lp: [4000, 12000] },
 }
 
 /**
@@ -181,9 +187,12 @@ export const LAWU_VOICES: Readonly<Record<Who, Voice>> = {
  */
 export const ARTIC = {
   la: { semis: [-0.8, 0.9], lp: [0.55, 1], tail: 1, tailFrac: 0 },
-  wu: { semis: [0.6, -2.6], lp: [1, 0.4], tail: 0.45, tailFrac: 0.45 },
+  wu: { semis: [0.6, -2.6], lp: [1, 0.4], tail: 0.55, tailFrac: 0.45 },
   hold: { semis: [-0.4, 0.5], lp: [0.7, 1], tail: 1, tailFrac: 0 },
 } as const
+
+/** How much harder a syllable that opens on its onset starts (× its level, easing to 1 by 60 ms). */
+export const LA_BITE = 1.5
 
 export interface SyllableOut extends SynthOut {
   /** When the syllable's voice closes (ctx s): where the gum smack belongs. */
@@ -227,7 +236,7 @@ export function sampledSyllable(who: Who, s: SynthCtx, p: Readonly<SyllableSpec>
   const r0 = rate * st(g.semis[0])
   const r1 = rate * st(g.semis[1])
   const w = syllableWindow(clipDur(b, clip), d, (r0 + r1) / 2, endAlign)
-  const level = dbToGain(v.db[0] + (v.db[1] - v.db[0]) * i)
+  const level = dbToGain(v.db[0] + (v.db[1] - v.db[0]) * i + (syl === 'wu' && !cut ? v.wuDb : 0))
   const lp = v.lp[0] * Math.pow(v.lp[1] / v.lp[0], i)
   const at = s.t + w.delay
   const out = playClip(s, b, {
@@ -243,6 +252,7 @@ export function sampledSyllable(who: Who, s: SynthCtx, p: Readonly<SyllableSpec>
     pan: p.pan ?? v.pan,
     lp: [lp * g.lp[0], lp * g.lp[1]],
     ...(g.tail < 1 ? { tail: g.tail, tailFrac: g.tailFrac } : {}),
+    ...(!endAlign && w.delay === 0 ? { bite: LA_BITE } : {}),
   })
   return { end: out.end, close: at + w.wall, cut: 0.008 }
 }
@@ -258,11 +268,14 @@ function groupOf(index: number, base: string): string {
 
 // ── growl, reactions, hurt, crowd, purr ──────────────────────────────────────
 
-/** The growl's level (it sits about 7 dB under the chew, as the synthesized growl did). */
-const GROWL_GAIN = dbToGain(5)
+/** The growl's level (it sits about 7 dB under the chew, as the synthesized growl did), and its rasp's. */
+const GROWL_GAIN = dbToGain(1)
+const RASP_GAIN = dbToGain(7)
+/** A recorded growl swells more slowly than the synth: its first instant gets a bigger bite (× GROWL_ONSET). */
+const BITE = 1.5
 
 /** Mango's held growl (onset growls fading into a seamless loop of a real growl). */
-export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; settle: number }): SynthOut | null {
+export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; settle: number; rasp: number }): SynthOut | null {
   const b = sampleBank()
   if (!b) return null
   const { g, t } = s
@@ -272,8 +285,8 @@ export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; se
   const env = g.gain(0)
   // the press bites at once (GROWL_ONSET, as the synth growl), settles, then builds to the charge
   env.gain.setValueAtTime(0, t)
-  env.gain.linearRampToValueAtTime(onset.body, t + 0.012)
-  env.gain.linearRampToValueAtTime(onset.settle, t + 0.07)
+  env.gain.linearRampToValueAtTime(Math.min(1, onset.body * BITE), t + 0.012)
+  env.gain.linearRampToValueAtTime(onset.settle * BITE, t + 0.07)
   env.gain.linearRampToValueAtTime(1, t + 0.4)
   env.gain.linearRampToValueAtTime(0.92, t + 0.6)
   const lp = g.filter('lowpass', 2200, 0.5)
@@ -311,6 +324,19 @@ export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; se
   lg.gain.linearRampToValueAtTime(1, t + 0.36)
   l.connect(lg)
   lg.connect(lp)
+  // the "grr" of the first instant: 90 ms of a real hiss's breath in the 1-3 kHz band a phone speaker
+  // carries (the synth growl's rasp, GROWL_ONSET.rasp), so the press is heard on the press
+  const hiss = clipRegion(b, pickClip(s.ctx, 'growl.rasp', 'hiss', s.rng))
+  const rs = g.region(b.buffer, t, hiss.offset + 0.08, 0.1, k)
+  const rbp = g.filter('bandpass', 1800, 0.9)
+  const rg = g.gain(0)
+  rg.gain.setValueAtTime(0, t)
+  rg.gain.linearRampToValueAtTime(onset.rasp * RASP_GAIN, t + 0.004)
+  rg.gain.linearRampToValueAtTime(onset.rasp * RASP_GAIN * 0.45, t + 0.035)
+  rg.gain.linearRampToValueAtTime(0, t + 0.09)
+  rs.connect(rbp)
+  rbp.connect(rg)
+  rg.connect(outG)
   return {
     end: Infinity,
     release: (at) => {

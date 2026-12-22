@@ -186,9 +186,12 @@ def build_clips() -> list[dict]:
         f = median_f0(y)
         y, semis = to_pitch(y, CASH_F0, f)
         on, off = onset_index(y), offset_index(y)
-        # the la bites: it starts 20 ms before the yowl is within 14 dB of full voice (a chew syllable is
+        # the la bites: it starts 12 ms before the yowl is within 10 dB of full voice (a chew syllable is
         # 110-250 ms long, so the slow "mrr" swell of a yowl's first 100 ms would leave it half-voiced)
-        on = max(on, onset_index(y, -14.0) - int(0.02 * SR))
+        on = max(on, onset_index(y, -10.0) - int(0.012 * SR))
+        # the wu ends where the yowl is still voiced (within 12 dB of full voice) plus 40 ms of its fall: a
+        # chew syllable is the last 110-250 ms of it, and a long decay there would leave the wu a breath
+        off = min(off, offset_index(y, -12.0) + int(0.04 * SR))
         n = int(SYL_LEN * SR)
         la = y[on:on + n]
         wu = y[max(on, off - n):off + int(0.01 * SR)]
@@ -205,7 +208,8 @@ def build_clips() -> list[dict]:
         f = median_f0(y)
         y, semis = to_pitch(y, MANGO_F0, f)
         on, off = onset_index(y), offset_index(y)
-        on_la = max(on, onset_index(y, -14.0) - int(0.02 * SR))
+        on_la = max(on, onset_index(y, -10.0) - int(0.012 * SR))
+        off = min(off, offset_index(y, -12.0) + int(0.04 * SR))
         n = int(MANGO_SYL_LEN * SR)
         meta = {'f0': MANGO_F0, 'shift': round(semis, 2), 'src': sid}
         add(f'mango.la.{k}', y[on_la:on_la + n], 'mango.la', **meta)
@@ -220,30 +224,41 @@ def build_clips() -> list[dict]:
             add(f'mango.hurt.{k}', hurt, 'mango.hurt', fout=0.03, **meta)
 
     # Mango's growl (0658, a studio growl; the "hold to growl"): onsets that bite, and long seamless loops.
-    growls = [(0.0, 2.4), (5.2, 7.6), (16.6, 18.5), (35.4, 37.6), (44.8, 47.2)]
+    # The onsets are the growls that start hard in the band a phone plays (above 350 Hz they reach full
+    # voice within 0.25 s); the loops are the long, steady growls.
     noise_0658 = seg('bsb-0658', 26.6, 27.6)
+    rms = lambda a: float(np.sqrt(np.mean(a ** 2)) + 1e-9)  # noqa: E731
+    onsets = [(10.95, 12.7), (14.7, 16.0), (41.7, 43.1), (48.7, 50.1)]
+    for k, (a, b) in enumerate(onsets):
+        y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
+        on = onset_index(y, -24)
+        # the press bites: start 20 ms before the growl's 20 ms level is within 8 dB of full voice
+        t20, r20 = D.frame_rms(y[on:on + int(0.6 * SR)], SR, 0.02, 0.002)
+        d20 = 20 * np.log10(r20 + 1e-9)
+        o2 = on + max(0, int(t20[int(np.argmax(d20 >= d20.max() - 8.0))] * SR) - int(0.02 * SR))
+        g = y[o2:o2 + int(0.42 * SR)].copy()
+        # ...and on a phone: lift a soft first 100 ms (as heard above 350 Hz) up to the growl's body, so
+        # every take answers the press as the synthesized growl did (at most +12 dB, gone by 200 ms)
+        pw = D.phone_weight(g, SR)
+        lift = float(np.clip(rms(pw[int(0.1 * SR):]) / rms(pw[:int(0.06 * SR)]), 1.0, 4.0))
+        t = np.arange(len(g)) / SR
+        g *= np.interp(t, [0.0, 0.1, 0.2], [lift, lift, 1.0]).astype(np.float32)
+        add(f'mango.growl.on.{k}', g, 'mango.growl.on', fout=0.06)
+        # short frustrated growls (bap blocked): the same hard starts, a quick swell and cut-off
+        if k < 4:
+            gr = y[o2:o2 + int(0.55 * SR)].copy()
+            t = np.arange(len(gr)) / SR
+            gr = gr * np.clip(t / 0.03, 0, 1) * np.clip((0.55 - t) / 0.18, 0, 1)
+            add(f'mango.grumble.{k}', gr, 'mango.grumble')
+    growls = [(0.0, 2.4), (5.2, 7.6), (16.6, 18.5), (35.4, 37.6), (44.8, 47.2)]
     for k, (a, b) in enumerate(growls):
         y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
         on = onset_index(y, -24)
-        if k < 4:
-            # the press bites: start 10 ms before the growl's 20 ms level is within 8 dB of full voice
-            t20, r20 = D.frame_rms(y[on:on + int(0.6 * SR)], SR, 0.02, 0.002)
-            d20 = 20 * np.log10(r20 + 1e-9)
-            o2 = on + max(0, int(t20[int(np.argmax(d20 >= d20.max() - 8.0))] * SR) - int(0.02 * SR))
-            add(f'mango.growl.on.{k}', y[o2:o2 + int(0.42 * SR)], 'mango.growl.on', fout=0.06)
         body = y[on + int(0.25 * SR):]
         body = body[:min(len(body), int(1.9 * SR))]
         if len(body) > int(1.2 * SR):
             loop = crossfade_loop(body, 0.22)
             add(f'mango.growl.loop.{k}', loop, 'mango.growl.loop', fin=0, fout=0, loop=True)
-    # short frustrated growls (bap blocked): a quick swell and cut-off, from the same growls
-    for k, (a, b) in enumerate(growls[:4]):
-        y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
-        on = onset_index(y, -24)
-        g = y[on:on + int(0.55 * SR)]
-        t = np.arange(len(g)) / SR
-        g = g * np.clip(t / 0.03, 0, 1) * np.clip((0.55 - t) / 0.18, 0, 1)
-        add(f'mango.grumble.{k}', g, 'mango.grumble')
 
     # Cash's grumbles (guard up, the small "mrr" reaction): the big tom's low growl-moan (1887, 1886), lower.
     for k, (sid, a, b) in enumerate([('bsb-1887', 0.25, 0.85), ('bsb-1887', 1.6, 2.2), ('bsb-1887', 3.0, 3.6), ('bsb-1886', 0.2, 0.8)]):
