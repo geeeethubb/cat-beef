@@ -93,7 +93,7 @@ export const slap: Synth<SlapParams> = (s, p) => {
   const two = p.n === 2
   const dest = s.g.gain(1)
   toOut(s, dest, p.pan ?? 0.2)
-  const end = oneShot(s, slapBuffer(s.ctx, Math.floor(s.rng() * 4)), s.t, st(s.semis + (two ? 1.5 : 0)), two ? 1 : 0.85, dest)
+  const end = oneShot(s, slapBuffer(s.ctx, Math.floor(s.rng() * 4)), s.t, st(s.semis + (two ? 1.5 : 0)), two ? 1 : 0.92, dest)
   return { end }
 }
 
@@ -174,8 +174,11 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
   const k = st(s.semis)
   const bus = g.gain(1)
   toOut(s, bus, p.pan ?? 0.15)
-  oneShot(s, crackBuffer(ctx), t, k, 0.75, bus)
-  oneShot(s, slapBuffer(ctx, Math.floor(s.rng() * 4)), t, 0.85 * k, 0.9, bus)
+  oneShot(s, crackBuffer(ctx), t, k, 0.6, bus)
+  oneShot(s, slapBuffer(ctx, Math.floor(s.rng() * 4)), t, 0.85 * k, 1, bus)
+  // The thwack a phone speaker can carry (the boom below is felt on headphones, not heard on a
+  // phone). It swells just after the crack so the two peaks do not stack.
+  band(s, bus, 'white', 'bandpass', 0.7, [[0, 1400 * k], [0.08, 850 * k]], [[0, 0], [0.003, 0.7], [0.045, 0.32], [0.13, 0]], t + 0.004)
   const boom = g.osc('sine', 115 * k, t, t + 0.95)
   automate(boom.frequency, t, [[0, 115 * k], [0.35, 42 * k]], 'exp')
   const bg = g.gain(0)
@@ -184,7 +187,7 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
   const sh = g.shaper(tanhCurve(ctx, 4))
   const post = g.gain(1 / Math.tanh(3))
   const lp = g.filter('lowpass', 1200, 0)
-  const bl = g.gain(0.6)
+  const bl = g.gain(0.45)
   boom.connect(bg)
   bg.connect(pre)
   pre.connect(sh)
@@ -195,7 +198,7 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
   const punch = g.osc('sine', 300 * k, t, t + 0.25)
   automate(punch.frequency, t, [[0, 300 * k], [0.04, 70 * k]], 'exp')
   const pg = g.gain(0)
-  perc(pg.gain, t, 0.5, 0.001, 0.025)
+  perc(pg.gain, t, 0.3, 0.001, 0.025)
   punch.connect(pg)
   pg.connect(bus)
   const room = g.noise('pink', t, t + 0.95, s.rng)

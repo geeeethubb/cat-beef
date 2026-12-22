@@ -5,7 +5,7 @@
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
-import { CUES, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { CUES, lateAllowanceMs, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, mulberry32 } from './dsp.ts'
 import { createMix, type Mix } from './mix.ts'
 import { warmTasks } from './synth/procedural.ts'
@@ -56,8 +56,10 @@ export interface AudioEngine {
   /** Context time (s) for a sim time (ms). */
   ctxTime(simMs: number): number
   /**
-   * Schedule a cue at a sim time. Up to 60 ms in the past plays now; older is dropped. Returns null when
-   * nothing plays (locked, muted one-shot, cooldown, too late). Held cues sound until `stop`.
+   * Schedule a cue at a sim time. A time in the past plays now if within the cue's late allowance
+   * (`lateAllowanceMs`: 60 ms for the chew and tell-choked cues, 400 ms otherwise); older is dropped.
+   * Returns null when nothing plays (locked, muted one-shot, cooldown, too late). Held cues sound until
+   * `stop`.
    */
   play<C extends CueName>(cue: C, atSimMs: number, params?: CueParamMap[C]): VoiceHandle | null
   /** Stop (held: release) a voice at a sim time (default now). Null-safe. */
@@ -95,8 +97,6 @@ interface Voice {
   stopped: boolean
 }
 
-/** Events this late still play (now). */
-const LATE_S = 0.06
 /** Clock offset error that forces a re-snap. */
 const SNAP_S = 0.075
 
@@ -201,7 +201,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     const def = CUES[cue] as CueDef<CueParamMap[C]>
     const t = c.currentTime
     let when = toCtx(atSimMs)
-    if (when < t - LATE_S) return null
+    // a late play sounds now, within its cue's allowance (strict for the chew, lenient for contacts)
+    if (when < t - lateAllowanceMs(def) / 1000) return null
     if (when < t) when = t
     const last = lastStart.get(cue)
     if (last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return null

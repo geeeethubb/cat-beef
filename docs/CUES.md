@@ -6,7 +6,17 @@ All game audio is original WebAudio synthesis in `src/audio/`. It uses no sample
 
 Levels come from offline renders. The setup is Edge, OfflineAudioContext at 48 kHz, cue trim and bus included, limiter off, default parameters. "Phone" is the loudest 400 ms RMS of a mono, 350 Hz high-passed signal. It approximates a phone speaker and is the number that was calibrated. The reference is Cash's chew at about −18.5 dB phone.
 
-Single-cue peaks are all ≤ −1.9 dBFS. The full exchange through the limiter peaks at −4.8 dBFS. Reproduce with `node src/audio/tools/render-wavs.mjs`.
+Single-cue peaks are all ≤ −2.1 dBFS. The full exchange through the limiter peaks at −5.2 dBFS. Reproduce with `node src/audio/tools/render-wavs.mjs`.
+
+The 400 ms "Phone" figure under-reads short contacts, so contacts are also checked as heard in a round: the loudest 50 ms RMS of the 350 Hz high-passed mono mix (limiter on) in the reviewer's windows, from an offline render of `plan=attract&seed=7`. Target: the player's own slaps sit with Cash's reactions, under the chew.
+
+| In the round mix, 50 ms phone band | Before | Now |
+|---|---|---|
+| Chew (600 ms before the second tell) | −15.9 | −15.9 |
+| Counter slap n1 / n2 | −22.1 / −19.9 | −19.2 / −17.7 |
+| cashReact after each slap | −17.6 / −17.6 | −17.3 / −17.6 |
+| Finisher slap | −25.2 | −20.4 |
+| Round peak (limiter on) | −4.95 dBFS | −4.95 dBFS |
 
 ## Cues
 
@@ -27,14 +37,14 @@ Timing column legend:
 | **charged** | `charged` (400 ms of growl) | Gold "ting": 6 inharmonic bell partials from 2093 Hz with detuned twins (τ 45–130 ms), hiss, rising glint, chain jingle. | 0.35 s audible (0.7 s tail) | −5 / −7.0 / −27.9 | 300 · 1 · 0 | Gold ring locks on | Decision cue. Short, so it never covers the chew climax. Choked by `tell()`. |
 | **duckSwish** | `dodge` (immediate input feedback) | High-passed white noise band 3.4→1.3 kHz plus a falling 1100→520 Hz "zip" chirp. Pan left. | 0.16 s | −2 / −8.2 / −29.8 | 120 · 2 · 1 | Mango ducks | The first sound after the silent tell. |
 | **swipeWhoosh** | Cash's strike whiffs (dodge success; director plays it 40–60 ms after the duck) | Pink band 380→1500→520 Hz plus brown body. Pans right to left. | 0.3 s | +4 / −6.9 / −29.1 | 120 · 2 · 1 | Cash's paw passing over Mango | Recovery of Cash's anticipation. |
-| **slap** | `counterTap` {n} (at the press: the first tap plays immediately) | 4 PCM variants: 4 ms band-passed skin transient, skin rings at 1150/1850 Hz, 200→95 Hz thump. n = 2 is +1.5 st and harder. | 0.1 s | +1 / −4.2 (n2 −2.8) / −37 | 50 · 3 · 0.8 | Paw on Cash's cheek, hit flash | Contact. Dry and short so double taps read as two. |
+| **slap** | `counterTap` {n} (at the press: the first tap plays immediately) | 4 PCM variants: 1 ms band-passed click, an 18 ms noisy pad smack around 1.7 kHz, skin rings at 1150/1850 Hz, a 720→600 Hz cheek knock, 200→95 Hz thump, gentle tanh drive so the body rather than the click sets the level. n = 2 is +1.5 st and harder. | 0.12 s | +1 / −3.0 (n2 −2.4) / −25.0 (50 ms: −16.0, n2 −15.6; was −28.5) | 50 · 3 · 0.8 | Paw on Cash's cheek, hit flash | Contact. Short so double taps read as two, but with a body a phone speaker carries. |
 | **collarTick** | 80–150 ms after `counterTap`, `struck` and finisher success | 6 PCM variants: 2–3 ticks of a heavy gold link (partials 2.28/3.53/5.26/7.35 kHz). Pan left. | 0.1–0.2 s | −9 / −12.3 / −33 | 60 · 2 · 1.5 | Mango's gold chain settling | Recovery detail. |
 | **cashReact** | 80–150 ms after `counterTap` (`mrrp` / `mek` / `mrr`, never the same twice in a row); `mrrow` after finisher success and KO | Short formant vocalizations from the cat voice. | 0.17–0.29 s (mrrow 0.47 s) | +4 / −11.8 (mrrow −8.0) / −27.7 (mrrow −18.5) | 150 · 1 · 0.5 | Cash's head snap, ear flick | Reaction, always delayed. |
 | **struck** | `struck` (Mango loses nerve) | 3 PCM variants: dull impact, saturated 165→58 Hz thump, body rings, fur rustle. | 0.3 s | 0 / −3.2 / −33.7 | 150 · 2 · 0.8 | Cash's paw lands on Mango | Contact. Followed by mangoHurt and collarTick. |
 | **mangoHurt** | 100–150 ms after `struck` | "mrrOW": rough low onset leaping into a wobbling yowl. | 0.46 s | +3 / −9.5 / −20.9 | 300 · 1 · 0.5 | Mango's recoil | Reaction. |
 | **ringOpen** | `finisherOpen` (optional extra) | Soft gold shimmer (1319/1976/2637 Hz) with 11 Hz tremolo, 70 ms swell. | 0.45 s | −6 / −13.1 / −26.1 | 300 · 1 · 0 | The finisher ring appears | Not yet called by the director. |
 | **finisherWindup** | `finisherPress` → `play`; `finisherRelease` / `finisherExpire` → `stop` | Held. Rise to 300 ms, then a "ready" ping (2637 Hz) and an octave shimmer for the 300–650 ms sweet spot. After 650 ms it sours and wobbles. 30 ms release. | Held (max 2.5 s) | −1 / −11.3 / −22.0 | 200 · 1 · 0 | Ring fills and glows in the sweet spot | Anticipation. The ping is the audio cue for "release now". |
-| **finisherSlap** | `finisherRelease` with success | Crack, slap, saturated 115→42 Hz boom, 300 Hz punch, room tail, chain jingle, 3.5 kHz "ting". | 1.0 s | −2.5 / −1.9 / −28.1 | 300 · 1 · 0.3 | Big hit, hit-pause, camera kick | Loudest contact. Most of its peak is sub-bass, which a phone will not reproduce. |
+| **finisherSlap** | `finisherRelease` with success | Crack, slap, a 1.4→0.85 kHz noise thwack that swells 4 ms after the crack, saturated 115→42 Hz boom, 300 Hz punch, room tail, chain jingle, 3.5 kHz "ting". | 1.0 s | −2.5 / −2.2 / −26.5 (50 ms: −18.9; was −24.6) | 300 · 1 · 0.3 | Big hit, hit-pause, camera kick | Loudest contact. The boom and punch were trimmed (0.6→0.45, 0.5→0.3) for the thwack: a phone does not reproduce sub-bass, and in the mix the boom drove the limiter down over the slap. |
 | **finisherWhiff** | `finisherRelease` failure, or `finisherExpire` with `pressed` | Big comic whoosh left to right plus a sliding-down triangle "fwooo" with vibrato. | 0.78 s | +1 / −8.1 / −23.2 | 300 · 1 · 0.5 | Mango overswings | The charge is spent. |
 | **boxCrash** | `roundEnd` win: Cash lands in the boxes | 2 PCM variants: impact, cardboard crumple grains, thuds at 0.17/0.36/0.53/0.84 s, can bounces from 0.27 s, rattle to 1.85 s. Pan right. | 2.0 s | 0 / −2.7 / −26.6 | 1000 · 1 · 0.5 | Cash tumbling into the box pile | KO. |
 | **winSting** | `roundEnd` win, after the crash | Brass voice "da-da-da-DAAA" (D5 F5 G5 into a Bb chord), kick, cymbal splash. | 1.8 s | 0 / −2.6 / −19.6 | 1000 · 1 · 0 | Result card | Music bus. |
@@ -101,7 +111,7 @@ Integration rules:
 - Call `unlock()` inside the first tap or key press. Every later tap is safe to call it again; that is what re-arms iOS after an interruption.
 - Call `syncClock(simNow)` every frame.
 - On pause call `suspend()`. Resume with `unlock()` inside the resuming tap. Both clocks freeze together, so scheduled cues keep their sim times.
-- Events up to 60 ms late play immediately. Anything later is dropped rather than heard out of place.
+- A late play sounds immediately within its cue's allowance (`lateAllowanceMs` in `cues.ts`). The chew's syllables and smacks and every cue the tell chokes keep 60 ms, so a stale syllable never lands after its beat or in the tell's silence. Everything else (slaps, hits, reactions, whooshes, stings, UI, the crowd's ooh) allows 400 ms: the director fires contacts from its timed queue on the next frame, and after a hitch a hit you saw must still be heard. Anything later is dropped.
 - Mute persists in `localStorage['catbeef.muted']` and ramps the master with a 15 ms time constant (silent in about 50 ms). Muted one-shots are skipped. Held cues keep running silently, so unmuting mid-growl is correct.
 
 ## Test checklist

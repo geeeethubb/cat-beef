@@ -56,8 +56,24 @@ export interface CueDef<P> {
   readonly maxHoldMs?: number
   /** Faded out by `tell()` so nothing rings over the silent tell. */
   readonly chokeOnTell?: boolean
+  /** How late (ms) a play may arrive and still sound, at once. Default: `lateAllowanceMs()`. */
+  readonly lateMs?: number
   /** Nominal length (ms) for offline renders; for held cues, the hold length rendered. */
   readonly renderMs: number
+}
+
+/**
+ * Late plays. The director fires contact cues from its timed queue on the next frame, so a hitch
+ * (a GC pause, a slow phone frame) makes them late. The chew's syllables and everything the tell
+ * chokes keep the strict window: a stale syllable must not land after its beat or inside the tell's
+ * silence. Everything else (slaps, hits, reactions, whooshes, stings, UI) sounds late rather than
+ * vanish: a hit you saw must never be silent.
+ */
+export const LATE_MS = { strict: 60, lenient: 400 } as const
+
+/** How late (ms) a play of this cue may arrive and still sound. */
+export function lateAllowanceMs(def: Pick<CueDef<never>, 'lateMs' | 'chokeOnTell'>): number {
+  return def.lateMs ?? (def.chokeOnTell ? LATE_MS.strict : LATE_MS.lenient)
 }
 
 type Registry = { readonly [C in CueName]: CueDef<CueParamMap[C]> }
@@ -72,7 +88,7 @@ export const CUES: Registry = {
   charged: { synth: charged, bus: 'sfx', gainDb: -5, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 600 },
   swipeWhoosh: { synth: swipeWhoosh, bus: 'sfx', gainDb: 4, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 360 },
   duckSwish: { synth: duckSwish, bus: 'sfx', gainDb: -2, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
-  slap: { synth: slap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 100 },
+  slap: { synth: slap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120 },
   collarTick: { synth: collarTick, bus: 'sfx', gainDb: -9, cooldownMs: 60, maxVoices: 2, pitchVar: 1.5, held: false, renderMs: 160 },
   cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420 },
   mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460 },
@@ -85,7 +101,8 @@ export const CUES: Registry = {
   winSting: { synth: winSting, bus: 'music', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 1800 },
   loseSting: { synth: loseSting, bus: 'music', gainDb: -2, cooldownMs: 1000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 2600 },
   sleeperSnore: { synth: sleeperSnore, bus: 'voice', gainDb: 0, cooldownMs: 500, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 60000, renderMs: 7000 },
-  spectatorOoh: { synth: spectatorOoh, bus: 'sfx', gainDb: 2, cooldownMs: 800, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, renderMs: 1100 },
+  // fired from the director's queue 80 ms after a counter or the finisher, long before the next tell (which still chokes it)
+  spectatorOoh: { synth: spectatorOoh, bus: 'sfx', gainDb: 2, cooldownMs: 800, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 1100 },
   uiTap: { synth: uiTap, bus: 'ui', gainDb: -10, cooldownMs: 30, maxVoices: 2, pitchVar: 0.5, held: false, renderMs: 100 },
   rematchWhoosh: { synth: rematchWhoosh, bus: 'ui', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 580 },
   ringOpen: { synth: ringOpen, bus: 'sfx', gainDb: -6, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 520 },

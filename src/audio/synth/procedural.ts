@@ -184,12 +184,19 @@ export function slapBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer 
   const v = variant % 4
   return memo(ctx, `slap:${v}`, () => {
     const rng = mulberry32(hash32('slap', v))
-    const p = new Pcm(ctx.sampleRate, 0.1)
-    p.burst(0, 0.0003, 0.0011, 1, rng, { type: 'bp', f: 2700 * jit(rng, 0.08), q: 0.8 })
-    p.ring(0.0002, 1150 * jit(rng, 0.06), 1080, 0.01, 0.005, 0.42)
-    p.ring(0.0002, 1850 * jit(rng, 0.06), 1800, 0.01, 0.0032, 0.25)
-    p.ring(0, 200 * jit(rng, 0.05), 95, 0.015, 0.02, 0.55)
-    return p.normalize(0.95).fadeOut(0.004).toBuffer(ctx)
+    // long enough for the smack's tail to decay on its own instead of being cut at the buffer end
+    const p = new Pcm(ctx.sampleRate, 0.12)
+    p.burst(0, 0.0003, 0.0011, 0.7, rng, { type: 'bp', f: 2700 * jit(rng, 0.08), q: 0.8 })
+    // The smack of pad on cheek: a short noisy body in the 1-3 kHz band a phone speaker carries
+    // (the click alone peaked high but measured -28.5 dB phone band over 50 ms, under Cash's mrrp).
+    p.burst(0.0002, 0.0006, 0.018, 1, rng, { type: 'bp', f: 1700 * jit(rng, 0.08), q: 0.9 })
+    p.ring(0.0002, 1150 * jit(rng, 0.06), 1080, 0.01, 0.008, 0.42)
+    p.ring(0.0002, 1850 * jit(rng, 0.06), 1800, 0.01, 0.005, 0.25)
+    // Cheek knock.
+    p.ring(0.0002, 720 * jit(rng, 0.06), 600, 0.012, 0.01, 0.35)
+    p.ring(0, 200 * jit(rng, 0.05), 95, 0.015, 0.02, 0.4)
+    // A little drive rounds the first millisecond off so the body, not the click, sets the level.
+    return p.normalize(1).saturate(1.7).normalize(0.95).fadeOut(0.004).toBuffer(ctx)
   })
 }
 
