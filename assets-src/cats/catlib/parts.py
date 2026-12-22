@@ -166,29 +166,37 @@ def _box(c, half, R, kind):
     return v, f, aux
 
 
-def mouth(L):
-    """Upper fangs/incisors (head), lower fangs/incisors + tongue (jaw), gum ridges."""
+def mouth(L, hidden_rest=False):
+    """Upper fangs/incisors (head), lower fangs/incisors + tongue (jaw), gum ridges.
+
+    hidden_rest (hero cats): the closed mouth shows no tooth row (art 08). The incisors sit inside the lip walls
+    and the fangs are a little shorter and further back, so at rest only the fang tips touch the lip gap; the
+    open jaw and the snarl (which lifts the upper lip) still show four fangs, the gums and the tongue (art 03).
+    The hero fangs also grow with the gape: each fang's tip vertex is partly skinned to the other jaw (upper tips
+    20% to the jaw, lower tips 14% to the head), so the closed mouth hides them and a 35 degree gape draws the
+    upper fangs out to about 1 cm and the lower ones to about 6 mm."""
     t = L["slot_t"]
     pieces = []  # (verts, faces, aux, bone)
     R_slot = np.stack([np.array([1.0, 0, 0]), L["slot_n"], L["slot_f"]])
+    hr = 1.0 if hidden_rest else 0.0
     # upper canines: roots inside the upper lip, tips reach into the lower jaw at rest
     for s in (1.0, -1.0):
-        base = _slot_point(L, s * 0.0118, t / 2 + 0.0022, 0.0598)
-        tip = _slot_point(L, s * 0.0112, -t / 2 - 0.0026, 0.0590)
+        base = _slot_point(L, s * 0.0118, t / 2 + 0.0022 + 0.0006 * hr, 0.0598 - 0.0030 * hr)
+        tip = _slot_point(L, s * 0.0112, -t / 2 - 0.0026 + 0.0024 * hr, 0.0590 - 0.0030 * hr)
         v, f, a = _cone(L, base, tip, 0.00235, seg=6, flat=0.8)
-        pieces.append((v, f, a, "head"))
+        pieces.append((v, f, a, "head", a[:, 1] * 0.20 * hr))
         # lower canines
-        base = _slot_point(L, s * 0.0090, -t / 2 - 0.0020, 0.0560)
-        tip = _slot_point(L, s * 0.0094, t / 2 + 0.0012, 0.0566)
+        base = _slot_point(L, s * 0.0090, -t / 2 - 0.0020 - 0.0006 * hr, 0.0560 - 0.0030 * hr)
+        tip = _slot_point(L, s * 0.0094, t / 2 + 0.0012 - 0.0030 * hr, 0.0566 - 0.0030 * hr)
         v, f, a = _cone(L, base, tip, 0.0019, seg=6, flat=0.8)
-        pieces.append((v, f, a, "jaw"))
+        pieces.append((v, f, a, "jaw", a[:, 1] * 0.14 * hr))
     # incisors: small blocks between the canines
     for i in range(6):
         x = -0.0064 + i * 0.00256
-        cu = _slot_point(L, x, t / 2 + 0.0005, 0.0600 - 0.0012 * (abs(x) / 0.0064) ** 2)
+        cu = _slot_point(L, x, t / 2 + 0.0005 + 0.0011 * hr, 0.0600 - 0.0012 * (abs(x) / 0.0064) ** 2 - 0.0010 * hr)
         v, f, a = _box(cu, (0.0010, 0.0013, 0.0007), R_slot, AUX_TOOTH)
         pieces.append((v, f, a, "head"))
-        cl = _slot_point(L, x * 0.92, -t / 2 - 0.0004, 0.0570 - 0.0012 * (abs(x) / 0.0064) ** 2)
+        cl = _slot_point(L, x * 0.92, -t / 2 - 0.0004 - 0.0011 * hr, 0.0570 - 0.0012 * (abs(x) / 0.0064) ** 2 - 0.0010 * hr)
         v, f, a = _box(cl, (0.0009, 0.0011, 0.0006), R_slot, AUX_TOOTH)
         pieces.append((v, f, a, "jaw"))
     # gum ridges along the tooth rows (dark pink), just inside the walls
@@ -239,13 +247,15 @@ def mouth(L):
     # merge
     verts, faces, aux, gh, gj = [], [], [], [], []
     off = 0
-    for v, f, a, bone in pieces:
+    for piece in pieces:
+        v, f, a, bone = piece[:4]
+        other = piece[4] if len(piece) > 4 else np.zeros(len(v))   # share skinned to the other bone (fang tips)
         verts.append(v)
         faces.append(f + off)
         aux.append(a)
-        w = np.ones(len(v))
-        gh.append(w if bone == "head" else w * 0)
-        gj.append(w if bone == "jaw" else w * 0)
+        own = 1.0 - other
+        gh.append(own if bone == "head" else other)
+        gj.append(own if bone == "jaw" else other)
         off += len(v)
     return dict(verts=np.concatenate(verts), faces=np.concatenate(faces), uv=None,
                 groups={"head": np.concatenate(gh), "jaw": np.concatenate(gj)}, aux=np.concatenate(aux))

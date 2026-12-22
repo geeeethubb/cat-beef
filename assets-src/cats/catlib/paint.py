@@ -389,13 +389,28 @@ COATS = {
 # concept's subtle facet-to-facet variation), and painterly fur on top: fine hair strokes along the fur flow
 # (`hair`: amplitude, frequency per metre, stretch along the flow) and a fine paper grain (`grain`).
 HERO_COATS = {
-    "mango": dict(base="#d49a5c", back="#c4823f", stripe="#a8622e", cream="#f0ddbb", belly_tint="#ead3ab",
-                  stripe_w=0.52, edge=(0.30, 0.70), plane_light=(0.0, 0.0), ao_k=0.55, ao_plane=0.0,
-                  jit=0.032, jit_q=0, jit_tri=0.0, jit_temp=0.014, mottle=0.03, strokes=0.06, dry=0.07,
-                  hair=(0.075, 430.0, 5.0), grain=0.03),
-    "cash": dict(plane_light=(0.0, 0.0), ao_plane=0.0, jit=0.04, jit_q=0, jit_tri=0.0, jit_temp=0.02,
-                 hair=(0.10, 430.0, 5.0), grain=0.035),
+    # a deeper, redder ginger than the classic coat (art 03, 08, 12: lit fur about #aa6636 under the warm key, the
+    # cream about #d9ac83), brushed: dry-brush streaks and hair strokes along the fur flow, a small per-facet value
+    # step (every triangle is its own plane) so the facets read inside the smooth light, the painted key on the
+    # smooth normal, no plane-mean AO, softer AO round the eyes (no eye bags) and on the cream throat
+    "mango": dict(base="#bb7a43", back="#a2622f", stripe="#86461d", cream="#e2c39b", belly_tint="#d8b98f",
+                  stripe_w=0.52, edge=(0.30, 0.70), plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
+                  jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.008, mottle=0.03, strokes=0.09, dry=0.08,
+                  hair=(0.10, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#a34b4f",
+                  mouth_ao=0.75, ear_tuft="#ecd8bc"),
+    # cool charcoal instead of warm brown-black (art 08: a grey-black coat with brushwork and a cool sheen)
+    "cash": dict(base="#27282b", back="#1d1e21", sheen="#5b5e66", white="#ece9e2", plane_light=(0.06, 0.03), ao_k=0.6,
+                 ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
+                 hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
+                 mouth_ao=0.75, ear_tuft="#cfcdc8"),
 }
+
+# Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
+# without per-coat colour changes (no plane light or plane AO, gentle per-facet jitter, hair strokes, no eye bags,
+# pink gape walls, ear tufts)
+HERO_DEFAULT = dict(plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
+                    hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
+                    mouth_ao=0.75)
 
 # soft painted key in model space (top-front): plane lift, sheen
 KEY = np.array([0.0, 0.82, 0.57]) / np.linalg.norm([0.0, 0.82, 0.57])
@@ -564,7 +579,7 @@ def _classic_face(R, P, seed):
 def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     """Return linear RGB (M,3). ao_plane: each texel's plane-mean AO (coatpaint), for cfg["ao_plane"].
     hero: apply HERO_COATS (the dense hero meshes with runtime facet shading)."""
-    cfg = dict(COATS[coat_name], **(HERO_COATS.get(coat_name, {}) if hero else {}))
+    cfg = dict(COATS[coat_name], **(HERO_COATS.get(coat_name, HERO_DEFAULT) if hero else {}))
     P, N = R.P, R.N
     M = len(P)
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
@@ -689,6 +704,14 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     ear_pink = hex_lin(cfg["ear"])
     ear_detail = 1 + 0.18 * (stroke_noise(P, np.tile(np.array([0, 1.0, 0]), (M, 1)), 260.0, 6.0, seed + 31) - 0.5)
     col = mix(col, ear_pink[None, :] * ear_detail[:, None], inner * 0.92)
+    if "ear_tuft" in cfg:   # hero: light hair tufts rising from the base of the ear hollow (art 03, 08)
+        tuft = np.zeros(M)
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            u, v, w = R.ear_coords(side, P)
+            up = np.tile(R.L["ear_up_" + side], (M, 1))
+            hairs = sstep(0.42, 0.72, stroke_noise(P, up, 320.0, 9.0, seed + 41 + (side == "R")))
+            tuft = np.maximum(tuft, hairs * (1 - sstep(0.010, 0.026, u)) * (sgn * x > 0))
+        col = mix(col, np.tile(hex_lin(cfg["ear_tuft"]), (M, 1)), tuft * inner * 0.85)
     nose = R.nose()
     col = mix(col, np.tile(hex_lin(cfg["nose"]), (M, 1)), nose)
     col = mix(col, np.tile(hex_lin(cfg["nose_line"]), (M, 1)), R.nose_outline() * 0.85)
@@ -699,10 +722,18 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     # mouth interior (slot walls): palate pink-red, darker toward the throat
     mi = R.mouth_inside()
     depth = sstep(0.065, 0.02, R.sb)
-    gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth)
-    # the first few mm behind the lip line are lip-dark, so the closed mouth reads as a line
     sbf = 0.0686 - 0.035 * np.clip(R.ax / 0.0245, 0, 1.2) ** 2
-    gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.012, sbf - 0.004, R.sb))
+    if "mouth_corner" in cfg:
+        # the gape's corner walls are gum pink (art 03): only the throat behind the tongue goes dark, and the lip
+        # band is the front 4 mm, so the walls the open jaw stretches at the corners read pink, not black
+        corner = sstep(0.010, 0.020, R.ax)
+        gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth * (1 - corner))
+        gum = mix(gum, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), corner * (1 - 0.5 * depth))
+        gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.006, sbf - 0.002, R.sb))
+    else:
+        gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth)
+        # the first few mm behind the lip line are lip-dark, so the closed mouth reads as a line
+        gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.012, sbf - 0.004, R.sb))
     ridges = 1 + 0.18 * np.cos(R.sb / 0.0042 * 2 * math.pi) * (R.sa > 0)
     col = mix(col, gum * ridges[:, None], mi)
 
@@ -737,6 +768,15 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     throat = sstep(1.0, 0.6, R.ellipsoid((0.0, 0.262, 0.212), (0.045, 0.034, 0.045)))
     soft = np.clip(np.maximum(pale, throat), 0, 1)
     strength = np.where(body_part, cfg.get("ao_k", 0.72) - 0.27 * soft, 0.45)
+    if "mouth_ao" in cfg:   # hero: the gape reads pink and lit (art 03), not a black box: little AO on the slot walls,
+        # the teeth, the gums and the tongue (the painted depth still darkens the throat)
+        strength = strength * (1 - cfg["mouth_ao"] * np.where(body_part, mi, np.isin(pid, (2, 3, 4)) * 0.7))
+    if "eye_ao" in cfg:   # hero coats: the eye sockets and the throat under the jaw keep little AO (eye bags, grey dewlap)
+        eyes = np.zeros(M)
+        for side in ("L", "R"):
+            eyes = np.maximum(eyes, sstep(1.0, 0.55, R.ellipsoid(R.L["eye_c_" + side] + np.array([0, -0.004, 0]), (0.030, 0.026, 0.028))))
+        under = sstep(1.0, 0.5, R.ellipsoid((0.0, 0.272, 0.228), (0.048, 0.03, 0.05)))
+        strength = strength * (1 - cfg["eye_ao"] * eyes) * (1 - cfg.get("throat_ao", 0.0) * np.maximum(throat, under) * (pid == 0))
     occl = 1 - strength * (1 - a)
     tint = np.stack([occl ** 0.9, occl ** 1.0, occl ** 1.12], 1)  # warm shadows
     col = col * tint

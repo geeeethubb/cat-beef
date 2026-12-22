@@ -2,13 +2,18 @@
 
   blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- [--only mango,cash,base] [--voxel 1.5] [--tris 6800]
           [--dump_maps]   (also cache the bakes in _build/cache/ for repaint.py)
-          [--profile hero|classic] [--hero_tris 24000] [--hero_res 2048] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
-          [--tail_fluff 0.8] [--facet 0.55] [--hero_detail 0.035]
+          [--profile hero|classic] [--hero_tris 12000] [--hero_res 2048] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
+          [--round_head_cash 0.32] [--tail_fluff 0.8] [--facet 0.8] [--hero_detail 0.15] [--hero_mesh facets|planes]
+          [--base_profile hero|classic] [--base_tris 9000] [--base_res 1024] [--base_ss 2]
 
-Profiles: cat_base.glb (sleeper, spectators) always uses the classic mesh (designed planes, --tris, --res). With
---profile hero (the default) mango.glb and cash.glb get their own meshes: rounded volumes, about --hero_tris body
-triangles, small facets, smooth normals that the runtime blends with the facet normal (primitive extras cbFacet),
-smooth morph normals and a --hero_res coat atlas. mango.glb then no longer shares cat_base.glb's UV layout.
+Profiles: with --profile hero (the default) every cat is built on rounded volumes cut into irregular facets: about
+--hero_tris body triangles for mango.glb and cash.glb (--hero_res coats), --base_tris for cat_base.glb (the sleeper
+and the spectators, --base_res coats). The decimation is asymmetric, the face and ears densest; every triangle is
+its own facet, shaded from smooth normals that the runtime blends with the facet normal (primitive extras cbFacet).
+The hero anatomy adds a soft brow, round forehead and face mass, cheek ruffs, a tufted tail and (the fighters
+only) the fight hackles; Cash keeps crisper head planes (--round_head_cash) and a wedge face. --hero_mesh planes
+restores the earlier planarized small-plane hero mesh; --base_profile classic or --profile classic the designed-plane
+meshes (cat_base then shares its UV layout with a classic mango.glb).
 
 Builds public/assets/cats/{mango,cash,cat_base}.glb, coat_<name>.jpg, coats.json and
 assets-src/cats/_build/report.json. Everything is procedural: SDF anatomy -> OpenVDB surface ->
@@ -44,8 +49,9 @@ def tick(key, t0):
 def parse_args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2, "profile": "hero",
-           "hero_tris": 24000, "hero_res": 2048, "hero_ss": 1, "round": 0.85, "round_head": 0.45, "tail_fluff": 0.8,
-           "facet": 0.55, "hero_detail": 0.035}
+           "hero_tris": 12000, "hero_res": 2048, "hero_ss": 1, "base_tris": 9000, "base_res": 1024, "base_ss": 2,
+           "base_profile": "hero", "round": 0.85, "round_head": 0.45, "round_head_cash": 0.32, "tail_fluff": 0.8,
+           "facet": 0.8, "hero_detail": 0.15, "hero_mesh": "facets"}
     i = 0
     while i < len(a):
         k = a[i].lstrip("-")
@@ -60,20 +66,42 @@ def parse_args():
     opt["tris"] = int(opt["tris"])
     opt["res"] = int(opt["res"])
     opt["ss"] = max(1, int(opt["ss"]))
-    for k in ("hero_tris", "hero_res", "hero_ss"):
+    for k in ("hero_tris", "hero_res", "hero_ss", "base_tris", "base_res", "base_ss"):
         opt[k] = max(1, int(opt[k]))
-    for k in ("round", "round_head", "tail_fluff", "facet"):
+    for k in ("round", "round_head", "round_head_cash", "tail_fluff", "facet"):
         opt[k] = float(opt[k])
     return opt
 
 
 # ----------------------------------------------------------------------------- geometry
 
+def hero_profile(opt, geo_variant):
+    """Triangles, coat size and paint supersampling of a hero-profile mesh: the fighters (mango, cash) at --hero_*,
+    cat_base (the sleeper and the four spectators, small on screen) at --base_tris / --base_res / --base_ss."""
+    if geo_variant == "base":
+        return {"tris": opt["base_tris"], "res": opt["base_res"], "ss": opt["base_ss"]}
+    return {"tris": opt["hero_tris"], "res": opt["hero_res"], "ss": opt["hero_ss"]}
+
+
+def hero_round_head(opt, variant):
+    """Head softening for a hero variant: Cash keeps crisper head planes (his wedge face, art 08 and 12)."""
+    return opt["round_head_cash"] if variant == "cash" else opt["round_head"]
+
+
+def hero_detail_weights(P):
+    """Keep-detail weights of the hero facets (glTF): the face and ears densest, then the head, the paws (toes), the
+    body the coarsest, so the body planes are big enough to read at the game's lenses (art 02, 08, 12)."""
+    w = mesher.detail_weights(P)
+    paws = mesher._sstep(0.05, 0.03, P[:, 1])
+    return np.minimum(0.92, np.maximum(w, paws * 0.55))
+
+
 def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     t0 = time.perf_counter()
     anat = anat or geo_variant
     if hero:
-        node, L = anatomy.build_body(J, anat, round_body=opt["round"], round_head=opt["round_head"], tail_fluff=opt["tail_fluff"])
+        node, L = anatomy.build_body(J, anat, round_body=opt["round"], round_head=hero_round_head(opt, anat), tail_fluff=opt["tail_fluff"],
+                                     hero=True, hackles=geo_variant in ("mango", "cash"))
     else:
         node, L = anatomy.build_body(J, anat)
     grid = sdf.Grid((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34), opt["voxel"])
@@ -87,15 +115,30 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     low = bpy.data.objects.new("body", high.data.copy())
     low.data.name = "body_geo"
     bl.link(low)
-    w = mesher.detail_weights(mesher.verts_gl(low))
-    # hero: a weaker head bias (the body needs the density for round silhouettes and small facets)
-    dfac = float(opt["hero_detail"]) if hero else float(opt.get("detail_factor", mesher.DETAIL_FACTOR))
-    n = mesher.decimate(low, opt["hero_tris"] if hero else opt["tris"], detail=w, detail_factor=dfac)
+    facets_mesh = hero and opt["hero_mesh"] == "facets"
+    if facets_mesh:
+        # irregular facets: collapse decimation without the X mirror (the mirror left non-manifold fins on the
+        # midline), the face, ears and toes densest, the body the coarsest, so the planes differ in angle enough
+        # for the runtime facet blend to show them (art 02, 08, 12: big crisp planes on the body)
+        w = hero_detail_weights(mesher.verts_gl(low))
+        n = mesher.decimate(low, hero_profile(opt, geo_variant)["tris"], detail=w, detail_factor=float(opt["hero_detail"]),
+                            symmetric=False)
+    else:
+        w = mesher.detail_weights(mesher.verts_gl(low))
+        # hero planes: a weaker head bias (the body needs the density for round silhouettes and small facets)
+        dfac = float(opt["hero_detail"]) if hero else float(opt.get("detail_factor", mesher.DETAIL_FACTOR))
+        n = mesher.decimate(low, opt["hero_tris"] if hero else opt["tris"], detail=w, detail_factor=dfac)
     tick(geo_variant + ".decimate", t0)
     REPORT[geo_variant]["body_tris"] = n
     bpy.data.objects.remove(high, do_unlink=True)
     t0 = time.perf_counter()
-    if hero:
+    if facets_mesh:
+        # every triangle is its own facet: smooth normals split only at sharp edges (eye windows, the lip line, ear
+        # rims); the runtime mixes the deformed triangle's own normal in by cbFacet
+        REPORT[geo_variant]["sharp_edges"] = planes.set_smooth_normals(low)
+        REPORT[geo_variant]["facets"] = mesher.facet_stats(low)
+        REPORT[geo_variant]["non_manifold"] = dict(zip(("many_faces", "open"), mesher.non_manifold_edges(low)))
+    elif hero:
         # small facets on the rounded volumes, smooth normals (the runtime adds the facet normal back)
         REPORT[geo_variant]["planes"] = planes.planarize_body(low, L, zones_cfg=planes.HERO_ZONES, caps=planes.HERO_CAPS,
                                                               merge_cfg=planes.HERO_MERGE)
@@ -396,7 +439,7 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
     t0 = time.perf_counter()
     eyes = {s: make_part("eye_" + s, parts.eyeball(L, s), smooth=True) for s in ("L", "R")}
     lids = {s: make_part("lid_" + s, parts.lid(L, s), smooth=True) for s in ("L", "R")}
-    mouth = make_part("mouth", parts.mouth(L))
+    mouth = make_part("mouth", parts.mouth(L, hidden_rest=hero))
     wh = make_part("whiskers", dict(parts.whiskers(L), uv=None))   # plain material: no UVs (validator: unused TEXCOORD_0)
     tick(geo_variant + ".parts", t0)
     chain = None
@@ -412,6 +455,8 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
     t0 = time.perf_counter()
     bake.add_point_vec_attr(body, "aux", np.zeros((len(body.data.vertices), 3)))
     bake.add_face_centroid_attr(body)
+    if body.data.attributes.get("cc") is None:   # hero facets: every triangle is its own plane for the painter
+        bake.add_face_centroid_attr(body, "cc")
     for o in (lids["L"], lids["R"], mouth):
         bake.add_face_centroid_attr(o)
         bake.add_face_centroid_attr(o, "cc")
@@ -423,8 +468,8 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
     targets = [body, lids["L"], lids["R"], mouth]
     occl = [eyes["L"], eyes["R"]]
     wh.hide_render = True
-    ss = opt["hero_ss"] if hero else opt["ss"]
-    res = opt["hero_res"] if hero else opt["res"]
+    ss = hero_profile(opt, geo_variant)["ss"] if hero else opt["ss"]
+    res = hero_profile(opt, geo_variant)["res"] if hero else opt["res"]
     maps, bt = bake.bake_maps(targets, occl, res=res * ss, margin=12 * ss * res // 1024, ao_samples=int(opt.get("ao_spp", 128)),
                               ao_distance=0.055)
     wh.hide_render = False
@@ -492,7 +537,7 @@ def main():
             jobs.append(("cash", "cash", ["cash"], False))
     else:
         if "base" in opt["only"]:
-            jobs.append(("base", "base", ["base"], False))
+            jobs.append(("base", "base", ["base"], opt["base_profile"] == "hero"))
         if "mango" in opt["only"]:
             jobs.append(("mango", "base", ["mango"], True))
         if "cash" in opt["only"]:
@@ -504,15 +549,16 @@ def main():
         t0 = time.perf_counter()
         textures = {}
         coat_list = []
-        hero_size = opt["hero_res"] if hero else 1024
+        hero_size = hero_profile(opt, geo)["res"] if hero else 1024
         if "mango" in outs:
             coat_list.append(("mango", hero_size))
         if "base" in outs:
-            coat_list += [("sleeper", 512), ("brownTabby", 512), ("black", 512), ("calico", 512), ("grey", 512)]
+            bs = hero_size if hero else 512
+            coat_list += [("sleeper", bs), ("brownTabby", bs), ("black", bs), ("calico", bs), ("grey", bs)]
         if "cash" in outs:
             coat_list.append(("cash", hero_size))
         bake_res = G["maps"]["mask"].shape[0]
-        ss = opt["hero_ss"] if hero else opt["ss"]
+        ss = hero_profile(opt, geo)["ss"] if hero else opt["ss"]
         for coat, size in coat_list:
             t1 = time.perf_counter()
             # paint at 2x the output size (or the bake size if smaller), then box-filter down: 4 samples/texel
@@ -571,7 +617,8 @@ def main():
                 "fur": dict(fur_spec, doubleSided=False),
                 "fur_parts": dict(fur_spec, doubleSided=True),
                 "whisker": {"baseColorFactor": [0.86, 0.84, 0.8, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.0, "doubleSided": True},
-            }, extras={"cb_cat": out_name, "cb_coat": coat, "generator": "assets-src/cats/build.py"},
+            }, extras={"cb_cat": out_name, "cb_coat": coat, "generator": "assets-src/cats/build.py",
+                       "cb_profile": "hero" if hero else "classic"},
                 smooth_meshes=("eye_L_geo", "eye_R_geo"), plane_meshes=() if hero else ("body_geo",),
                 smooth_morph_meshes=("body_geo",) if hero else (), prim_extras={"body_geo": body_extras})
             tick("export." + out_name, t1)

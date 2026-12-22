@@ -131,3 +131,36 @@ def remove_mirror_fins(ob):
 
 def verts_gl(ob):
     return bl_to_gl(bl.verts_np(ob.data))
+
+
+def non_manifold_edges(ob):
+    """(edges with more than two faces, open edges) of a mesh."""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    many = sum(1 for e in bm.edges if len(e.link_faces) > 2)
+    open_ = sum(1 for e in bm.edges if len(e.link_faces) == 1)
+    bm.free()
+    return many, open_
+
+
+def facet_stats(ob):
+    """Edge length (mm), facet area (cm^2) and dihedral angle (deg) statistics of a triangulated mesh: how big
+    the facets are and how much neighbouring facets differ, which is what the runtime facet blend can show."""
+    import bmesh
+    me = ob.data
+    P = verts_gl(ob)
+    tri = bl.tris_np(me)
+    e = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+    ln = np.linalg.norm(P[e[:, 0]] - P[e[:, 1]], axis=1) * 1000
+    fn = np.cross(P[tri[:, 1]] - P[tri[:, 0]], P[tri[:, 2]] - P[tri[:, 0]])
+    area = 0.5 * np.linalg.norm(fn, axis=1)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    dih = np.array([e.calc_face_angle(0.0) for e in bm.edges if len(e.link_faces) == 2]) * 180.0 / np.pi
+    bm.free()
+    return {"edge_mm_median": round(float(np.median(ln)), 2), "edge_mm_p90": round(float(np.percentile(ln, 90)), 2),
+            "facet_cm2_median": round(float(np.median(area) * 1e4), 3), "facet_cm2_p90": round(float(np.percentile(area, 90) * 1e4), 3),
+            "facet_cm2_max": round(float(area.max() * 1e4), 2),
+            "dihedral_deg_median": round(float(np.median(dih)), 2), "dihedral_deg_p90": round(float(np.percentile(dih, 90)), 2),
+            "dihedral_deg_p99": round(float(np.percentile(dih, 99)), 2)}
