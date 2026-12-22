@@ -13,7 +13,7 @@ describe('late allowance', () => {
   })
 
   test('contacts, reactions, whooshes and stings sound late rather than vanish', () => {
-    for (const c of ['slap', 'finisherSlap', 'struck', 'collarTick', 'cashReact', 'mangoHurt', 'spectatorOoh', 'swipeWhoosh', 'duckSwish', 'finisherWhiff', 'boxCrash', 'winSting', 'loseSting', 'carAlarm', 'rematchWhoosh', 'uiTap'] as const) {
+    for (const c of ['slap', 'finisherSlap', 'struck', 'collarTick', 'cashReact', 'mangoHurt', 'spectatorOoh', 'swipeWhoosh', 'duckSwish', 'finisherWhiff', 'boxCrash', 'winSting', 'loseSting', 'carAlarm', 'rematchWhoosh', 'uiTap', 'catHiss', 'catSpit', 'catGrumble', 'catPurr', 'catStartle'] as const) {
       assert.ok(lateAllowanceMs(CUES[c]) >= 250, `${c}: ${lateAllowanceMs(CUES[c])} ms`)
     }
   })
