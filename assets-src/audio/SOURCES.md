@@ -5,7 +5,7 @@ Every cat voice in the game is cut from the 24 real recordings below. All of the
 How the recordings become the game's voice bank:
 
 1. `python -E -P assets-src/audio/fetch.py` downloads each file in `sources.json` into its own folder under `captures/audio-src/`. That folder is git-ignored, and nothing in it is ever run. The script checks each file against the size and SHA-256 recorded in `sources.json`. With `--check` it only verifies what is already there.
-2. `python -E -P assets-src/audio/build.py` cuts, cleans, pitches and levels the clips (numpy and ffmpeg, recipe in `build.py`, DSP in `catdsp.py`). It writes one MP3 sprite, `public/assets/audio/cats.mp3` (mono, 44.1 kHz, 80 kbps, about 655 KiB, 106 clips), and its manifest, `src/audio/samples/bank.ts`. Add `--preview` to also write every clip as WAV to `captures/audio/bank/`.
+2. `python -E -P assets-src/audio/build.py` cuts, cleans, pitches and levels the clips (numpy and ffmpeg, recipe in `build.py`, DSP in `catdsp.py`). It writes one MP3 sprite, `public/assets/audio/cats.mp3` (mono, 44.1 kHz, 80 kbps, about 642 KiB, 106 clips), and its manifest, `src/audio/samples/bank.ts`. Then it decodes the sprite it wrote and records the phone-band level of the held voices, as decoded, in `assets-src/audio/levels.json` with the sprite's SHA-256 (`tests/audio-loops.test.ts` reads it). Add `--preview` to also write every clip as WAV to `captures/audio/bank/`.
 
 All 24 were retrieved on 2026-12-22, and each licence was read on the sound's own page (BigSoundBank) or in its file page's wikitext (Wikimedia Commons) the same day. Copies of those pages are kept next to each download.
 
@@ -25,7 +25,7 @@ These steps are common to every clip:
 
 **Time:** time changes use WSOLA, which keeps the pitch.
 
-**Loops:** loop bodies are crossfaded into seamless loops.
+**Loops:** loop bodies are crossfaded into seamless loops. A loop is cut only from audio that is voiced the whole way: the build stops if any stretch over 50 ms of a loop, measured round its wrap in 20 ms frames of the phone band (a 350 Hz high-pass), falls more than 15 dB under the loop's median. It checks again on the decoded sprite.
 
 **Sprite guards:** in the sprite each loop sits between copies of its own tail and head, so the codec's edges fall outside it.
 
@@ -37,8 +37,8 @@ Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Each sou
 |---|---|---|---|
 | bsb-0903 | [Meow](https://bigsoundbank.com/meow-s0903.html) | Seven yowls of a big tom cut into an opening (la) and a closing (wu). Each is pitched to 330 Hz (−3.9 to +1.2 st) and held on its pitch: the slow contour is removed by time-varying varispeed, keeping the wobble. Each la opens where the pitch settles after the yowl's leap. Rough "hot" takes add the throat pulsing of bsb-0658, a soft clip and some of its grit. | Cash's LAWULAWU chew (`lawu`), all intensities |
 | bsb-0817 | [Two Cats Fighting](https://bigsoundbank.com/two-cats-fighting-s0817.html) | Four 0.6 s stretches of the night fight's yowl breaking into the scream. | Cash's squall: `cashReact` `mrrow` (the finisher reaction and the KO launch) |
-| bsb-0658 | [Cat complaining](https://bigsoundbank.com/cat-complaining-s0658.html) | Four growls with a hard start, each cut 20 ms before it reaches full voice. A soft first 100 ms is lifted to the growl's body as a phone speaker hears it (at most +12 dB, gone by 200 ms). Five long growls become seamless loops of 1.3–1.7 s. Four short frustrated growls (0.55 s). Its pulse envelope and grit also roughen Cash's hot yowls and Mango's hurt. | Mango's held growl (`growl`, `growlHold`); `catGrumble` for Mango (`bapBlocked`); texture in `lawu` and `mangoHurt` |
-| bsb-0436 | [Cat Purr](https://bigsoundbank.com/cat-purr-s0436.html) | A 3.5 s seamless loop, and two 1.6 s swells (0.25 s in, 0.5 s out). | The sleeper's purr (`sleeperSnore`); the victory purr (`catPurr`, layered on `winSting`) |
+| bsb-0658 | [Cat complaining](https://bigsoundbank.com/cat-complaining-s0658.html) | Four growls with a hard start, each cut 20 ms before it reaches full voice. A soft first 100 ms is lifted to the growl's body as a phone speaker hears it (at most +12 dB, gone by 200 ms). Each is levelled so its body (0.20–0.36 s) sits at −21 dB RMS in the phone band. Five stretches where the long growls never stop (0.30–1.80, 5.50–7.30, 10.97–12.50, 20.48–21.97 and 35.25–36.90 s) become seamless loops of 1.23–1.54 s. Each loop is cut where its tail's spectrum best matches its head, crossfaded over 0.2 s, evened out over 150 ms windows (80%, at most ±9 dB) and levelled to the same −21 dB in the phone band. Four short frustrated growls (0.55 s). Its pulse envelope and grit also roughen Cash's hot yowls and Mango's hurt. | Mango's held growl (`growl`, `growlHold`); `catGrumble` for Mango (`bapBlocked`); texture in `lawu` and `mangoHurt` |
+| bsb-0436 | [Cat Purr](https://bigsoundbank.com/cat-purr-s0436.html) | A 3.55 s seamless loop (5.30–9.15 s, crossfaded over 0.3 s), and two 1.6 s swells (0.25 s in, 0.5 s out). | The sleeper's purr (`sleeperSnore`); the victory purr (`catPurr`, layered on `winSting`) |
 | bsb-1881 | [Cat roar #1](https://bigsoundbank.com/cat-roar-1-s1881.html) | A hiss, by ear and by spectrum ("roar" on the site). Its swell is trimmed so it hits at once (12 ms attack, 0.12 s release). A 0.2 s spit is cut from its middle with a 2 ms attack and a fast decay, plus a lip "puh". | `catHiss` (`cheapShot`); `catSpit` (`struck`, `swipeWhoosh`, `finisherSlap`, `bapHit`); the growl press's rasp |
 | bsb-1882 | [Cat roar #2](https://bigsoundbank.com/cat-roar-2-s1882.html) | As bsb-1881. | As bsb-1881 |
 | bsb-1883 | [Cat roar #3](https://bigsoundbank.com/cat-roar-3-s1883.html) | As bsb-1881. | As bsb-1881 |

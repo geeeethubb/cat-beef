@@ -277,7 +277,29 @@ function groupOf(index: number, base: string): string {
 const GROWL_GAIN = dbToGain(1)
 const RASP_GAIN = dbToGain(7)
 /** A recorded growl swells more slowly than the synth: its first instant gets a bigger bite (× GROWL_ONSET). */
-const BITE = 1.5
+export const BITE = 1.5
+
+/**
+ * The held growl's shape over the recorded takes. build.py levels the onset takes (on their body after the
+ * bite) and the loops on the same phone-band RMS, so the loop that takes over carries the onset's level on.
+ * The press bites (GROWL_ONSET × BITE at 12 ms) and settles; the hold builds to full voice (gain 1) by `full`
+ * s and swells on to `swell` by `swellAt` s, where it stays until the release: a growl that swells, never one
+ * that sags under its own bite. The onset take hands over to the loop over `handoff` (s, equal power).
+ */
+export const GROWL_HOLD = { full: 0.4, swell: dbToGain(1.4), swellAt: 1.0, handoff: [0.26, 0.36] } as const
+
+/** Equal-power fade curves (cos out, sin in) for a handoff between two uncorrelated takes. */
+const HANDOFF_STEPS = 17
+const fadeCurve = (rise: boolean): Float32Array<ArrayBuffer> => {
+  const c = new Float32Array(HANDOFF_STEPS)
+  for (let i = 0; i < HANDOFF_STEPS; i++) {
+    const th = (i / (HANDOFF_STEPS - 1)) * (Math.PI / 2)
+    c[i] = rise ? Math.sin(th) : Math.cos(th)
+  }
+  return c
+}
+const FADE_OUT = fadeCurve(false)
+const FADE_IN = fadeCurve(true)
 
 /** Mango's held growl (onset growls fading into a seamless loop of a real growl). */
 export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; settle: number; rasp: number }): SynthOut | null {
@@ -288,12 +310,12 @@ export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; se
   const on = pickClip(s.ctx, 'growl.on', 'mango.growl.on', s.rng)
   const loop = pickClip(s.ctx, 'growl.loop', 'mango.growl.loop', s.rng)
   const env = g.gain(0)
-  // the press bites at once (GROWL_ONSET, as the synth growl), settles, then builds to the charge
+  // the press bites at once (GROWL_ONSET, as the synth growl), settles, then builds to the charge and swells
   env.gain.setValueAtTime(0, t)
   env.gain.linearRampToValueAtTime(Math.min(1, onset.body * BITE), t + 0.012)
   env.gain.linearRampToValueAtTime(onset.settle * BITE, t + 0.07)
-  env.gain.linearRampToValueAtTime(1, t + 0.4)
-  env.gain.linearRampToValueAtTime(0.92, t + 0.6)
+  env.gain.linearRampToValueAtTime(1, t + GROWL_HOLD.full)
+  env.gain.linearRampToValueAtTime(GROWL_HOLD.swell, t + GROWL_HOLD.swellAt)
   const lp = g.filter('lowpass', 2200, 0.5)
   lp.frequency.setValueAtTime(2200, t)
   lp.frequency.exponentialRampToValueAtTime(6000, t + 0.4)
@@ -309,24 +331,24 @@ export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; se
     p.node.connect(s.out)
   } else outG.connect(s.out)
   // the onset growl, rising in pitch with the charge
+  const [h0, h1] = GROWL_HOLD.handoff
   const onR = clipRegion(b, on)
   const a = g.region(b.buffer, t, onR.offset, onR.dur, 0.94 * k)
   a.playbackRate.setValueAtTime(0.94 * k, t)
   a.playbackRate.linearRampToValueAtTime(1.04 * k, t + 0.4)
   const ag = g.gain(1)
-  ag.gain.setValueAtTime(1, t + 0.26)
-  ag.gain.linearRampToValueAtTime(0, t + 0.36)
+  ag.gain.setValueCurveAtTime(FADE_OUT, t + h0, h1 - h0)
   a.connect(ag)
   ag.connect(lp)
-  // the loop body takes over under it
+  // the loop body takes over under it, from anywhere in its first half (every loop is voiced all the way
+  // round: build.py checks each one, and tests/audio-loops.test.ts the decoded sprite)
   const lr = clipRegion(b, loop)
   const startAt = lr.offset + s.rng() * lr.dur * 0.5
-  const l = g.loopRegion(b.buffer, t + 0.26, lr.offset, lr.dur, 1.0 * k, startAt)
-  l.playbackRate.setValueAtTime(1.0 * k, t + 0.26)
+  const l = g.loopRegion(b.buffer, t + h0, lr.offset, lr.dur, 1.0 * k, startAt)
+  l.playbackRate.setValueAtTime(1.0 * k, t + h0)
   l.playbackRate.linearRampToValueAtTime(1.04 * k, t + 0.4)
   const lg = g.gain(0)
-  lg.gain.setValueAtTime(0, t + 0.26)
-  lg.gain.linearRampToValueAtTime(1, t + 0.36)
+  lg.gain.setValueCurveAtTime(FADE_IN, t + h0, h1 - h0)
   l.connect(lg)
   lg.connect(lp)
   // the "grr" of the first instant: 90 ms of a real hiss's breath around 2.8 kHz, where these hisses

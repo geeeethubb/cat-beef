@@ -29,7 +29,10 @@ describe('voice bank manifest', () => {
       assert.ok(c.start >= prevEnd, `${c.id} starts at ${c.start} before ${prevEnd}`)
       prevEnd = c.start + c.dur
       assert.ok(prevEnd <= BANK.seconds, `${c.id} ends past the sprite`)
-      assert.ok(c.loudDb <= -13 && c.loudDb >= -21, `${c.id} level ${c.loudDb}`)
+      // Mango's growl takes are levelled on the band a phone plays (build.py GROWL_PHONE_DB), so a deep take
+      // with more low end measures louder over the full band
+      const loudest = c.id.startsWith('mango.growl.') ? -9 : -13
+      assert.ok(c.loudDb <= loudest && c.loudDb >= -21, `${c.id} level ${c.loudDb}`)
     }
   })
 

@@ -39,6 +39,24 @@ Cash's strike now lands with his spit, so a phone hears the hit itself, about 7 
 
 The press rows measure the whole mix. Each press lands 40 ms into a la, and they read lower now because the recorded la is quieter at that moment. The growl itself is not quieter. Rendered as the round plays them, once with and once without the growl (limiter off, so the difference is the growl exactly), the growl's first 50 ms sit 1.2–1.7 dB under the la in the phone band, where the synthesized growl sat 8 dB under the synthesized la. Above 5.6 kHz the growl sits 12–13 dB over the la (synth: 5–6 dB). Alone, the growl's first 50 ms measure −25.3 to −28.4 dB phone over 12 seeds, against −26.4 for the synth. Not yet checked by ear on a phone.
 
+### The held growl
+
+Measured on 16 holds of 1.9 s, 2.5 s apart, each with its own seeded takes and loop start (the lab's `growlHolds`, Edge OfflineAudioContext at 48 kHz, limiter on). Levels are 50 ms windows of the phone band, each hold's median, then the median over the holds.
+
+| 16 holds of 1.9 s, 50 ms phone band | Gapped bank (41e7a7f) | Synth voices | Now |
+|---|---|---|---|
+| Bite (loudest 50 ms of the first 100 ms) | −25.9 | −26.2 | −25.2 |
+| Body 0.3–1.0 s / 1.0–1.9 s | −31.0 / −32.1 | −26.4 / −27.8 | −24.1 / −23.5 |
+| Body minus bite (worst hold) | −5.8 / −5.3 (−22.1) | −0.2 / −1.6 (−2.4) | +1.0 / +1.6 (+0.3) |
+| Swell: 0.8–1.2 s over 0.2–0.4 s | −8.1 | +1.8 | +0.9 |
+| Deepest 50 ms under the hold's median (worst hold) | −21.7 (−40.3) | −8.5 (−9.1) | −4.5 (−11.0) |
+| Holds with a dropout (over 50 ms, more than 15 dB under the hold's median) | 8 (150–450 ms) | 0 | 0 |
+| Body, full band | −24.9 / −25.6 | −20.5 / −18.7 | −17.8 / −16.9 |
+
+A second set of 32 holds: body minus bite +1.4 / +1.7 dB (worst +0.6), swell +1.3, no dropouts.
+
+The gapped loops were cut across the pauses between a long growl's breaths: three of the five held a near-silence of 175–435 ms (33–46 dB under), and a hold whose loop started near one went quiet. The loops now come from stretches voiced all the way through, levelled on the phone band to the onset takes' body, and the onset hands over with an equal-power crossfade. The build stops if any 50 ms of a loop falls 15 dB under its median, before or after the codec. `tests/audio-loops.test.ts` checks every loop in the decoded sprite (`assets-src/audio/levels.json`, tied to the sprite by its SHA-256). It also models 24 holds on the real engine and checks them: the body's median at most 1 dB under the bite, any 100 ms at most 3 dB under, any 50 ms at most 5 dB under, and no fade after the first half second. These are measurements only. Nobody has listened to it yet.
+
 ## Cues
 
 Timing column legend:
@@ -54,7 +72,7 @@ Timing column legend:
 | **lawuMango** | `chewStart`: Mango's idle taunt, `mangoTaunt()` (wu-la-wu) | **Recorded:** a studio cat's meows (8 takes), pitched to about 520 Hz and articulated as Cash's (same glides), with no rough takes and no smack, panned left. **Fallback:** the formant voice, lower (335 Hz), rounder, less drive. | 3 syllables ≈ 0.75 s | +1 / −8.6 / −21.3 | 80 · 2 · 0.2 | Mango's head roll (24° / 320 ms) | Must end before the tell (the director checks). Choked by `tell()`. |
 | **ambience** | `roundStart` (`startAmbience()`); runs between rounds | Held bed. Brown traffic roar, pink mid texture with slow swell, wandering car band, 120/240/360 Hz deli hum (left), air. Distant honk or siren every 7–16 s. | Held loop | +5 / −12.9 / −31.9 | 0 · 1 · 0 | The street | World bus: the only bus the tell ducks. |
 | **trainPass** | Once per round (director, mid-round) | Girder rumble (brown and pink), steel roar and rail hiss bands for phones. 4 cars × 2 trucks × 2 axles of PCM wheel clacks, motor whine with doppler drop, flange squeal. Pan from far right to near right and back. | 6.4 s | −1 / −3.7 / −29.0 | 8000 · 1 · 0.3 | Elevated train on the right | World bus, so a tell during the pass still ducks it. |
-| **growl** | `growlStart` → `play`; `growlStop` → `stop(handle)`; also `growlHold` (alias) | Held. **Recorded:** Mango's growl. An onset take (4 hard-starting growls, the first 100 ms lifted for phones) rises 0.94→1.04 in rate over 400 ms as the charge builds. At 0.26 s a seamless loop takes over (5 long growls, 1.3–1.7 s). The press bites: 0→`GROWL_ONSET.body` × 1.5 in 12 ms, settling by 70 ms, with 90 ms of a real hiss's breath band-passed at 2.8 kHz as the "grr". Lowpass opening 2.2→6 kHz, a 1.5 kHz presence lift (+9 dB) for phones. The release drops the rate to 0.82 in 90 ms. **Fallback:** two detuned saws 70→96 Hz, AM flutter, drive, breath hiss, /ə/-/o/ formants, the same `GROWL_ONSET` bite and rasp. | Held (max 8 s) | −2 / −10.8 / −25.6 (first 50 ms: −25.3 to −28.4; synth −26.4) | 120 · 1 · 0.3 | Mango's growl pose, ring filling | Sits about 7 dB under the chew. See the press rows above. Choked by `tell()` if still held. |
+| **growl** | `growlStart` → `play`; `growlStop` → `stop(handle)`; also `growlHold` (alias) | Held. **Recorded:** Mango's growl. An onset take (4 hard-starting growls, the first 100 ms lifted for phones) rises 0.94→1.04 in rate over 400 ms as the charge builds. From 0.26 to 0.36 s an equal-power crossfade hands it to a seamless loop (5 stretches of long growls voiced all the way through, 1.23–1.54 s, levelled to the onset's body on the phone band), which starts anywhere in its first half. The press bites: 0→`GROWL_ONSET.body` × 1.5 in 12 ms, settling by 70 ms, with 90 ms of a real hiss's breath band-passed at 2.8 kHz as the "grr". The body is back at full level by 0.4 s and swells 1.4 dB by 1 s (`GROWL_HOLD` in `synth/sampled.ts`). Lowpass opening 2.2→6 kHz, a 1.5 kHz presence lift (+9 dB) for phones. The release drops the rate to 0.82 in 90 ms. **Fallback:** two detuned saws 70→96 Hz, AM flutter, drive, breath hiss, /ə/-/o/ formants, the same `GROWL_ONSET` bite and rasp. | Held (max 8 s) | −2 / −10.8 / −25.6 (first 50 ms: −25.3 to −28.4; synth −26.4) | 120 · 1 · 0.3 | Mango's growl pose, ring filling | See the press rows and [the held growl](#the-held-growl) above. Choked by `tell()` if still held. |
 | **charged** | `charged` (400 ms of growl) | Gold "ting": 6 inharmonic bell partials from 2093 Hz with detuned twins (τ 45–130 ms), hiss, rising glint, chain jingle. | 0.35 s audible (0.7 s tail) | −5 / −7.0 / −27.9 | 300 · 1 · 0 | Gold ring locks on | Decision cue. Short, so it never covers the chew climax. Choked by `tell()`. |
 | **duckSwish** | `dodge` (immediate input feedback) | High-passed white noise band 3.4→1.3 kHz plus a falling 1100→520 Hz "zip" chirp. Pan left. | 0.16 s | −2 / −8.2 / −29.8 | 120 · 2 · 1 | Mango ducks | The first sound after the silent tell. |
 | **swipeWhoosh** | Cash's strike whiffs (dodge success; director plays it 40–60 ms after the duck); also `bapSwing` (alias, from the left) | Pink band 380→1500→520 Hz plus brown body. `pan` is the side the swing starts from (default 0.45: right to left). Layer: Cash's spit (`catSpit`, −3 dB) as the paw passes. | 0.3 s | +4 / −6.5 / −26.1 (bare: −6.9 / −29.1) | 120 · 2 · 1 | Cash's paw passing over Mango | Recovery of Cash's anticipation. |
@@ -83,7 +101,7 @@ Timing column legend:
 
 ## The voice bank (recorded cats)
 
-`public/assets/audio/cats.mp3` is one MP3 sprite: mono, 44.1 kHz, 80 kbps, 66.9 s, 669,780 bytes. It holds 106 clips in 21 groups. `src/audio/samples/bank.ts` is its generated manifest: each clip's start, length, level and pitch, and the groups. Both are built by `assets-src/audio/build.py` from the 24 recordings listed in `assets-src/audio/SOURCES.md` (all CC0 or public domain).
+`public/assets/audio/cats.mp3` is one MP3 sprite: mono, 44.1 kHz, 80 kbps, 65.7 s, 657,241 bytes. It holds 106 clips in 21 groups. `src/audio/samples/bank.ts` is its generated manifest: each clip's start, length, level and pitch, and the groups. Both are built by `assets-src/audio/build.py` from the 24 recordings listed in `assets-src/audio/SOURCES.md` (all CC0 or public domain).
 
 - **Loading** (`src/audio/samples.ts`).
   - `prewarm()` starts the fetch on the title screen, at the end of the boot task, with `priority: 'low'`. `unlock()` starts it too if it has not started.
@@ -93,7 +111,7 @@ Timing column legend:
 - **Codec delay.** The sprite opens with a sync pulse at 0.05 s (1.6 ms of 2.4 kHz). The decoder's delay is measured by cross-correlation with sub-sample refinement, and every clip offset is corrected by it. Measured in Edge: −0.0002 ms, score 0.9997. A score under 0.5 assumes no delay.
 - **Fallback.** Every creature synth asks the bank first. While it is loading, switched off or failed, the synthesized voice plays. The test suite checks that every cue still sounds with no bank.
 - **Variety.** A cue never repeats the take it played last on that context. Picks come from the cue's seeded RNG, so a replay chooses the same takes.
-- **Memory.** About 12.8 MB decoded (66.9 s of 32-bit mono at 48 kHz).
+- **Memory.** About 12.6 MB decoded (65.7 s of 32-bit mono at 48 kHz).
 
 Load timing, measured on the production build in headless Edge (390x844):
 

@@ -16,6 +16,7 @@ cat's register (varispeed, so a bigger cat also gets lower formants), time-fitte
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -32,6 +33,7 @@ SRC_DIR = os.path.join(ROOT, 'captures', 'audio-src')
 PREVIEW_DIR = os.path.join(ROOT, 'captures', 'audio', 'bank')
 OUT_MP3 = os.path.join(ROOT, 'public', 'assets', 'audio', 'cats.mp3')
 OUT_TS = os.path.join(ROOT, 'src', 'audio', 'samples', 'bank.ts')
+OUT_LEVELS = os.path.join(HERE, 'levels.json')
 SR = D.SR
 MARKER_AT = 0.05
 HEAD = 0.12
@@ -158,6 +160,39 @@ def crossfade_loop(x: np.ndarray, xf: float) -> np.ndarray:
     return b
 
 
+def _band_spectrum(x: np.ndarray, lo: float = 200.0, hi: float = 6000.0) -> np.ndarray:
+    """Mean log magnitude spectrum (dB, 1024-point Hann frames, `lo`-`hi` Hz) of a stretch."""
+    n = 1024
+    S = np.abs(D.stft(x.astype(np.float32), n, 256))
+    f = np.fft.rfftfreq(n, 1 / SR)
+    return 20 * np.log10(S[:, (f >= lo) & (f <= hi)].mean(axis=0) + 1e-9)
+
+
+def matched_loop(x: np.ndarray, xf: float, shrink: float = 0.08, min_len: float = 1.2) -> np.ndarray:
+    """crossfade_loop over the first len(x) - k samples, k up to `shrink` s (the loop kept at least `min_len` s),
+    choosing the cut whose crossfade joins the most alike: the head and what follows the end compared by their
+    band spectra and level."""
+    X = int(xf * SR)
+    head = _band_spectrum(x[:X])
+    best, best_k = np.inf, 0
+    room = max(0, min(int(shrink * SR), len(x) - X - int(min_len * SR)))
+    for k in range(0, room + 1, int(0.002 * SR)):
+        L = len(x) - k - X
+        tail = _band_spectrum(x[L:L + X])
+        d = float(np.mean(np.abs(tail - head)))
+        if d < best:
+            best, best_k = d, k
+    return crossfade_loop(x[:len(x) - best_k], xf)
+
+
+def assert_continuous(cid: str, y: np.ndarray, cyclic: bool) -> None:
+    """A held voice never drops out: no stretch over 50 ms of 20 ms phone-band frames more than 15 dB under
+    the clip's median (a loop is checked round its wrap). The build stops on a clip that does."""
+    holes = D.level_holes(D.phone_frames(y, SR, cyclic=cyclic), cyclic=cyclic)
+    if holes:
+        raise SystemExit(f'{cid} drops out: ' + ', '.join(f'{a:.3f} s + {L * 1000:.0f} ms ({d:.0f} dB under)' for a, L, d in holes))
+
+
 def spit_from(h: np.ndarray, seed: int, length=0.2) -> np.ndarray:
     """A spit: the loud middle of a real hiss under a hard attack (2 ms) and a fast decay, with a lip 'puh'."""
     rng = np.random.default_rng(seed)
@@ -193,6 +228,16 @@ MANGO_SYL_LEN = 0.40
 # the part of a syllable clip a chew beat plays (110-250 ms at rates up to ~1.3): its level is set there
 HEAD_PLAYED = ('head', 0.3)
 TAIL_PLAYED = ('tail', 0.3)
+# Mango's held growl (bsb-0658). The loops: the steady middle of five long growls (s), each inside the growl's
+# plateau (no 20 ms frame more than 10 dB under its median in the phone band before the crossfade).
+GROWL_LOOPS = [(0.30, 1.80), (5.50, 7.30), (10.97, 12.50), (20.48, 21.97), (35.25, 36.90)]
+GROWL_LOOP_XF = 0.2
+# Phone-band RMS (dBFS) of every growl take: a loop over all of it, an onset over its body after the lifted
+# bite and before its fade (GROWL_ON_BODY, s: where the loop takes over in the game, 0.26-0.36 s).
+GROWL_PHONE_DB = -21.0
+GROWL_ON_BODY = (0.2, 0.36)
+# The sleeper's purr loop (bsb-0436, s): a stretch whose breath turns are short (the old one held a 55 ms turn).
+PURR_LOOP = (5.30, 9.15)
 
 
 def build_clips() -> list[dict]:
@@ -201,9 +246,16 @@ def build_clips() -> list[dict]:
     def add(cid: str, y: np.ndarray, group: str, **meta):
         y = D.fade(y, SR, meta.pop('fin', 0.003), meta.pop('fout', 0.012))
         level_on = meta.pop('level_on', None)
+        phone_on = meta.pop('phone_on', None)
         if meta.pop('norm', True):
             target = meta.pop('target', TARGET_DB)
-            if level_on is None:
+            if phone_on is not None:
+                # levelled on the band a phone plays (RMS over [a, b) s; b None: to the end), peaks under -1 dBFS
+                a, b = phone_on
+                part = y[int(a * SR):(int(b * SR) if b is not None else len(y))]
+                g = 10 ** ((target - D.phone_rms_db(part, SR)) / 20)
+                y = (y * min(g, 10 ** (-1 / 20) / (np.abs(y).max() + 1e-9))).astype(np.float32)
+            elif level_on is None:
                 y = D.normalize_loud(y, SR, target)
             else:
                 # levelled on the part the game plays (a la's head, a wu's tail), peaks still under -1 dBFS
@@ -211,6 +263,8 @@ def build_clips() -> list[dict]:
                 part = y[:int(sec * SR)] if end == 'head' else y[-int(sec * SR):]
                 g = 10 ** ((target - D.loudest_rms_db(part, SR)) / 20)
                 y = (y * min(g, 10 ** (-1 / 20) / (np.abs(y).max() + 1e-9))).astype(np.float32)
+        if meta.get('loop'):
+            assert_continuous(cid, y, cyclic=True)
         clips.append({'id': cid, 'group': group, 'y': y.astype(np.float32), **meta})
 
     # Cash: la = the onset of each yowl (the mouth opening: "mrrAA"), wu = its end (closing: "-ooww").
@@ -267,7 +321,9 @@ def build_clips() -> list[dict]:
 
     # Mango's growl (0658, a studio growl; the "hold to growl"): onsets that bite, and long seamless loops.
     # The onsets are the growls that start hard in the band a phone plays (above 350 Hz they reach full
-    # voice within 0.25 s); the loops are the long, steady growls.
+    # voice within 0.25 s); the loops are the steady middles of long growls. Both are levelled on the band a
+    # phone plays (GROWL_PHONE_DB: an onset on its body after the bite, a loop over all of it), so the loop
+    # that takes over from an onset carries its level on; the game's envelope then swells the hold.
     noise_0658 = seg('bsb-0658', 26.6, 27.6)
     rms = lambda a: float(np.sqrt(np.mean(a ** 2)) + 1e-9)  # noqa: E731
     onsets = [(10.95, 12.7), (14.7, 16.0), (41.7, 43.1), (48.7, 50.1)]
@@ -285,22 +341,26 @@ def build_clips() -> list[dict]:
         lift = float(np.clip(rms(pw[int(0.1 * SR):]) / rms(pw[:int(0.06 * SR)]), 1.0, 4.0))
         t = np.arange(len(g)) / SR
         g *= np.interp(t, [0.0, 0.1, 0.2], [lift, lift, 1.0]).astype(np.float32)
-        add(f'mango.growl.on.{k}', g, 'mango.growl.on', fout=0.06)
+        # its body up to where the loop takes over (0.26-0.36 s in the game) sets its level
+        add(f'mango.growl.on.{k}', g, 'mango.growl.on', fout=0.06, phone_on=GROWL_ON_BODY, target=GROWL_PHONE_DB)
         # short frustrated growls (bap blocked): the same hard starts, a quick swell and cut-off
         if k < 4:
             gr = y[o2:o2 + int(0.55 * SR)].copy()
             t = np.arange(len(gr)) / SR
             gr = gr * np.clip(t / 0.03, 0, 1) * np.clip((0.55 - t) / 0.18, 0, 1)
             add(f'mango.grumble.{k}', gr, 'mango.grumble')
-    growls = [(0.0, 2.4), (5.2, 7.6), (16.6, 18.5), (35.4, 37.6), (44.8, 47.2)]
-    for k, (a, b) in enumerate(growls):
-        y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
-        on = onset_index(y, -24)
-        body = y[on + int(0.25 * SR):]
-        body = body[:min(len(body), int(1.9 * SR))]
-        if len(body) > int(1.2 * SR):
-            loop = crossfade_loop(body, 0.22)
-            add(f'mango.growl.loop.{k}', loop, 'mango.growl.loop', fin=0, fout=0, loop=True)
+    # The loops: only continuously voiced audio. Each stretch lies inside one growl's plateau, clear of its
+    # attack and of its decay into the room (the old cuts ran on past a growl's end, into the spectral gate's
+    # near-silence: holes of 79-235 ms inside three of the five loops). add() checks every loop round its wrap.
+    for k, (a, b) in enumerate(GROWL_LOOPS):
+        # cleaned with some context on each side, so the gate's frames at the cut are the voice's own
+        y = D.clean(seg('bsb-0658', a - 0.3, b + 0.3), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
+        body = y[int(0.3 * SR):len(y) - int(0.3 * SR)]
+        # a held growl holds: its slow breath swells (7-13 dB over 200 ms in these takes) evened out round the
+        # loop, its throat pulsing kept, so no stretch of a hold sags wherever the loop starts
+        loop = D.level_slow(matched_loop(body, GROWL_LOOP_XF), SR)
+        add(f'mango.growl.loop.{k}', loop, 'mango.growl.loop', fin=0, fout=0, loop=True, phone_on=(0.0, None), target=GROWL_PHONE_DB,
+            src='bsb-0658')
 
     # Cash's grumbles (guard up, the small "mrr" reaction): the big tom's low growl-moan (1887, 1886), lower.
     for k, (sid, a, b) in enumerate([('bsb-1887', 0.25, 0.85), ('bsb-1887', 1.6, 2.2), ('bsb-1887', 3.0, 3.6), ('bsb-1886', 0.2, 0.8)]):
@@ -363,7 +423,8 @@ def build_clips() -> list[dict]:
 
     # Purrs (0436: an 8-month-old tom, studio, dry): a seamless loop for the sleeper, a swell for the gloat.
     p = D.clean(seg('bsb-0436', 0.2, 10.0), SR, hp_hz=35, lp_hz=9000, gate_db=6)
-    add('purr.loop.0', crossfade_loop(p[int(0.3 * SR):int(4.1 * SR)], 0.3), 'purr.loop', fin=0, fout=0, loop=True, target=-18.0)
+    pa, pb = PURR_LOOP[0] - 0.2, PURR_LOOP[1] - 0.2
+    add('purr.loop.0', crossfade_loop(p[int(pa * SR):int(pb * SR)], 0.3), 'purr.loop', fin=0, fout=0, loop=True, target=-18.0)
     for k, (a, b) in enumerate([(4.4, 6.0), (6.2, 7.8)]):
         y = p[int(a * SR):int(b * SR)]
         t = np.arange(len(y)) / SR
@@ -450,6 +511,65 @@ def write_manifest(entries: list[dict], file: str, total: float, kbps: int) -> N
         f.write('\n'.join(lines) + '\n')
 
 
+def find_marker(x: np.ndarray) -> tuple[float, float]:
+    """Where the sync pulse came out of the decoder (s, to a fraction of a sample) and how well it matched:
+    the same search the game makes (src/audio/samples.ts findMarker)."""
+    w = D.marker(SR).astype(np.float64)
+    seg_ = x[:int((HEAD - 0.002) * SR)].astype(np.float64)
+    c = np.correlate(seg_, w, mode='valid')
+    k = int(np.argmax(c))
+    frac = 0.0
+    if 0 < k < len(c) - 1:
+        den = c[k - 1] - 2 * c[k] + c[k + 1]
+        if den < 0:
+            frac = 0.5 * (c[k - 1] - c[k + 1]) / den
+    score = float(c[k] / np.sqrt(np.sum(w * w) * max(1e-12, float(np.sum(seg_[k:k + len(w)] ** 2)))))
+    return (k + frac) / SR, score
+
+
+# The clips whose decoded levels the tests read (tests/audio-loops.test.ts): every loop, and the growl's onsets.
+LEVEL_GROUPS = ('mango.growl.on',)
+
+
+def write_levels(entries: list[dict], kbps: int) -> None:
+    """Decode the sprite as written, as a player's decoder will, and measure the held voices there: every loop
+    must still be continuous after the codec (the build stops otherwise), and each one's phone-band frames
+    (and the growl onsets') go to levels.json with the sprite's SHA-256, so a test can check them against this
+    very file."""
+    out = subprocess.run(['ffmpeg', '-v', 'error', '-i', OUT_MP3, '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'], capture_output=True, check=True).stdout
+    x = np.frombuffer(out, dtype='<f4').astype(np.float32)
+    at, score = find_marker(x)
+    if score < 0.5:
+        raise SystemExit(f'sync pulse not found in the decoded sprite (score {score:.2f})')
+    delay = at - MARKER_AT
+    lines = []
+    for e in entries:
+        if not (e.get('loop') or e['group'] in LEVEL_GROUPS):
+            continue
+        i0 = int(round((e['start'] + delay) * SR))
+        y = x[i0:i0 + int(round(e['dur'] * SR))]
+        loop = bool(e.get('loop'))
+        db = D.phone_frames(y, SR, cyclic=loop)
+        if loop:
+            holes = D.level_holes(db, cyclic=True)
+            if holes:
+                raise SystemExit(f"{e['id']} drops out after the codec: {holes}")
+        lines.append(f'  "{e["id"]}": {{"dur": {e["dur"]:.5f}, "loop": {"true" if loop else "false"}, "db": [{", ".join(f"{v:.1f}" for v in db)}]}}')
+    data = open(OUT_MP3, 'rb').read()
+    head = {
+        'note': 'GENERATED by assets-src/audio/build.py: the phone-band level of the held voices as decoded from the sprite '
+                '(tests/audio-loops.test.ts). Do not edit.',
+        'sprite': {'file': os.path.basename(OUT_MP3), 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'kbps': kbps},
+        'sampleRate': SR,
+        'decoderDelayMs': round(delay * 1000, 4),
+        'frames': {'win': int(round(SR * D.FRAME_WIN)), 'hop': int(round(SR * D.FRAME_HOP)), 'unit': 'samples at sampleRate',
+                   'band': '2nd-order Butterworth high-pass at 350 Hz', 'loops': 'measured round the wrap'},
+    }
+    body = ',\n'.join(f' {json.dumps(k)}: {json.dumps(v)}' for k, v in head.items())
+    with open(OUT_LEVELS, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('{\n' + body + ',\n "clips": {\n' + ',\n'.join(lines) + '\n }\n}\n')
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--preview', action='store_true')
@@ -460,6 +580,7 @@ def main() -> None:
     encode(sprite, OUT_MP3, a.kbps)
     total = len(sprite) / SR
     write_manifest(entries, os.path.basename(OUT_MP3), total, a.kbps)
+    write_levels(entries, a.kbps)
     if a.preview:
         os.makedirs(PREVIEW_DIR, exist_ok=True)
         for c in clips:

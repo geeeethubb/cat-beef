@@ -242,12 +242,85 @@ def loudest_rms_db(x: np.ndarray, sr: int, win: float = 0.1) -> float:
 
 
 def phone_weight(x: np.ndarray, sr: int, hz: float = 350.0) -> np.ndarray:
-    """The game's phone figure: 2nd-order high-pass (FFT magnitude response of an RBJ HP at Q 0.707)."""
+    """The game's phone figure: 2nd-order high-pass (FFT magnitude response of an RBJ HP at Q 0.707).
+    The filter is circular, so a loop body is filtered as it plays, round and round."""
     X = np.fft.rfft(x)
     f = np.fft.rfftfreq(len(x), 1 / sr)
     r = (f / hz) ** 2
     H = r / np.sqrt((1 - r) ** 2 + 2 * r)  # |H| of a Butterworth 2nd-order HP
     return np.fft.irfft(X * H, len(x)).astype(np.float32)
+
+
+def phone_rms_db(x: np.ndarray, sr: int) -> float:
+    """RMS level (dBFS) of the phone band (phone_weight) over the whole of `x`."""
+    y = phone_weight(np.asarray(x, dtype=np.float32), sr).astype(np.float64)
+    return float(10 * np.log10(np.mean(y * y) + 1e-20))
+
+
+def level_slow(x: np.ndarray, sr: int, win: float = 0.15, strength: float = 0.8, limit_db: float = 9.0) -> np.ndarray:
+    """Even out a loop body's slow swells (a growl's breath effort) and keep its fast pulsing: the phone band's
+    level in a `win` Hann window is pulled `strength` of the way to the body's mean, at most `limit_db` either
+    way. The window wraps round the loop, so the body stays seamless."""
+    x = np.asarray(x, dtype=np.float64)
+    n = len(x)
+    y = phone_weight(x.astype(np.float32), sr).astype(np.float64)
+    k = max(3, int(round(win * sr)))
+    w = np.zeros(n)
+    w[:k] = np.hanning(k)
+    w = np.roll(w, -(k // 2)) / w.sum()
+    p = np.maximum(np.fft.irfft(np.fft.rfft(y * y) * np.fft.rfft(w), n), 1e-12)
+    g = (np.mean(y * y) / p) ** (0.5 * strength)
+    lim = 10 ** (limit_db / 20)
+    return (x * np.clip(g, 1 / lim, lim)).astype(np.float32)
+
+
+# Continuity of a held voice: frames of the phone band, and the stretches where they drop out.
+FRAME_WIN = 0.02
+FRAME_HOP = 0.005
+
+
+def phone_frames(x: np.ndarray, sr: int, cyclic: bool = False, win: float = FRAME_WIN, hop: float = FRAME_HOP) -> np.ndarray:
+    """The phone band's RMS level (dB) in `win` frames every `hop`. `cyclic` measures a loop as it plays:
+    a frame starts at every hop of one pass, and the last ones run on into the loop's own head."""
+    y = phone_weight(np.asarray(x, dtype=np.float32), sr).astype(np.float64)
+    w, h, n = int(round(sr * win)), int(round(sr * hop)), len(y)
+    if cyclic:
+        yy = np.concatenate([y, y[:w]])
+        starts = np.arange(0, n, h)
+    else:
+        yy = y
+        starts = np.arange(0, max(1, n - w + 1), h)
+    c = np.concatenate([[0.0], np.cumsum(yy * yy)])
+    return 10 * np.log10((c[starts + w] - c[starts]) / w + 1e-20)
+
+
+def level_holes(db: np.ndarray, hop: float = FRAME_HOP, under: float = 15.0, min_s: float = 0.05,
+                cyclic: bool = False) -> list[tuple[float, float, float]]:
+    """Stretches of at least `min_s` (frames x hop) where every frame sits more than `under` dB under the
+    median frame: [(start s, length s, depth dB)]. With `cyclic`, a stretch may run across the wrap."""
+    db = np.asarray(db, dtype=np.float64)
+    if not len(db):
+        return []
+    ref = float(np.median(db))
+    low = db < ref - under
+    if not low.any():
+        return []
+    if low.all():
+        return [(0.0, len(db) * hop, float(ref - db.min()))]
+    k = int(np.argmin(low)) if cyclic else 0  # a cyclic search starts on a voiced frame
+    order = np.roll(np.arange(len(db)), -k)
+    out, i = [], 0
+    while i < len(order):
+        if low[order[i]]:
+            j = i
+            while j < len(order) and low[order[j]]:
+                j += 1
+            if (j - i) * hop >= min_s - 1e-9:
+                out.append((float(order[i] * hop), float((j - i) * hop), float(ref - db[order[i:j]].min())))
+            i = j
+        else:
+            i += 1
+    return out
 
 
 # ── editing ───────────────────────────────────────────────────────────────────
