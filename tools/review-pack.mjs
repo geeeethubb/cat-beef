@@ -2,7 +2,7 @@
 // Review pack: everything an independent reviewer needs to judge the ACTUAL build against the concept art.
 //
 //   node tools/review-pack.mjs --label cycle1 [--url http://localhost:5173/] [--seed 7] [--plan attract]
-//                              [--no-video] [--no-audio] [--no-quarter] [--no-perf]
+//                              [--no-video] [--no-audio] [--no-quarter] [--no-perf] [--no-cold]
 //
 // Writes captures/review/<label>/ (gitignored):
 //   events.json            round event log (deterministic: seeded bot plan, fixed 60 Hz sim steps)
@@ -14,7 +14,9 @@
 //                          from the director's logged audio calls; --no-audio for a silent file)
 //   round.wav              that soundtrack (48 kHz stereo, master limiter on)
 //   counters_quarter.mp4   the dodge -> counters -> finisher exchange at 0.25x (60 fps)
-//   perf.json              real-time run: frame-time percentiles, draw calls, triangles, render scale
+//   perf.json              real-time runs: frame-time percentiles, draw calls, triangles, render scale for a warm
+//                          window 2.5-8.5 s after the tap, plus firstRound / firstRound4x: a cold first round in
+//                          a fresh browser from the title tap, at 1x and 4x CPU throttling, with its long frames
 //   README.md              index with times and what each file shows
 import { chromium } from '@playwright/test'
 import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, copyFileSync } from 'node:fs'
@@ -221,9 +223,57 @@ if (!flag('no-perf')) {
     return { frames: ft.length, p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), max: +ft[ft.length - 1].toFixed(2), over20ms: ft.filter((x) => x > 20).length, info: cb.info ? cb.info() : null, mode: cb.mode ? cb.mode() : null }
   })
   await ctx.close()
+  // The run above reuses the browser that already rendered every beat (warm caches, the intro and first growl
+  // skipped). A player's first round is cold: a fresh browser, a real tap on the title and every HUD element's
+  // first display. Measure that too, at full speed and under 4x CPU throttling as a stand-in for a phone.
+  if (!flag('no-cold')) {
+    perf.firstRound = await coldRound(1)
+    perf.firstRound4x = await coldRound(4)
+  }
   writeFileSync(join(out, 'perf.json'), JSON.stringify(perf, null, 1))
 }
 await browser.close()
+
+/** One cold first round in a fresh browser: frame times from the title tap to 10 s after it. */
+async function coldRound(rate) {
+  const b = await chromium.launch({
+    channel: 'msedge',
+    headless: true,
+    args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--use-angle=d3d11', '--autoplay-policy=no-user-gesture-required'],
+  })
+  try {
+    const ctx = await b.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: Math.min(DPR, 2), hasTouch: true, isMobile: true })
+    const page = await ctx.newPage()
+    await page.goto(`${base}?plan=${plan}&seed=${seed}`, { waitUntil: 'load', timeout: 120000 })
+    await page.waitForFunction('window.__catbeef && window.__catbeef.ready && window.__catbeef.info().loaded', null, { timeout: 120000 })
+    await page.waitForTimeout(1000) // a second on the title, as a player would
+    if (rate > 1) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate })
+    await page.evaluate(() => {
+      const w = window
+      w.__ft = []
+      let last = performance.now()
+      const loop = (now) => {
+        w.__ft.push([now, now - last])
+        last = now
+        requestAnimationFrame(loop)
+      }
+      requestAnimationFrame(loop)
+    })
+    const tapAt = await page.evaluate(() => performance.now())
+    await page.touchscreen.tap(W / 2, H * 0.6)
+    await page.waitForTimeout(10000 * Math.max(1, rate / 2)) // throttled runs fall behind wall clock
+    const r = await page.evaluate((t0) => {
+      const ft = window.__ft.filter(([now]) => now > t0 && now - t0 <= 10000)
+      const d = ft.map(([, dt]) => dt).sort((x, y) => x - y)
+      const pct = (p) => +d[Math.min(d.length - 1, Math.floor(p * d.length))].toFixed(1)
+      const long = ft.filter(([, dt]) => dt > 50).map(([now, dt]) => [Math.round(now - t0), +dt.toFixed(1)])
+      return { frames: d.length, p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), max: +d[d.length - 1].toFixed(1), over50ms: long.length, msInLongFrames: Math.round(long.reduce((s, [, dt]) => s + dt, 0)), longFrames: long.slice(0, 20), mode: window.__catbeef.mode ? window.__catbeef.mode() : null }
+    }, tapAt)
+    return { cpuThrottle: rate, windowMs: '0-10000 after the title tap, fresh browser', ...r }
+  } finally {
+    await b.close()
+  }
+}
 
 const readme = [
   `# Review pack: ${label}`,
