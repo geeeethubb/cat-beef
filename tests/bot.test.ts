@@ -2,7 +2,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { rules, round as tuning } from '../src/tuning.ts'
-import { ATTRACT, Bot, CLEAN_KO, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
+import { ATTRACT, Bot, CLEAN_KO, FLINCH, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
 import type { Plan } from '../src/sim/bot.ts'
 import { auditEvents, eventsOf, firstOf, simulate } from '../src/sim/simulate.ts'
 import type { Input } from '../src/sim/types.ts'
@@ -128,16 +128,62 @@ describe('bot plans', () => {
       assert.equal(eventsOf(events, 'charged').length, 0)
       assert.ok(eventsOf(events, 'preSwipe').length >= tuning.nerve)
       assert.ok(inputs.filter((i) => i.kind === 'press').length > 20)
+      // Cash reads every flinch: each chew is extended once and its tell comes one fresh loop later.
+      const chews = eventsOf(events, 'chewStart')
+      const exts = eventsOf(events, 'chewExtend')
+      assert.equal(exts.length, chews.length)
+      assert.deepEqual(
+        eventsOf(events, 'tellStart').map((e) => e.t),
+        exts.map((c) => c.t + c.loopMs),
+      )
       const end = firstOf(events, 'roundEnd')
       assert.equal(end?.outcome, 'loss')
       assert.equal(end?.reason, 'ko')
+    }
+  })
+
+  test('FLINCH: an early flinch, Cash keeps chewing, then a dodge of the real tell, double counter and finisher: KO win', () => {
+    const flinchAt = FLINCH[0]?.flinchAt ?? Number.NaN
+    assert.ok(flinchAt > 0)
+    for (const seed of SEEDS) {
+      const { events, inputs } = run(FLINCH, seed)
+      assert.deepEqual(auditEvents(events), [])
+      assertWellFormed(inputs)
+      const chew = firstOf(events, 'chewStart')
+      assert.ok(chew)
+      const flinch = chew.t + flinchAt
+      assert.ok(flinchAt < chew.durationMs, 'the flinch lands inside the chew')
+      assert.deepEqual(eventsOf(events, 'preSwipe'), [{ type: 'preSwipe', t: flinch }])
+      const ext = eventsOf(events, 'chewExtend')
+      assert.equal(ext.length, 1)
+      const tell = flinch + (ext[0]?.loopMs ?? Number.NaN)
+      assert.ok(tell > chew.t + chew.durationMs, 'the tell came later than announced')
+      assert.deepEqual(eventsOf(events, 'tellStart'), [{ type: 'tellStart', t: tell, ex: 0 }])
+      const d = tell + 170
+      assert.deepEqual(firstOf(events, 'dodge'), { type: 'dodge', t: d, dodgeMs: 170 })
+      assert.deepEqual(
+        eventsOf(events, 'counterTap').map((e) => [e.t - d, e.n]),
+        [
+          [80, 1],
+          [240, 2],
+        ],
+      )
+      assert.equal(eventsOf(events, 'charged').length, 1)
+      assert.equal(firstOf(events, 'finisherRelease')?.success, true)
+      const ends = eventsOf(events, 'exchangeEnd')
+      assert.equal(ends.length, 1)
+      assert.deepEqual(ends[0]?.result, { taken: 0, dealt: 4, charged: false })
+      const end = firstOf(events, 'roundEnd')
+      assert.equal(end?.outcome, 'win')
+      assert.equal(end?.reason, 'ko')
+      assert.deepEqual(end?.nerve, { mango: 4, cash: 0 })
     }
   })
 })
 
 describe('bot mechanics', () => {
   test('the bot never triggers a rematch and goes quiet after the round', () => {
-    for (const plan of [ATTRACT, CLEAN_KO, SPAM]) {
+    for (const plan of [ATTRACT, CLEAN_KO, SPAM, FLINCH]) {
       const { events, inputs } = run(plan, 4)
       const endT = firstOf(events, 'roundEnd')?.t ?? Number.NaN
       assert.equal(eventsOf(events, 'rematch').length, 0)
@@ -160,6 +206,27 @@ describe('bot mechanics', () => {
     const a = simulate({ seed: 8, stepMs: 16, endT: 10000, bot })
     const b = simulate({ seed: 8, stepMs: 16, endT: 10000, bot })
     assert.deepEqual(b.events, a.events)
+  })
+
+  test('a flinch re-aims the taps still pending at the moved tell; a tap already down keeps its release', () => {
+    // Base = announced tell - 50: tap A goes down 20 ms before the flinch (held through it), tap B is
+    // planned 50 ms after the announced tell.
+    const plan: Plan = [{ swipeAt: -50, taps: [-20, 100] }]
+    for (const seed of [1, 2, 3]) {
+      const { events, inputs } = run(plan, seed)
+      assertWellFormed(inputs)
+      const chew = firstOf(events, 'chewStart')
+      const ext = firstOf(events, 'chewExtend')
+      assert.ok(chew && ext)
+      const announced = chew.t + chew.durationMs
+      const moved = ext.t + ext.loopMs
+      assert.equal(ext.t, announced - 50)
+      const presses = inputs.filter((i) => i.kind === 'press').map((i) => i.t)
+      const releases = inputs.filter((i) => i.kind === 'release').map((i) => i.t)
+      assert.deepEqual(presses.slice(0, 2), [announced - 70, moved + 50])
+      assert.deepEqual(releases.slice(0, 2), [announced - 25, moved + 95])
+      assert.equal(firstOf(events, 'tellStart')?.t, moved)
+    }
   })
 
   test('an empty plan does nothing', () => {

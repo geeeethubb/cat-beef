@@ -1,10 +1,13 @@
 // Deterministic scripted player for attract mode, captures and tests. It emits semantic Inputs
 // (no pointers) scheduled from event timestamps, never from frame times, so a run is identical at
-// any frame rate whose step is shorter than its earliest reaction (growlAt, default 40 ms).
+// any frame rate whose step is shorter than its earliest reaction (growlAt, default 40 ms) and than
+// the gap between a flinch and the next action aimed at the tell.
 //
-// Scheduling: on chewStart it plans the whole exchange (growl, swipe, taps) from the chew start and
-// the announced chew length; on finisherOpen it plans the finisher. One thumb: a press while
-// another is held lifts the held one first; a swipe while holding belongs to the held gesture.
+// Scheduling: on chewStart it plans the whole exchange (growl, flinch, swipe, taps) from the chew
+// start and the announced chew length; on finisherOpen it plans the finisher. When Cash reads a
+// flinch (chewExtend) the tell moves, and the swipe and taps still pending re-aim at the new tell
+// (a tap hold that already went down keeps its release). One thumb: a press while another is held
+// lifts the held one first; a swipe while holding belongs to the held gesture.
 import { rules } from '../tuning.ts'
 import type { GameEvent, Input, RoundState } from './types.ts'
 
@@ -21,7 +24,15 @@ export interface ExchangePlan {
   readonly growlAt?: number
   /** Growl hold length (ms). Omit for no growl. */
   readonly growlMs?: number
-  /** Swipe time, ms after tellStart. null or omitted = never dodge; negative = pre-swipe. */
+  /**
+   * A flinch, ms after chewStart: a swipe during the chew (the held gesture's, if one is held). Cash
+   * reads it and keeps chewing (the tell moves); the swipe and taps below re-aim at the new tell.
+   */
+  readonly flinchAt?: number
+  /**
+   * Swipe time, ms after tellStart. null or omitted = never dodge; negative = a pre-swipe before the
+   * tell announced at chewStart (a flinch: the tell moves and the taps re-aim, the swipe is spent).
+   */
   readonly swipeAt?: number | null
   /** Swipe distance in CSS px (default 48). */
   readonly swipePx?: number
@@ -64,10 +75,18 @@ export const LOSS: Plan = [{ swipeAt: null }]
 export const TIE: Plan = [{ swipeAt: null }, { swipeAt: 150, taps: [90] }, { swipeAt: 160 }]
 
 /**
- * Jumps the gun and mashes: a pre-swipe 90 ms before every tell (ignored) and taps all around it.
- * Never dodges and never banks a charge, so it loses by KO: restraint is what wins.
+ * Jumps the gun and mashes: a pre-swipe 90 ms before every announced tell and taps all around it.
+ * Cash reads each flinch and keeps chewing; the taps still pending follow the tell he moves, the
+ * swipe is spent. Never dodges and never banks a charge, so it loses by KO: restraint is what wins.
  */
 export const SPAM: Plan = [{ swipeAt: -90, taps: [-300, -230, -160, -100, -20, 50, 120, 190, 260, 330, 400] }]
+
+/**
+ * The attract demo of Cash reading a flinch: a growl, then Mango flinches early (1 s into the
+ * chew). Cash smirks and keeps chewing a fresh loop; Mango holds still, dodges the real tell, lands
+ * both counter slaps and the finisher: KO in one exchange.
+ */
+export const FLINCH: Plan = [{ growlMs: 480, flinchAt: 1000, swipeAt: 170, taps: [80, 240], finisher: { pressAt: 220, holdMs: 450 } }]
 
 type Op = 'up' | 'swipe' | 'down'
 const ORDER: Readonly<Record<Op, number>> = { up: 0, swipe: 1, down: 2 }
@@ -79,6 +98,8 @@ interface Action {
   /** Hold token linking a down to its up. */
   readonly hold: number
   readonly left: number
+  /** Aimed at the tell of this exchange (re-aimed when Cash moves it), or -1. */
+  readonly aim: number
 }
 
 export class Bot {
@@ -88,6 +109,8 @@ export class Bot {
   private seq = 0
   private holds = 0
   private ex = 0
+  /** The tell the pending actions of exchange `ex` are aimed at. */
+  private tellT = Number.NaN
   private queue: Action[] = []
   private held: { g: number; hold: number } | null = null
 
@@ -122,7 +145,11 @@ export class Bot {
         break
       case 'chewStart':
         this.ex = e.ex
-        this.planExchange(e.t, e.t + e.durationMs, this.entry(e.ex))
+        this.tellT = e.t + e.durationMs
+        this.planExchange(e.t, this.tellT, this.entry(e.ex))
+        break
+      case 'chewExtend':
+        if (e.ex === this.ex) this.reaim(e.t + e.loopMs)
         break
       case 'finisherOpen': {
         const f = this.entry(this.ex)?.finisher
@@ -140,24 +167,44 @@ export class Bot {
   private planExchange(chewT: number, tellT: number, p: ExchangePlan | undefined): void {
     if (!p) return
     if (p.growlMs !== undefined && p.growlMs > 0) this.holdFor(chewT + (p.growlAt ?? 40), p.growlMs)
+    if (typeof p.flinchAt === 'number') this.push(chewT + p.flinchAt, 'swipe', 0, p.swipePx ?? 48)
+    const aim = this.ex
     const swipeAt = typeof p.swipeAt === 'number' ? p.swipeAt : null
-    if (swipeAt !== null) this.push(tellT + swipeAt, 'swipe', 0, p.swipePx ?? 48)
+    if (swipeAt !== null) this.push(tellT + swipeAt, 'swipe', 0, p.swipePx ?? 48, aim)
     const base = tellT + (swipeAt ?? 0)
     const taps = [...(p.taps ?? [])].sort((a, b) => a - b)
     taps.forEach((at, k) => {
       const next = taps[k + 1]
-      this.holdFor(base + at, next === undefined ? this.tapMs : Math.min(this.tapMs, next - at))
+      this.holdFor(base + at, next === undefined ? this.tapMs : Math.min(this.tapMs, next - at), aim)
     })
   }
 
-  private holdFor(t: number, ms: number): void {
-    const hold = ++this.holds
-    this.push(t, 'down', hold, 0)
-    this.push(t + Math.max(1, ms), 'up', hold, 0)
+  /**
+   * Cash read a flinch and moved the tell: every pending action aimed at it moves by the same amount.
+   * A tap whose press already went down keeps its release, so a tap never turns into a long hold.
+   */
+  private reaim(tellT: number): void {
+    const dt = tellT - this.tellT
+    this.tellT = tellT
+    if (!(dt > 0)) return
+    const aim = this.ex
+    const pendingDown = new Set(this.queue.filter((a) => a.op === 'down').map((a) => a.hold))
+    this.queue = this.queue.map((a) => (a.aim === aim && (a.op !== 'up' || pendingDown.has(a.hold)) ? { ...a, t: a.t + dt } : a))
+    this.sortQueue()
   }
 
-  private push(t: number, op: Op, hold: number, left: number): void {
-    this.queue.push({ t, op, seq: this.seq++, hold, left })
+  private holdFor(t: number, ms: number, aim = -1): void {
+    const hold = ++this.holds
+    this.push(t, 'down', hold, 0, aim)
+    this.push(t + Math.max(1, ms), 'up', hold, 0, aim)
+  }
+
+  private push(t: number, op: Op, hold: number, left: number, aim = -1): void {
+    this.queue.push({ t, op, seq: this.seq++, hold, left, aim })
+    this.sortQueue()
+  }
+
+  private sortQueue(): void {
     this.queue.sort((a, b) => a.t - b.t || ORDER[a.op] - ORDER[b.op] || a.seq - b.seq)
   }
 

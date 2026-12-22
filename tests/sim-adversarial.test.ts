@@ -93,8 +93,9 @@ function align(pick: (tell: number, tOut: number) => number | null, charged: boo
 /**
  * An event-aware adversarial player. It aims inputs at exact window edges, the charge mark, the
  * buzzer and the rematch lock. It fires same-ms bursts (release + press, swipe + press, duplicate
- * presses), cancels mid-hold, holds across phases and presses again while holding. Every input is
- * stamped at least 1 ms after the event it reacts to, so playOut() never delivers anything late.
+ * presses), cancels mid-hold, holds across phases and presses again while holding, and flinches
+ * before the tell (then mostly re-aims at the tell Cash moved). Every input is stamped at least
+ * 1 ms after the event it reacts to, so playOut() never delivers anything late.
  */
 class Adversary implements Player {
   /** timeLeftMs seen at every step. */
@@ -103,6 +104,11 @@ class Adversary implements Player {
   private queue: Input[] = []
   private lastG = 0
   private tOut = Number.NaN
+  /** This chew's growl hold, if any (a swipe while it is held belongs to it). */
+  private growl: { g: number; until: number } | null = null
+  /** The tell announced at chewStart, and whether a flinch is queued before it. */
+  private plannedTell = Number.NaN
+  private flinched = false
 
   constructor(seed: number) {
     this.rng = new Rng(seed)
@@ -145,29 +151,45 @@ class Adversary implements Player {
     return g
   }
 
+  /** The dodge swipe (aimed at window edges) and 0-4 taps around it, from the tell at `tell`. */
+  private planTell(tell: number): void {
+    const r = this.rng
+    if (!r.chance(0.85)) return
+    const edges = [0, 1, rules.dodge - 1, rules.dodge, rules.dodge + 1, TELL_CLOSE - 1, TELL_CLOSE, TELL_CLOSE + 1]
+    const at = tell + this.one([...edges, r.int(0, 480), r.int(0, rules.dodge), r.int(0, rules.dodge)])
+    const growl = this.growl
+    const g = growl !== null && growl.until > at ? growl.g : ++this.lastG
+    this.push({ kind: 'swipe', t: at, g, left: this.one([48, 48, rules.swipe, rules.swipe - 1]) })
+    for (let n = r.int(0, 4); n > 0; n--) {
+      const off = this.one([0, 1, rules.counter - 1, rules.counter, rules.counter + 1, COUNTER_CLOSE, r.int(0, 300), r.int(0, 660)])
+      this.hold(at + off, this.one([0, 1, 30, 80]))
+    }
+  }
+
   private react(e: GameEvent): void {
     const r = this.rng
     if (e.type === 'chewStart') {
       if (e.ex === 0) this.tOut = e.t + tuning.durationMs
       const tell = e.t + e.durationMs
-      let growl: { g: number; until: number } | null = null
+      this.growl = null
       if (r.chance(0.65)) {
         const at = r.chance(0.35) ? tell - this.one([rules.charge + 1, rules.charge, rules.charge - 1, 1]) : e.t + r.int(1, 600)
         const ms = this.one([rules.charge - 1, rules.charge, rules.charge + 1, 450, r.int(30, 900), 4000])
-        growl = { g: this.hold(at, ms, r.chance(0.25) ? 'cancel' : 'release'), until: at + ms }
+        this.growl = { g: this.hold(at, ms, r.chance(0.25) ? 'cancel' : 'release'), until: at + ms }
       }
-      if (r.chance(0.2)) this.push({ kind: 'swipe', t: tell - this.one([1, 2, r.int(3, 300)]), g: ++this.lastG, left: 48 })
-      if (r.chance(0.85)) {
-        const edges = [0, 1, rules.dodge - 1, rules.dodge, rules.dodge + 1, TELL_CLOSE - 1, TELL_CLOSE, TELL_CLOSE + 1]
-        const at = tell + this.one([...edges, r.int(0, 480), r.int(0, rules.dodge), r.int(0, rules.dodge)])
-        const g = growl !== null && growl.until > at ? growl.g : ++this.lastG
-        this.push({ kind: 'swipe', t: at, g, left: this.one([48, 48, rules.swipe, rules.swipe - 1]) })
-        for (let n = r.int(0, 4); n > 0; n--) {
-          const off = this.one([0, 1, rules.counter - 1, rules.counter, rules.counter + 1, COUNTER_CLOSE, r.int(0, 300), r.int(0, 660)])
-          this.hold(at + off, this.one([0, 1, 30, 80]))
-        }
-      }
+      this.plannedTell = tell
+      // A flinch: the tell part waits for the chewExtend it causes (Cash keeps chewing).
+      this.flinched = r.chance(0.2)
+      if (this.flinched) this.push({ kind: 'swipe', t: tell - this.one([1, 2, r.int(3, 300)]), g: ++this.lastG, left: 48 })
+      else this.planTell(tell)
       if (this.tOut > e.t && this.tOut < tell + MAX_OVERRUN && r.chance(0.5)) this.hold(this.tOut, r.int(0, 500))
+    } else if (e.type === 'chewExtend') {
+      // Mostly aim at the moved tell; sometimes keep the stale plan, whose swipe then lands in the
+      // chew as another flinch.
+      if (this.flinched) {
+        this.flinched = false
+        this.planTell(r.chance(0.75) ? e.t + e.loopMs : this.plannedTell)
+      }
     } else if (e.type === 'finisherOpen') {
       const at = e.t + this.one([1, 200, 900, rules.open - rules.min, rules.open, rules.open + 1, FINISHER_CLOSE, r.int(1, 1250)])
       const ms = this.one([rules.min - 1, rules.min, rules.max, rules.max + 1, r.int(300, 650), r.int(0, 1300)])
@@ -881,7 +903,8 @@ describe('counter agreement', () => {
 describe('event log invariants', () => {
   test('adversarial in-order play: audit-clean, time-ordered, nothing after roundEnd but one rematch, a sane clock, grid-free', () => {
     const seen = new Set<string>()
-    for (let seed = 1; seed <= 80; seed++) {
+    // 160 seeds: the rarest path, a finisher window that expires unpressed, first shows at seed 148.
+    for (let seed = 1; seed <= 160; seed++) {
       const player = new Adversary(seed * 7919)
       const { events, inputs } = playOut(seed, player)
       const label = `adversary seed ${seed}`
@@ -901,7 +924,7 @@ describe('event log invariants', () => {
         else seen.add(e.type)
       }
     }
-    const paths = ['struck late', 'growlStop cancel', 'growlStop tell', 'charged', 'preSwipe', 'counterTap 2', 'finisher hit']
+    const paths = ['struck late', 'growlStop cancel', 'growlStop tell', 'charged', 'preSwipe', 'chewExtend', 'counterTap 2', 'finisher hit']
     paths.push('finisher miss', 'expired pressed', 'expired unpressed', 'timeUp', 'rematch', 'ko loss')
     for (const path of paths) assert.ok(seen.has(path), `the adversary never produced ${path} (saw ${[...seen].join(', ')})`)
   })

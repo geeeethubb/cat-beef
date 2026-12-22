@@ -334,6 +334,29 @@ export class Director {
         this.act(mango, 'flinch', e.t)
         this.act(cash, 'browRaise', e.t + 140)
         break
+      case 'chewExtend': {
+        // Cash read the flinch (DESIGN §3.2): he keeps chewing a fresh loop to the moved tell. The
+        // la-wu and the jaw never stop early: syllables already sent to the audio play on; the rest
+        // of the chew is a new pattern from the next unsent onset (or straight on from a chopped
+        // last syllable already sent, so no silence reads as a tell). Tension and jaw escalation keep
+        // their value at the flinch and finish building at the new tell.
+        const end = e.t + e.loopMs
+        const kept = this.beats.slice(0, this.beatIx)
+        const last = kept[kept.length - 1]
+        let from = this.beats[this.beatIx]?.t ?? e.t
+        if (last?.cut) {
+          from = last.t + last.durMs
+          kept[kept.length - 1] = { ...last, cut: false, smackT: from }
+        }
+        const lead = this.beats[this.beatIx] ?? last
+        const fresh = end > from ? chewPattern(from, end - from, this.seed * 31 + e.ex + Math.round(e.t), { startIntensity: Math.min(0.85, 0.85 * (lead?.intensity ?? 0.5)) }) : []
+        this.beats = [...kept, ...fresh]
+        const p0 = Math.min(0.999, Math.max(0, (e.t - this.chewStartT) / Math.max(1, this.chewEndT - this.chewStartT)))
+        this.chewStartT = (e.t - p0 * end) / (1 - p0)
+        this.chewEndT = end
+        if (cash.chew) cash.chew = { ...cash.chew, start: this.chewStartT, end, beats: this.beats }
+        break
+      }
       case 'dodge': {
         this.dodged = true
         this.act(mango, 'duck', e.t, { until: 380 })

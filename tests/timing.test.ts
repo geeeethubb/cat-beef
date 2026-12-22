@@ -6,7 +6,7 @@ import { rules, round as tuning } from '../src/tuning.ts'
 import { Round } from '../src/sim/round.ts'
 import { Rng } from '../src/sim/rng.ts'
 import { GestureRecognizer } from '../src/sim/gestures.ts'
-import { ATTRACT, Bot, CLEAN_KO, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
+import { ATTRACT, Bot, CLEAN_KO, FLINCH, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
 import { Harness, auditEvents, eventsOf, replay, simulate, sortByTime } from '../src/sim/simulate.ts'
 import type { Player } from '../src/sim/simulate.ts'
 import type { GameEvent, Input, RoundState } from '../src/sim/types.ts'
@@ -78,9 +78,10 @@ class Script implements Player {
 
 /**
  * Touches every rule: a cancelled growl then a banked one, a late strike inside the grace, a
- * double counter with a missed finisher, a pre-swipe, a swipe gesture lifting in the counter, a
- * tap in the counter grace, a hold carried from recover into the chew, a swipe after the close,
- * then plain dodges with a tap until the clock runs out (or a KO, depending on the seed).
+ * double counter with a missed finisher, a flinch (a pre-swipe in the chew: Cash keeps chewing and
+ * the tell moves), a swipe gesture lifting in the counter, a tap in the counter grace, a hold
+ * carried from recover into the chew, a swipe after the close, then plain dodges with a tap until
+ * the clock runs out (or a KO, depending on the seed).
  */
 function rich(e: GameEvent, s: Script): void {
   if (e.type === 'chewStart') {
@@ -94,14 +95,17 @@ function rich(e: GameEvent, s: Script): void {
       s.at(e.t + 800, 'release', b)
       s.swipe(tell + 430)
     } else if (e.ex === 1) s.swipe(tell + 200)
-    else if (e.ex === 2) {
-      s.swipe(tell - 50)
-      const k = s.gesture()
-      s.at(tell + 250, 'press', k)
-      s.swipe(tell + 300, k)
-      s.at(tell + 380, 'release', k)
-    } else if (e.ex === 3) s.swipe(tell + 461)
+    else if (e.ex === 2) s.swipe(tell - 50)
+    else if (e.ex === 3) s.swipe(tell + 461)
     else s.swipe(tell + 160 + (e.ex % 3) * 70)
+  }
+  if (e.type === 'chewExtend' && e.ex === 2) {
+    // The flinch moved the tell: dodge the new one with a gesture that pressed first.
+    const tell = e.t + e.loopMs
+    const k = s.gesture()
+    s.at(tell + 250, 'press', k)
+    s.swipe(tell + 300, k)
+    s.at(tell + 380, 'release', k)
   }
   if (e.type === 'dodge') {
     const tapAt = (dt: number): void => {
@@ -196,6 +200,7 @@ describe('frame-rate independence', () => {
       assert.equal(eventsOf(events, 'charged').length >= 2, true)
       assert.equal(eventsOf(events, 'finisherRelease')[0]?.success, false)
       assert.ok(eventsOf(events, 'preSwipe').length >= 2)
+      assert.equal(eventsOf(events, 'chewExtend').filter((c) => c.ex === 2).length, 1, 'the ex-2 flinch moved the tell once')
       assert.ok(eventsOf(events, 'roundEnd').length === 1)
     }
   })
@@ -203,7 +208,7 @@ describe('frame-rate independence', () => {
   test('the bot plans: identical live at 30/60/120 Hz and under jitter, and as replays at every stepping', () => {
     const rng = new Rng(77)
     const jitter = Array.from({ length: 500 }, () => rng.range(4, 38))
-    for (const [name, plan] of Object.entries({ ATTRACT, CLEAN_KO, LOSS, TIE, SPAM })) {
+    for (const [name, plan] of Object.entries({ ATTRACT, CLEAN_KO, LOSS, TIE, SPAM, FLINCH })) {
       for (const seed of [3, 9]) {
         let live: { events: GameEvent[]; inputs: Input[] } | null = null
         for (const stepMs of [1000 / 30, 1000 / 60, 1000 / 120, jitter]) {

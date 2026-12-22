@@ -32,6 +32,12 @@ export type GameEvent =
   | { type: 'tellStart'; t: number; ex: number }
   /** A swipe outside the tell window (ignored mechanically). */
   | { type: 'preSwipe'; t: number }
+  /**
+   * Cash read a flinch: a pre-swipe stamped inside the chew. Nothing resolves and no nerve changes,
+   * but he keeps chewing; the tell moves to `t + loopMs`, a fresh irregular chew loop after the
+   * flinch. Emitted right after that preSwipe, at the same `t`.
+   */
+  | { type: 'chewExtend'; t: number; ex: number; loopMs: number }
   | { type: 'dodge'; t: number; dodgeMs: number }
   /** Mango loses one nerve. `late` is true when he swiped after the window. */
   | { type: 'struck'; t: number; late: boolean; nerve: Nerve }
@@ -76,7 +82,7 @@ export interface RoundState {
   readonly growlMs: number
   /** A press is currently held. */
   readonly holding: boolean
-  /** Planned chew length of the current exchange (ms), valid in `chew`. */
+  /** Planned chew length of the current exchange (ms), valid in `chew`. A flinch can only lengthen it. */
   readonly chewMs: number
   /** Sim time the round clock started (first chew), or NaN before. */
   readonly clockStart: number

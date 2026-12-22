@@ -235,7 +235,9 @@ export class Harness {
 /**
  * Consistency checks over an event log; returns human-readable violations (empty = consistent).
  * Event times never decrease; every exchangeEnd result equals exchange(input) and its nerve follows
- * from the previous one; growls pair up; one roundStart first and at most one roundEnd.
+ * from the previous one; growls pair up; one roundStart first and at most one roundEnd. Every tell
+ * starts exactly when its chew was planned to end: chewStart + durationMs, or the last chewExtend,
+ * which only follows a pre-swipe in that chew and sets the tell one fresh chew loop after it.
  */
 export function auditEvents(events: readonly GameEvent[]): string[] {
   const bad: string[] = []
@@ -243,6 +245,8 @@ export function auditEvents(events: readonly GameEvent[]): string[] {
   let nerve: { mango: number; cash: number } | null = null
   let growling = false
   let ended = false
+  /** Planned tell of the chew in progress, NaN outside a chew. */
+  let tellAt = Number.NaN
   events.forEach((e, k) => {
     const at = `#${k} ${e.type}@${e.t}`
     if (e.t < prevT) bad.push(`${at}: time goes back from ${prevT}`)
@@ -255,6 +259,21 @@ export function auditEvents(events: readonly GameEvent[]): string[] {
         break
       case 'chewStart':
         if (!nerve) nerve = { mango: tuning.nerve, cash: tuning.nerve }
+        tellAt = e.t + e.durationMs
+        break
+      case 'chewExtend': {
+        const prev = events[k - 1]
+        const tell = e.t + e.loopMs
+        if (Number.isNaN(tellAt)) bad.push(`${at}: chewExtend outside a chew`)
+        else if (!(tell > tellAt)) bad.push(`${at}: chewExtend does not move the tell later (${tellAt} -> ${tell})`)
+        if (!prev || prev.type !== 'preSwipe' || prev.t !== e.t) bad.push(`${at}: chewExtend without its preSwipe`)
+        if (!(e.loopMs >= tuning.chewMinMs && e.loopMs <= tuning.chewMaxMs)) bad.push(`${at}: fresh chew loop ${e.loopMs} ms out of range`)
+        tellAt = tell
+        break
+      }
+      case 'tellStart':
+        if (e.t !== tellAt) bad.push(`${at}: tell starts at ${e.t}, its chew was planned to end at ${tellAt}`)
+        tellAt = Number.NaN
         break
       case 'growlStart':
         if (growling) bad.push(`${at}: growlStart while growling`)

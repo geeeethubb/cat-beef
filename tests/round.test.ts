@@ -294,32 +294,46 @@ describe('tell and dodge', () => {
     assert.deepEqual(h.last('dodge'), { type: 'dodge', t: tell, dodgeMs: 0 })
   })
 
-  test('a pre-swipe at -1 ms is ignored: struck at the close, but a new gesture can still dodge', () => {
+  test('a pre-swipe at -1 ms is a flinch: ignored by the rules, the tell moves one fresh chew loop on, a new gesture can still dodge it', () => {
     const a = harness()
     const chew = a.until('chewStart').t
     const tell = chew + a.state.chewMs
     a.swipe(tell - 1)
     assert.deepEqual(a.last('preSwipe'), { type: 'preSwipe', t: tell - 1 })
-    assert.deepEqual(a.until('struck'), { type: 'struck', t: tell + TELL_CLOSE, late: false, nerve: { mango: 3, cash: 4 } })
+    const ext = a.last('chewExtend')
+    assert.ok(ext && ext.t === tell - 1 && ext.ex === 0)
+    assert.ok(ext.loopMs >= tuning.chewMinMs && ext.loopMs <= tuning.chewMaxMs)
+    const moved = tell - 1 + ext.loopMs
+    // Nothing resolved: Cash keeps chewing, nerve and charge untouched.
+    assert.equal(a.state.phase, 'chew')
+    assert.equal(a.state.chewMs, moved - chew)
+    assert.deepEqual(a.state.nerve, { mango: 4, cash: 4 })
+    assert.deepEqual(a.until('tellStart'), { type: 'tellStart', t: moved, ex: 0 })
+    assert.deepEqual(a.until('struck'), { type: 'struck', t: moved + TELL_CLOSE, late: false, nerve: { mango: 3, cash: 4 } })
     assert.equal(a.last('exchangeEnd')?.input.dodge, undefined)
+    clean(a)
 
     const b = harness()
     b.until('chewStart')
     b.swipe(tell - 1)
-    b.swipe(tell + 200)
-    assert.deepEqual(b.last('dodge'), { type: 'dodge', t: tell + 200, dodgeMs: 200 })
+    b.swipe(moved + 200)
+    assert.deepEqual(b.last('dodge'), { type: 'dodge', t: moved + 200, dodgeMs: 200 })
+    clean(b)
   })
 
-  test('one swipe per gesture: a gesture that pre-swiped cannot dodge', () => {
+  test('one swipe per gesture: a gesture that pre-swiped cannot dodge the tell it moved', () => {
     const h = harness()
     const chew = h.until('chewStart').t
     const tell = chew + h.state.chewMs
     const g = h.press(chew + 100)
     h.swipe(tell - 50, 48, g)
-    h.swipe(tell + 100, 48, g)
+    const moved = tell - 50 + (h.last('chewExtend')?.loopMs ?? Number.NaN)
+    h.swipe(moved + 100, 48, g)
     assert.equal(h.all('preSwipe').length, 1)
+    assert.equal(h.all('chewExtend').length, 1)
     assert.equal(h.all('dodge').length, 0)
-    assert.equal(h.until('struck').t, tell + TELL_CLOSE)
+    assert.equal(h.until('struck').t, moved + TELL_CLOSE)
+    clean(h)
   })
 })
 

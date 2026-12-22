@@ -17,6 +17,11 @@
 //   must not precede the dodge or the window opening. Nothing already emitted is rewritten.
 // * Malformed input is ignored: non-finite timestamps (input, start, advanceTo) and swipes whose
 //   distance is not a finite number (exchange() would read a NaN distance as a full dodge).
+// * Cash reads the flinch (DESIGN §3.2): a pre-swipe stamped inside the chew resolves nothing and
+//   costs no nerve, but the tell only comes once Mango has held still for a fresh irregular chew
+//   loop (chewMinMs-chewMaxMs, its own seeded stream) since that flinch. A blind masher never gets a
+//   tell; an honest early flick only delays it. Nothing already emitted is rewritten: a pre-swipe
+//   delivered after the tell started stays an ignored pre-swipe.
 import { exchange } from '../../combat.mjs'
 import { round as tuning, rules } from '../tuning.ts'
 import { Rng } from './rng.ts'
@@ -24,6 +29,7 @@ import type { ExchangeInput, ExchangeResult, GameEvent, Input, Nerve, Outcome, P
 
 const CHEW_SALT = 0x63686577 // "chew"
 const SLEEPER_SALT = 0x736c6570 // "slep"
+const FLINCH_SALT = 0x666c6e63 // "flnc"
 
 export interface RoundOptions {
   seed: number
@@ -36,8 +42,9 @@ export interface RoundOptions {
 }
 
 /**
- * The chew lengths a seed produces, in order: chew k of a round with this seed always lasts
- * chewDurations(seed, k + 1)[k] ms, whatever the inputs (the stream is consumed once per chew).
+ * The planned chew lengths a seed produces, in order: chew k of a round with this seed is always
+ * planned to last chewDurations(seed, k + 1)[k] ms, whatever the inputs (the stream is consumed once
+ * per chew). Only a flinch (a pre-swipe in the chew) lengthens a chew, from its own stream.
  */
 export function chewDurations(seed: number, count: number): number[] {
   const rng = new Rng(seed).fork(CHEW_SALT)
@@ -66,6 +73,8 @@ export class Round {
 
   private readonly chewRng: Rng
   private readonly sleeperRng: Rng
+  /** Fresh chew loops after flinches: its own stream, so planned chew lengths never depend on inputs. */
+  private readonly flinchRng: Rng
   private queue: GameEvent[] = []
 
   private phase: Phase = 'idle'
@@ -113,6 +122,7 @@ export class Round {
     const root = new Rng(seed)
     this.chewRng = root.fork(CHEW_SALT)
     this.sleeperRng = root.fork(SLEEPER_SALT)
+    this.flinchRng = root.fork(FLINCH_SALT)
   }
 
   /** Tap to start: opens the intro at t. Ignored unless idle. */
@@ -514,6 +524,8 @@ export class Round {
     this.lastSwipeG = g
     if (this.phase !== 'tell' || t < this.tellStart) {
       this.emit({ type: 'preSwipe', t: te })
+      // Stamped inside the chew (not delivered late across its start): Cash reads the flinch.
+      if (this.phase === 'chew' && t >= this.phaseStart) this.readFlinch(t)
       return
     }
     // Evaluated with the true timestamp: a swipe inside the grace fails as late.
@@ -526,6 +538,19 @@ export class Round {
     } else {
       this.strike(t, dodge > rules.dodge)
     }
+  }
+
+  /**
+   * Cash reads a flinch at `t` (in the chew): he keeps chewing until Mango has held still for a fresh
+   * irregular chew loop. The tell moves to t + loop when that is later than it was; it never comes
+   * sooner. One draw per flinch from the flinch stream, so replays of the same inputs agree.
+   */
+  private readFlinch(t: number): void {
+    const loopMs = this.flinchRng.int(tuning.chewMinMs, tuning.chewMaxMs)
+    if (!(t + loopMs > this.chewEnd)) return
+    this.chewEnd = t + loopMs
+    this.chewMs = this.chewEnd - this.phaseStart
+    this.emit({ type: 'chewExtend', t, ex: this.ex, loopMs })
   }
 
   /** A new press in the counter window. Never the swipe gesture's own press or release. */

@@ -10,7 +10,7 @@ import { addPlaceholderSet } from '../render/placeholder.ts'
 import { Director, SHOW, type AudioPort } from './director.ts'
 import { Round } from '../sim/round.ts'
 import { GestureRecognizer } from '../sim/gestures.ts'
-import { Bot, ATTRACT, CLEAN_KO, LOSS, TIE, SPAM, type Plan } from '../sim/bot.ts'
+import { Bot, ATTRACT, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, type Plan } from '../sim/bot.ts'
 import type { GameEvent, Input, Outcome } from '../sim/types.ts'
 import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
@@ -26,7 +26,7 @@ interface Settings {
 }
 
 const LS = { motion: 'catbeef.reducedMotion', hand: 'catbeef.leftHanded', dodges: 'catbeef.dodges' }
-const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM }
+const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM, flinch: FLINCH }
 
 function loadSettings(): Settings {
   const rm = localStorage.getItem(LS.motion)
