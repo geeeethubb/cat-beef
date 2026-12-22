@@ -66,6 +66,14 @@ export const SHOW = {
    *  travel per axis, never down into the car). The box-pile lens takes over this long after the launch. */
   koFrontAim: 1,
   koFrontDolly: [0.6, 0, 0.2] as V3,
+  /** KO close-up framing. At the contact Mango's head is a hand's width from Cash's on screen, so the close-up
+   *  either holds her whole or starts with her wholly out of frame (only her paw, chain and the gold swoosh): the
+   *  aim point sits this far right of and below Cash's body, and the cut waits this long after the launch (show
+   *  time; inside the slow-mo 10 ms is two frames), while the finisher lens still holds Cash. Before, the cut
+   *  landed with 15 to 17 px of her head past the left edge at 360, 390 and 430 wide; now her head is at least
+   *  7 px out and Cash's at least 22 px in. */
+  koFrontOffset: [0.09, -0.04, 0] as V3,
+  koFrontCutMs: 10,
   koBoxesCutMs: 420,
   /** KO box-pile lens: aim and dolly onto Cash for the crash; how long the aim takes to settle after the cut. */
   koBoxesAim: 1,
@@ -693,7 +701,13 @@ export class Director {
       const anchor = this.cashBody()
       const point = () => this.cashBody(this.followV)
       const offset = new THREE.Vector3(0, -0.04, 0)
-      this.cam.cutAt('koFront', this.show(t), { point, aim: SHOW.koFrontAim, dolly: v3(SHOW.koFrontDolly), anchor, offset })
+      this.cam.cutAt('koFront', this.show(t) + SHOW.koFrontCutMs, {
+        point,
+        aim: SHOW.koFrontAim,
+        dolly: v3(SHOW.koFrontDolly),
+        anchor,
+        offset: v3(SHOW.koFrontOffset),
+      })
       // cut on the action to a low lens at the box pile: Cash flies down into it (the fence regular watching
       // behind), the aim stays on him through the crash
       const boxAnchor = to.clone().add(new THREE.Vector3(-0.2, 0.25, 0))
