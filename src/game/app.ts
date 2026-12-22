@@ -475,6 +475,9 @@ export async function startApp(): Promise<void> {
   let ema = budget.targetFrameMs
   let slowFor = 0
   let fastFor = 0
+  /** Fast time before one step back up; doubles each time a step up does not hold (no resize ping-pong). */
+  let upWaitMs = 4000
+  let lastUpAt = Number.NEGATIVE_INFINITY
   function step(now: number): void {
     if (mode === 'replay') {
       const rt = replayTime()
@@ -505,8 +508,9 @@ export async function startApp(): Promise<void> {
     last = realNow
     if (!paused() && !manual) step(clock(realNow))
     hud.update(buildView(manual ? manualNow : clock(realNow)))
-    stage.render()
+    // resize before drawing: resizing clears the canvas, so a resize after render() presented a black frame
     adaptResolution(dt)
+    stage.render()
     requestAnimationFrame(frame)
   }
 
@@ -517,21 +521,28 @@ export async function startApp(): Promise<void> {
     if (ema > budget.targetFrameMs * 1.12) {
       slowFor += dt
       fastFor = 0
-    } else if (ema < budget.targetFrameMs * 0.8) {
+    } else if (ema <= budget.targetFrameMs * 1.06) {
+      // holding the frame target counts as headroom: a 60 Hz display never delivers frames faster than
+      // 16.7 ms, so the old 0.8 x target bar meant one slow patch kept the scale down for good
       fastFor += dt
       slowFor = 0
     } else {
+      // in between (an odd missed frame): neither slow nor proof of headroom
       slowFor = 0
-      fastFor = 0
+      fastFor = Math.max(0, fastFor - dt)
     }
+    // tenths, rounded: 1 - 4 x 0.1 is not 0.6, and that sliver bought one more needless resize at the floor
+    const tenth = (x: number): number => Math.round(x * 10) / 10
     if (slowFor > 1200 && stage.renderScale > budget.minRenderScale) {
-      stage.renderScale = Math.max(budget.minRenderScale, stage.renderScale - 0.1)
+      if (last - lastUpAt < 8000) upWaitMs = Math.min(64000, upWaitMs * 2)
+      stage.renderScale = Math.max(budget.minRenderScale, tenth(stage.renderScale - 0.1))
       stage.resize()
       slowFor = 0
-    } else if (fastFor > 4000 && stage.renderScale < 1) {
-      stage.renderScale = Math.min(1, stage.renderScale + 0.1)
+    } else if (fastFor > upWaitMs && stage.renderScale < 1) {
+      stage.renderScale = Math.min(1, tenth(stage.renderScale + 0.1))
       stage.resize()
       fastFor = 0
+      lastUpAt = last
     }
   }
 
