@@ -1,11 +1,11 @@
 // Balance table: win rate and round length per player model over many seeds (src/sim/players.ts).
-//   node tools/balance.ts [--seeds 1000] [--json out.json] [--label name]
+//   node src/sim/tools/balance.ts [--seeds 1000] [--json out.json] [--label name]
 // Every model plays the same seeds at 60 Hz through simulate(); the round's own rules decide everything.
 import { writeFileSync } from 'node:fs'
-import { round as tuning } from '../src/tuning.ts'
-import { ALWAYS_BAP, Chaos, GROWLER, HONEST, Human, Masher, NEVER_ATTACK, SKILLED } from '../src/sim/players.ts'
-import { simulate } from '../src/sim/simulate.ts'
-import type { Player } from '../src/sim/simulate.ts'
+import { round as tuning } from '../../tuning.ts'
+import { ALWAYS_BAP, Chaos, GROWLER, HONEST, Human, Masher, NEVER_ATTACK, SKILLED } from '../players.ts'
+import { simulate } from '../simulate.ts'
+import type { Player } from '../simulate.ts'
 
 const arg = (k: string, d: string): string => {
   const i = process.argv.indexOf(`--${k}`)

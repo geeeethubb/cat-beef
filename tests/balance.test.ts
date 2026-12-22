@@ -1,4 +1,4 @@
-// Balance guards (tools/balance.ts prints the full table): the bap must reward a player who watches Cash and
+// Balance guards (src/sim/tools/balance.ts prints the full table): the bap must reward a player who watches Cash and
 // punish one who does not. The player models (src/sim/players.ts) are assumptions about people, not people: these
 // bounds keep the rules from drifting, they are no substitute for playtests.
 import { describe, test } from 'node:test'

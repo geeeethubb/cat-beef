@@ -1,4 +1,4 @@
-// Human-like player models for balance measurements (tools/balance.ts, tests/balance.test.ts). A model only
+// Human-like player models for balance measurements (src/sim/tools/balance.ts, tests/balance.test.ts). A model only
 // reacts to what a player can see or hear: Cash starting to chew, falling silent (the tell), raising his guard,
 // the HUD's ring and bar, its own slaps. Never the planned chew length. Reaction and timing noise are seeded, so
 // a (model, seed) pair always plays the same round. These are assumptions about people, not people: the balance
