@@ -23,7 +23,15 @@ Needs Node 24.
 
 The corner buttons show and switch the current setting: SOUND / MUTED, MOTION / REDUCED (reduced motion) and RIGHTY / LEFTY (lefty mirrors the dodge swipe to the right).
 
-Checks: `node --test` (rules, sim, gestures, audio scheduling) and `npm run typecheck`.
+Checks:
+- `node --test`: rules, sim, gestures, audio scheduling, camera follow, acting curves.
+- `npm run typecheck`.
+- `npm run e2e`: the phone playtest suite in Playwright (about 20 min, Microsoft Edge required).
+  - Projects: three portrait viewports (360, 390 and 430 wide) with touch; frame rates of 30, 60 and 120 Hz; the production build.
+  - Covers every timing boundary on both sides, late-delivered input, gestures, pause, restart and replay flows, face clipping and HUD overlap, frame pacing, and play without the art assets.
+  - `node e2e/summarize.mjs` prints the results per spec and viewport.
+  - Known defects run as expected failures in `e2e/known-issues.spec.ts`.
+  - Run one suite at a time.
 
 Inspection pages while `npm run dev` runs:
 - `/lab/anim.html`: the fight acting, with a deterministic `__lab.runTo(ms)`.

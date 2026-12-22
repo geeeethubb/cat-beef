@@ -1,0 +1,249 @@
+// (f) Short-form readability: at moments across chew / tell / counter / finisher and the result screens of
+// the deterministic capture round (?capture=1&plan=attract&seed=7, time moves only through seek()), the
+// heads must be in front of the camera, inside the frame with a margin, and not covered by any visible HUD
+// element (top bars, timer, prompt ring/arrows/labels, flash callouts, result headings, plates and hint).
+// Three variants per viewport: full screen, browser bars visible (shorter viewport) and notch safe areas.
+// Positions go to <variant>.json per viewport. Limits: the head is a box around one bone point (faces()
+// has no extent) and 3D occlusion (a paw or the sleeper in front of a face) is not detected.
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  boot,
+  seekTo,
+  settleHud,
+  faces,
+  roundState,
+  hudData,
+  visibleHudBoxes,
+  headBox,
+  overlap,
+  edgeMargin,
+  annotate,
+  installCaptureTools,
+  gameEvents,
+  only,
+  captureDir,
+  round1,
+  type Box,
+  type LoggedEvent,
+} from './helpers.ts'
+
+const CAPTURE = '/?capture=1&plan=attract&seed=7'
+/** Minimum distance (CSS px) between a head box and the frame edge. */
+const MARGIN = 8
+const PROMPT_PARTS = /^(growl|swipe|counter|finisher):/
+
+interface Moment {
+  name: string
+  t: number
+  /** false: reported, not gated (the KO camera move has begun). */
+  gate: boolean
+}
+
+/** Moments derived from the capture round's own events (nothing hard-coded about the seed). */
+function momentsOf(ev: readonly LoggedEvent[]): Moment[] {
+  const pick = <T>(list: readonly T[], i: number, what: string): T => {
+    const v = list[i]
+    if (v === undefined) throw new Error(`the capture round has no ${what}`)
+    return v
+  }
+  const chews = only(ev, 'chewStart')
+  const tells = only(ev, 'tellStart')
+  const struck = pick(only(ev, 'struck'), 0, 'struck')
+  const dodge = pick(only(ev, 'dodge'), 0, 'dodge')
+  const taps = only(ev, 'counterTap')
+  const open = pick(only(ev, 'finisherOpen'), 0, 'finisherOpen')
+  const press = pick(only(ev, 'finisherPress'), 0, 'finisherPress')
+  const release = pick(only(ev, 'finisherRelease'), 0, 'finisherRelease')
+  const c0 = pick(chews, 0, 'first chew')
+  const c1 = pick(chews, 1, 'second chew')
+  const t0 = pick(tells, 0, 'first tell')
+  const t1 = pick(tells, 1, 'second tell')
+  const list: Moment[] = [
+    { name: 'chew-idle', t: c0.t + 250, gate: true },
+    { name: 'chew-growl', t: c0.t + 600, gate: true },
+    { name: 'tell-max-tilt', t: t0.t - 30, gate: true },
+    { name: 'tell', t: t0.t + 200, gate: true },
+    { name: 'struck', t: struck.t + 60, gate: true },
+    { name: 'chew-2', t: c1.t + 400, gate: true },
+    { name: 'tell-2', t: t1.t + 100, gate: true },
+    { name: 'dodge', t: dodge.t + 40, gate: true },
+    { name: 'counter-contact-1', t: pick(taps, 0, 'counter tap').t + 110, gate: true },
+    { name: 'counter-contact-2', t: pick(taps, 1, 'second counter tap').t + 110, gate: true },
+    { name: 'finisher-open', t: open.t + 150, gate: true },
+    { name: 'finisher-hold', t: press.t + 200, gate: true },
+    { name: 'finisher-release', t: release.t, gate: true },
+    { name: 'finisher-contact', t: release.t + 85, gate: false },
+  ]
+  return list.sort((a, b) => a.t - b.t)
+}
+
+interface HeadReport {
+  x: number
+  y: number
+  inFront: boolean
+  box: Box
+  edgeMargin: number
+  coveredBy: string[]
+}
+
+async function measure(page: Page): Promise<{ frame: { w: number; h: number }; canvasOffset: { x: number; y: number }; phase: string; prompt: string; mango: HeadReport; cash: HeadReport; hud: Box[] }> {
+  const f = await faces(page)
+  const hud = await visibleHudBoxes(page)
+  const canvasOffset = await page.evaluate(() => {
+    const a = document.getElementById('view')!.getBoundingClientRect()
+    const b = document.getElementById('frame')!.getBoundingClientRect()
+    return { x: a.left - b.left, y: a.top - b.top }
+  })
+  const head = (name: 'mango' | 'cash'): HeadReport => {
+    const p = f[name]
+    const box = headBox(name, { x: p.x + canvasOffset.x, y: p.y + canvasOffset.y, inFront: p.inFront }, f.frame.w)
+    return {
+      x: round1(p.x + canvasOffset.x),
+      y: round1(p.y + canvasOffset.y),
+      inFront: p.inFront,
+      box: { ...box, x: round1(box.x), y: round1(box.y) },
+      edgeMargin: round1(edgeMargin(box, f.frame.w, f.frame.h)),
+      coveredBy: hud.filter((b) => overlap(box, b)).map((b) => b.name),
+    }
+  }
+  const s = await roundState(page)
+  const d = await hudData(page)
+  return { frame: f.frame, canvasOffset, phase: s.phase, prompt: d.prompt ?? '', mango: head('mango'), cash: head('cash'), hud: hud.map((b) => ({ ...b, x: round1(b.x), y: round1(b.y), w: round1(b.w), h: round1(b.h) })) }
+}
+
+interface Variant {
+  /** Output sub-folder and report name. */
+  key: string
+  what: string
+  /** Viewport height reduction (CSS px), e.g. a mobile browser's URL and tool bars. */
+  shorterBy?: number
+  /** env(safe-area-inset-*) override (CSS px) through CDP Emulation.setSafeAreaInsetsOverride. */
+  insets?: { top: number; bottom: number }
+}
+
+const VARIANTS: Variant[] = [
+  { key: 'readability', what: 'full screen' },
+  // iOS Safari on a 390 x 844 iPhone shows about 390 x 664 with its bars expanded; Chrome on Android loses
+  // a similar strip to the URL bar and navigation. The same 180 px is taken off every project's height.
+  { key: 'readability-bars', what: 'browser bars visible (viewport 180 px shorter)', shorterBy: 180 },
+  // A notched iPhone in portrait: 47 px status/notch inset at the top, 34 px home indicator at the bottom.
+  { key: 'readability-notch', what: 'notch and home-indicator safe areas (47 / 34 px)', insets: { top: 47, bottom: 34 } },
+]
+
+async function applyInsets(page: Page, v: Variant): Promise<void> {
+  if (!v.insets) return
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top: v.insets.top, bottom: v.insets.bottom, left: 0, right: 0 } } as never)
+  const seen = await page.evaluate(() => {
+    const d = document.createElement('div')
+    d.style.cssText = 'position:fixed;left:0;top:env(safe-area-inset-top,0px);width:1px;height:env(safe-area-inset-bottom,0px)'
+    document.body.append(d)
+    const r = d.getBoundingClientRect()
+    d.remove()
+    return { top: r.top, bottom: r.height }
+  })
+  expect(seen, 'the safe-area override reaches CSS env()').toEqual(v.insets)
+}
+
+test.describe('readability (capture mode)', () => {
+  for (const v of VARIANTS) {
+    test(`both heads stay in frame and uncovered by the HUD from chew to the result screen — ${v.what}`, async ({ page, diag }, testInfo) => {
+      test.setTimeout(150_000)
+      if (v.shorterBy) {
+        const vp = page.viewportSize()!
+        await page.setViewportSize({ width: vp.width, height: vp.height - v.shorterBy })
+      }
+      await installCaptureTools(page)
+      await boot(page, null, CAPTURE)
+      // Pass 1: one quick seek to read the deterministic timeline.
+      await page.evaluate(() => (window as unknown as { __catbeef: { seek(ms: number): void } }).__catbeef.seek(9000))
+      const ev = await gameEvents(page, { mode: null })
+      const moments = momentsOf(ev)
+      const end = only(ev, 'roundEnd')[0]
+      expect([end?.outcome, end?.sleeper], 'the capture round is a win with the sleeper').toEqual(['win', true])
+
+      // Pass 2: fresh page, frame-by-frame seeks so the HUD runs as live, then pose and measure.
+      await page.reload({ waitUntil: 'load' })
+      await applyInsets(page, v)
+      await boot(page, null, CAPTURE)
+      if (v.insets) {
+        // The HUD honours the insets: the top bars start below the notch inset, the prompts end above the home bar.
+        await seekTo(page, moments[0]!.t)
+        await settleHud(page)
+        const hud = await visibleHudBoxes(page)
+        const frameH = (await faces(page)).frame.h
+        const bars = hud.filter((b) => b.name.startsWith('plate:') || b.name === 'timer')
+        expect(bars.length, 'top bars measured').toBeGreaterThan(0)
+        for (const b of bars) expect(b.y, `${b.name} below the top inset`).toBeGreaterThanOrEqual(v.insets.top - 1)
+        for (const b of hud.filter((x) => PROMPT_PARTS.test(x.name))) expect(b.y + b.h, `${b.name} above the bottom inset`).toBeLessThanOrEqual(frameH - v.insets.bottom + 1)
+      }
+      const dir = captureDir(testInfo, v.key)
+      const rows: Array<Record<string, unknown>> = []
+      const failures: string[] = []
+      const collisions: string[] = []
+      const check = async (m: Moment & { heads?: Array<'mango' | 'cash'> }): Promise<HeadReport[]> => {
+        await settleHud(page)
+        const r = await measure(page)
+        // Report-only: flash callouts drawn over the active prompt (label, ring, arrow, taps).
+        const calls = r.hud.filter((b) => b.name.startsWith('call:'))
+        const prompt = r.hud.filter((b) => PROMPT_PARTS.test(b.name))
+        const hudCollisions = calls.flatMap((c) => prompt.filter((p) => overlap(c, p)).map((p) => `${c.name} over ${p.name}`))
+        if (hudCollisions.length) collisions.push(`${m.name}: ${hudCollisions.join(', ')}`)
+        rows.push({ name: m.name, t: m.t, gate: m.gate, heads: m.heads ?? ['mango', 'cash'], ...r, hudCollisions })
+        for (const name of m.heads ?? (['mango', 'cash'] as const)) {
+          const h = r[name]
+          const problems: string[] = []
+          if (!h.inFront) problems.push('behind the camera')
+          if (h.edgeMargin < MARGIN) problems.push(`edge margin ${h.edgeMargin} px < ${MARGIN}`)
+          if (h.coveredBy.length) problems.push(`covered by ${h.coveredBy.join(', ')}`)
+          if (problems.length && m.gate) failures.push(`${m.name} @${Math.round(m.t)} ms (${r.phase}): ${name} ${problems.join('; ')} [head at ${h.x},${h.y}]`)
+        }
+        const cleanup = await annotate(page, [r.mango.box, r.cash.box], r.hud)
+        await page.screenshot({ path: join(dir, `${m.name}.png`) })
+        await cleanup()
+        return [r.mango, r.cash]
+      }
+      for (const m of moments) {
+        await seekTo(page, m.t)
+        await check(m)
+      }
+      // Result screen: the victory portrait (Cash has left the frame by design), then the sleeper reveal
+      // with both rivals peeking over the hood. The result heading, plates and hint are HUD boxes too.
+      const resultT = end!.t + 2600
+      await seekTo(page, resultT)
+      await check({ name: 'result', t: resultT, gate: true, heads: ['mango'] })
+      expect(rows.at(-1)!.hud as Box[], 'the result heading is measured').toEqual(expect.arrayContaining([expect.objectContaining({ name: 'result:settled' })]))
+      let t = resultT
+      while ((await hudData(page)).phase !== 'sleeper' && t < end!.t + 9000) {
+        t += 100
+        await seekTo(page, t)
+      }
+      expect((await hudData(page)).phase, 'the sleeper reveal arrives').toBe('sleeper')
+      await seekTo(page, t + 600)
+      await check({ name: 'sleeper', t: t + 600, gate: true })
+      expect((rows.at(-1)!.hud as Box[]).map((b) => b.name), 'the sleeper heading and plates are measured').toEqual(expect.arrayContaining(['result:stolen', 'result:rematch']))
+
+      if (collisions.length) testInfo.annotations.push({ type: 'hud collisions (report only)', description: collisions.join(' | ') })
+      const vp = page.viewportSize()!
+      const report = { viewport: testInfo.project.name, size: `${vp.width}x${vp.height}`, variant: v.what, insets: v.insets ?? null, url: CAPTURE, marginPx: MARGIN, headBox: '±11% of frame width around faces() head point', collisions, moments: rows }
+      writeFileSync(join(dir, '..', `${v.key}.json`), JSON.stringify(report, null, 2))
+      await testInfo.attach(`${v.key}.json`, { body: JSON.stringify(report, null, 2), contentType: 'application/json' })
+      testInfo.annotations.push({
+        type: 'heads',
+        description: rows
+          .map((r) => {
+            const m = r.mango as HeadReport
+            const c = r.cash as HeadReport
+            return `${String(r.name)}: mango (${m.x},${m.y}) m${m.edgeMargin} cash (${c.x},${c.y}) m${c.edgeMargin}`
+          })
+          .join(' | '),
+      })
+      expect(failures, failures.join('\n')).toEqual([])
+      expect(diag.pageErrors).toEqual([])
+    })
+  }
+})
