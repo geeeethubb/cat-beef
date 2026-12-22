@@ -220,7 +220,60 @@ export const render = {
   maxPixelRatio: 1.5,
   minRenderScale: 0.6,
   shadowMapSize: 1024,
+  /**
+   * Drawn-frame period cap: a faster display draws every n-th refresh (120 and 144 Hz: every second), so a phone
+   * does about 60 fps of work, evenly spaced; input is still handled at once and forces the next refresh to draw.
+   * Also the frame budget until the display's refresh is measured (src/game/pacing.ts).
+   */
   targetFrameMs: 16.7,
+  /**
+   * Dynamic resolution (src/game/pacing.ts ResolutionGovernor): a tenth down only when the frame-interval EMA is
+   * over budget x slow for slowForMs AND the GPU is the bottleneck (the main thread idle, interval minus work, for
+   * gpuShare x budget, and the GPU timer EMA, where there is one, over gpuShare x budget too); a step down must
+   * improve the interval by probeGain within probeMs / probeFrames (up to probeSteps tenths while the GPU time
+   * falls, frames snapping to whole refreshes) or it is undone and step-downs back off (backoffMs, doubling).
+   * Budget = the display's measured cadence, not a fixed 16.7 ms. Up again after upWaitMs at or under budget x fast.
+   */
+  governor: {
+    step: 0.1,
+    slow: 1.2,
+    fast: 1.06,
+    slowForMs: 1200,
+    upWaitMs: 4000,
+    upWaitMaxMs: 64000,
+    gpuShare: 0.75,
+    probeMs: 1500,
+    probeFrames: 45,
+    probeSteps: 3,
+    probeGain: 0.08,
+    backoffMs: 20000,
+    backoffMaxMs: 160000,
+    settleMs: 300,
+  },
+  /** Frames the governor does not judge (ms): after the first frame, a resume or a restored context, and after a catch-up slice, a tap or a camera cut. */
+  quietMs: { boot: 3000, resume: 1500, catchUp: 500, tap: 300, cut: 400 },
+  /** A camera move between drawn frames this big is a cut (metres, degrees of fov). */
+  cut: { moveM: 0.35, fovDeg: 2 },
+  /**
+   * Main-thread budget (ms) of one slice of a silent catch-up (replay start, replay skip, a title demo's skip-in).
+   * Slices run back to back as separate tasks, so input is handled between them; the last frame stays up meanwhile.
+   */
+  catchUpSliceMs: 8,
+  /**
+   * Late input at window closes (src/game/pacing.ts InputHold): a closing window waits past deadline + graceMs for
+   * the given percentile of the last `samples` input delivery delays (event timeStamp to handler), minus the grace,
+   * plus safetyMs, at most maxMs; nothing until minSamples were seen. Zero while input arrives within the grace,
+   * so the nominal timeline is unchanged; human rounds only.
+   */
+  inputHold: { samples: 64, minSamples: 8, percentile: 95, safetyMs: 4, maxMs: 80 },
+  /**
+   * Load-time caps (px, longest side) for set textures the camera only ever sees small (src/render/stage.ts): each is
+   * resampled once before its first upload. Measured by swapping in the resampled copy and re-rendering 50 frames of
+   * the seed-7 attract, tie and loss + hood-stolen rounds at 390x844 and 430x932: no pixel moved more than 11 of 255
+   * levels, at most 0.05 % of pixels moved more than 4 (props, props_shadow, street_grunge, steam, street_props: none).
+   * Saves 18 MiB of 157. Captures: captures/perfb/tex (not committed).
+   */
+  textureCaps: { street_el: 256, train_body: 512, street_bg_near: 512, props: 256, props_shadow: 256, street_grunge: 256, steam: 256, street_props: 256 },
   /**
    * View culling: radius of each cat's hip sphere as a multiple of its rest reach (hips to farthest bone, 0.48 m).
    * Measured farthest vertex over the seed-7 round: fighters 1.32x (finisher swing), sitters 1.06x (whiskers);

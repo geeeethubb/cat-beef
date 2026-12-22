@@ -49,6 +49,12 @@ export interface RenderInfo {
   mode: AppMode
   phase: Phase
   audio: { state: string; muted: boolean; voices: number }
+  /** Shader programs three.js holds (all of them compile before the title, and again after a lost context). */
+  programs: number
+  /** WebGL context: a lost one pauses the game until it is restored and recompiled. */
+  gl: 'ok' | 'lost' | 'restoring'
+  /** Frame pacing (src/game/pacing.ts): refresh estimate, the ~60 fps stride, late-input hold, loop counters. */
+  pacing: { refreshMs: number; stride: number; budgetMs: number; gpuMs: number; holdMs: number; deliverySamples: number; catchUp: string | null; rafs: number; drawn: number }
 }
 export interface CatBeefHooks {
   ready: boolean

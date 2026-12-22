@@ -59,9 +59,15 @@ export interface Stage {
   readonly lights: LightRig
   /** Fraction of the capped device pixel ratio actually rendered (dynamic resolution). */
   renderScale: number
-  resize(): void
+  /**
+   * Size the drawing buffer to the canvas's CSS size times the capped pixel ratio times renderScale. Pass the
+   * CSS size when it is already known (the game caches it from resize events); without it the canvas is measured.
+   */
+  resize(cssW?: number, cssH?: number): void
   render(): void
-  info(): { drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; width: number; height: number }
+  /** GPU time (ms) of a recent render() from EXT_disjoint_timer_query_webgl2; NaN without the extension. */
+  readonly gpuMs: number
+  info(): { drawCalls: number; triangles: number; geometries: number; textures: number; programs: number; pixelRatio: number; width: number; height: number }
   dispose(): void
   /**
    * Compile every material's program in the scene (hidden objects too, without blocking where the driver
@@ -69,6 +75,92 @@ export interface Stage {
    * view mid-round. `draw`: then render once (shadow-pass programs), for use while the loading poster covers it.
    */
   precompile(draw?: boolean): Promise<void>
+}
+
+/**
+ * GPU frame timer: one TIME_ELAPSED query around each render(), read back a few frames later (results are never
+ * ready in the frame that issued them); a disjoint result (clock change, context switch) is dropped.
+ */
+function gpuTimer(gl: WebGL2RenderingContext): { begin(): void; end(): void; reset(): void; readonly ms: number } {
+  type Ext = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }
+  let ext: Ext | null = null
+  const pending: WebGLQuery[] = []
+  const free: WebGLQuery[] = []
+  let active: WebGLQuery | null = null
+  let ms = Number.NaN
+  /** Renders since the last result: an old reading is no reading (the timer may be blocked or starved). */
+  let age = 0
+  const reset = (): void => {
+    ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as Ext | null
+    pending.length = 0
+    free.length = 0
+    active = null
+    ms = Number.NaN
+    age = 0
+  }
+  reset()
+  return {
+    begin() {
+      if (!ext || active || pending.length >= 4 || gl.isContextLost()) return
+      // someone else's timer is running (one query per target at a time): skip rather than raise GL errors
+      if (gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) return
+      const q = free.pop() ?? gl.createQuery()
+      if (!q) return
+      gl.beginQuery(ext.TIME_ELAPSED_EXT, q)
+      active = q
+    },
+    end() {
+      age++
+      if (!ext || !active) return
+      gl.endQuery(ext.TIME_ELAPSED_EXT)
+      pending.push(active)
+      active = null
+      while (pending.length) {
+        const q = pending[0]!
+        if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break
+        const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT) as boolean
+        const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number
+        pending.shift()
+        free.push(q)
+        if (!disjoint) {
+          ms = ns / 1e6
+          age = 0
+        }
+      }
+    },
+    reset,
+    get ms() {
+      return age > 30 ? Number.NaN : ms
+    },
+  }
+}
+
+/**
+ * Load-time texture caps (render.textureCaps): a texture the camera only ever sees small is resampled once to the
+ * cap before its first upload. Its full-size mip chain was never sampled at phone resolution, so the picture is the
+ * same and the GPU keeps a quarter of the memory. Where createImageBitmap cannot resize, the texture stays as is.
+ */
+async function capTexture(t: THREE.Texture): Promise<void> {
+  const caps: Readonly<Record<string, number>> = budget.textureCaps
+  const cap = caps[t.name]
+  const img = t.image as { width?: number; height?: number } | null
+  if (!cap || !img || !(Number(img.width) > cap || Number(img.height) > cap) || typeof createImageBitmap !== 'function') return
+  if (!(img instanceof ImageBitmap) && !(typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement)) return
+  const k = cap / Math.max(img.width, img.height)
+  try {
+    const small = await createImageBitmap(img, {
+      resizeWidth: Math.max(1, Math.round(img.width * k)),
+      resizeHeight: Math.max(1, Math.round(img.height * k)),
+      resizeQuality: 'high',
+      premultiplyAlpha: 'none',
+      colorSpaceConversion: 'none',
+    })
+    if (small.width >= img.width) return small.close()
+    t.image = small
+    t.needsUpdate = true
+  } catch {
+    // keep the full-size image
+  }
 }
 
 const v3 = (a: number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2])
@@ -128,15 +220,16 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
   fill.target.position.copy(hood)
   scene.add(fill, fill.target)
 
+  const timer = gpuTimer(renderer.getContext() as WebGL2RenderingContext)
   const stage: Stage = {
     renderer,
     scene,
     camera,
     lights: { hemi, key, rim, fill },
     renderScale: 1,
-    resize() {
-      const w = Math.max(1, canvas.clientWidth)
-      const h = Math.max(1, canvas.clientHeight)
+    resize(cssW?: number, cssH?: number) {
+      const w = Math.max(1, cssW ?? canvas.clientWidth)
+      const h = Math.max(1, cssH ?? canvas.clientHeight)
       const dpr = Math.min(window.devicePixelRatio || 1, budget.maxPixelRatio)
       renderer.setPixelRatio(dpr * stage.renderScale)
       renderer.setSize(w, h, false)
@@ -144,7 +237,12 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
       camera.updateProjectionMatrix()
     },
     render() {
+      timer.begin()
       renderer.render(scene, camera)
+      timer.end()
+    },
+    get gpuMs() {
+      return timer.ms
     },
     info() {
       const i = renderer.info
@@ -154,6 +252,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
         triangles: i.render.triangles,
         geometries: i.memory.geometries,
         textures: i.memory.textures,
+        programs: i.programs?.length ?? 0,
         pixelRatio: renderer.getPixelRatio(),
         width: size.x,
         height: size.y,
@@ -163,23 +262,24 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
       renderer.dispose()
     },
     async precompile(draw = false) {
-      await renderer.compileAsync(scene, camera)
       const seen = new Set<THREE.Texture>()
       scene.traverse((o) => {
         const mats = (o as THREE.Mesh).material
         for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
           for (const v of Object.values(m)) {
             const t = v as THREE.Texture | null
-            if (t?.isTexture && !t.isRenderTargetTexture && !seen.has(t)) {
-              seen.add(t)
-              renderer.initTexture(t)
-            }
+            if (t?.isTexture && !t.isRenderTargetTexture) seen.add(t)
           }
         }
       })
+      // resample the capped textures while the programs compile, before anything uploads them
+      await Promise.all([renderer.compileAsync(scene, camera), ...[...seen].map(capTexture)])
+      for (const t of seen) renderer.initTexture(t)
       if (draw) renderer.render(scene, camera)
     },
   }
+  // three restores its own state on webglcontextrestored (registered first); the timer's queries died with the context
+  canvas.addEventListener('webglcontextrestored', () => timer.reset())
   stage.resize()
   return stage
 }

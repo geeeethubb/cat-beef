@@ -21,6 +21,7 @@ import { encodeWav, renderScript } from '../audio/offline.ts'
 import { flow, rules, round as R, render as budget } from '../tuning.ts'
 import { poster } from '../boot/poster.ts'
 import { createImpactFx } from '../render/fx/index.ts'
+import { InputHold, RefreshMeter, ResolutionGovernor, holdTarget, runCatchUpSlice, type CatchUpCursor } from './pacing.ts'
 
 type Mode = 'title' | 'fight' | 'replay'
 
@@ -62,7 +63,7 @@ export async function startApp(): Promise<void> {
     return s
   })
   await new Promise((resolve) => setTimeout(resolve, 0)) // the requests leave once this task ends
-  const env = createWarmEnv(stage.renderer)
+  let env = createWarmEnv(stage.renderer)
   const [setLoaded, cast] = await Promise.all([
     setLoading,
     createCast(stage.scene, { base: new URL('assets/cats/', location.href).href, envMap: env, report: boot.report }),
@@ -185,6 +186,7 @@ export async function startApp(): Promise<void> {
     outcome = null
     sleeperResult = false
     sleeperSeenAt = NaN
+    job = null // a new round drops any catch-up still running (a tap on the title during a demo's skip-in)
     audio.stopAll(t)
     round.start(t)
     roundAt = t
@@ -206,9 +208,13 @@ export async function startApp(): Promise<void> {
     if (skip > 0) fastForward(t)
   }
 
-  /** Play the round silently from its current time up to t (the bot and the director keep up; nothing sounds). */
+  /**
+   * Play the round silently from its current time up to now (the bot and the director keep up; nothing sounds).
+   * Sliced over frames like every catch-up; the target follows the clock (at most 1 s past `to`), so the demo
+   * opens on the frame it would have, just a few frames later.
+   */
   function fastForward(to: number): void {
-    catchUp('title', roundAt, to, flow.catchUp.strideMs, (s) => {
+    catchUp('title', roundAt, () => Math.min(clock(), to + 1000), flow.catchUp.strideMs, (s) => {
       if (bot) feed2(bot.step(round.state, fresh, s))
       fresh = []
       round.advanceTo(s)
@@ -221,35 +227,77 @@ export async function startApp(): Promise<void> {
    * Silent catch-up from `from` to `to`: `simAt(t)` moves the sim (inputs, round, events into the
    * director) every 60 Hz step exactly as a live run does; the director update, which poses every actor
    * and is nearly all of the cost, runs every `strideMs` until the last flow.catchUp.tailMs and then
-   * every step, so the scene lands where a live run leaves it without a long frame. Nothing sounds.
+   * every step, so the scene lands where a live run leaves it. Nothing sounds. It runs as a job in slices of
+   * render.catchUpSliceMs, back to back as their own tasks (a message per slice, not a frame per slice), so
+   * input is handled between slices and no task blocks the main thread for long, while the whole takes about
+   * as long as in one go; meanwhile the last frame stays up (nothing is drawn or stepped). The steps are those
+   * of one uninterrupted run, so the scene and the replay land exactly where they did. Capture mode runs it at
+   * once. `done` runs after the last pose.
    */
-  function catchUp(kind: string, from: number, to: number, strideMs: number, simAt: (t: number) => void): void {
-    const wall = performance.now()
+  function catchUp(kind: string, from: number, to: number | (() => number), strideMs: number, simAt: (t: number) => void, done: () => void = () => undefined): void {
+    job = { kind, from, s: from, posed: from, poses: 1, to: typeof to === 'number' ? () => to : to, strideMs, simAt, done, ms: 0, slices: 0, wall: performance.now() }
+    if (manual) runCatchUp(Number.POSITIVE_INFINITY)
+    else nextSlice()
+  }
+  const slicer = new MessageChannel()
+  let sliceQueued = false
+  /** Queue the job's next slice as its own task (paused: resume() queues it again). */
+  function nextSlice(): void {
+    if (sliceQueued || !job) return
+    sliceQueued = true
+    slicer.port2.postMessage(0)
+  }
+  slicer.port1.onmessage = () => {
+    sliceQueued = false
+    if (!job || manual || paused()) return
+    if (runCatchUp(budget.catchUpSliceMs) && !job) wake() // landed: the next frame shows what comes next
+    else nextSlice()
+  }
+  interface CatchUpJob extends CatchUpCursor {
+    kind: string
+    from: number
+    to: () => number
+    strideMs: number
+    simAt: (t: number) => void
+    done: () => void
+    /** Main-thread ms so far, frames it ran in, wall clock at the start. */
+    ms: number
+    slices: number
+    wall: number
+  }
+  let job: CatchUpJob | null = null
+  /** Run the catch-up for about `budgetMs` of main-thread time (at least one step). True once it has landed. */
+  function runCatchUp(budgetMs: number): boolean {
+    const j = job
+    if (!j) return true
+    const t0 = performance.now()
     const silent = director.audio
     director.audio = null
-    const h = 1000 / 60
-    let posed = from
-    let poses = 1
-    for (let s = from + h; s < to; s += h) {
-      simAt(s)
-      if (s >= to - flow.catchUp.tailMs || s - posed >= strideMs - 1e-6) {
-        director.update(s, aspect())
-        posed = s
-        poses++
-        showNow = director.show(s)
+    let landed = false
+    try {
+      landed = runCatchUpSlice(j, j.to, j.strideMs, flow.catchUp.tailMs, budgetMs, () => performance.now(), j.simAt, (t) => {
+        director.update(t, aspect())
+        showNow = director.show(t)
         noteSleeper()
-      }
+      })
+    } finally {
+      director.audio = silent
     }
-    simAt(to)
-    director.update(to, aspect())
-    showNow = director.show(to)
-    noteSleeper()
-    director.audio = silent
-    catchUps.push({ kind, simMs: Math.round(to - from), poses, ms: Math.round((performance.now() - wall) * 10) / 10 })
+    j.ms += performance.now() - t0
+    j.slices++
+    if (!landed) return false
+    if (job === j) job = null
+    const r1 = (x: number): number => Math.round(x * 10) / 10
+    catchUps.push({ kind: j.kind, simMs: Math.round(j.s - j.from), poses: j.poses, ms: r1(j.ms), wallMs: r1(performance.now() - j.wall), slices: j.slices })
     if (catchUps.length > 20) catchUps.shift()
+    j.done()
+    return true
   }
-  /** Recent catch-ups (probes): what ran, how much sim time, how many director updates, main-thread ms. */
-  const catchUps: Array<{ kind: string; simMs: number; poses: number; ms: number }> = []
+  /**
+   * Recent catch-ups (probes): what ran, how much sim time, how many director updates, main-thread ms in all,
+   * and the wall time from start to landing over how many frames.
+   */
+  const catchUps: Array<{ kind: string; simMs: number; poses: number; ms: number; wallMs: number; slices: number }> = []
 
   function startFight(t: number): void {
     audio.unlock()
@@ -298,7 +346,8 @@ export async function startApp(): Promise<void> {
   }
 
   function startReplay(): void {
-    if (!lastRound || Number.isNaN(lastRound.endT)) return
+    // mode: a second tap on the plate while the replay's catch-up runs (the card is still up)
+    if (!lastRound || Number.isNaN(lastRound.endT) || mode === 'replay') return
     mode = 'replay'
     director.replay = true
     director.attract = false
@@ -312,20 +361,33 @@ export async function startApp(): Promise<void> {
     round.start(lr.startT)
     replayLog = lr.log
     replayK = 0
-    // fast-forward silently up to startShow
-    catchUp('replayStart', lr.startT, startShow, flow.catchUp.strideMs, (t) => {
-      replayFeedTo(t)
-      round.advanceTo(t)
-      for (const e of round.drain()) {
-        growlShown.event(e)
-        bapShown.event(e)
-        director.handle(e)
-      }
-    })
-    replayBase = clock()
-    replayOffset = startShow
-    cam.cut('overShoulder', director.show(startShow))
+    skipQueued = false
+    // fast-forward silently up to startShow (sliced: the result frame stays up meanwhile)
+    catchUp(
+      'replayStart',
+      lr.startT,
+      startShow,
+      flow.catchUp.strideMs,
+      (t) => {
+        replayFeedTo(t)
+        round.advanceTo(t)
+        for (const e of round.drain()) {
+          growlShown.event(e)
+          bapShown.event(e)
+          director.handle(e)
+        }
+      },
+      () => {
+        replayBase = clock()
+        replayOffset = startShow
+        cam.cut('overShoulder', director.show(startShow))
+        // tapped to skip before the replay showed: skip from its first frame
+        if (skipQueued) skipReplay()
+      },
+    )
   }
+  /** A skip tap during the replay's own catch-up: run the skip as soon as the replay would have shown. */
+  let skipQueued = false
   let replayLog: Fed[] = []
   let replayK = 0
   /** Feed every logged input fed live at or before round time `t`, each at its own round time. */
@@ -361,17 +423,28 @@ export async function startApp(): Promise<void> {
    * end, the result and a planned reveal) runs silently in one go, then the result returns at once.
    */
   function skipReplay(): void {
-    if (mode !== 'replay') return
+    if (mode !== 'replay' || job?.kind === 'replaySkip') return
+    if (job?.kind === 'replayStart') {
+      skipQueued = true
+      return
+    }
+    skipQueued = false
     const until = endT + flow.replayTailMs
     // now: the engine clock follows replay time here, so a live-clock time would lie in its future
     audio.stopAll()
     const from = Math.min(replayTime(), until)
-    catchUp('replaySkip', from, until, flow.catchUp.skipStrideMs, (rt) => {
-      replayFeedTo(rt)
-      round.advanceTo(rt)
-      pump()
-    })
-    endReplay()
+    catchUp(
+      'replaySkip',
+      from,
+      until,
+      flow.catchUp.skipStrideMs,
+      (rt) => {
+        replayFeedTo(rt)
+        round.advanceTo(rt)
+        pump()
+      },
+      endReplay,
+    )
   }
   /** Remember when HOOD STOLEN first showed (the rematch gate waits a beat after it). */
   function noteSleeper(): void {
@@ -403,15 +476,29 @@ export async function startApp(): Promise<void> {
     }
   }
 
+  /**
+   * Where the round may advance to at time t: t, except just short of a window close while the late-input hold
+   * runs (human rounds only: a bot's inputs are never late). Zero hold (input arriving within the grace) is t.
+   */
+  function roundTarget(t: number): number {
+    if (bot !== null || mode !== 'fight') return t
+    const ph = round.state.phase
+    if (ph !== 'tell' && ph !== 'counter' && ph !== 'finisher') return t
+    return holdTarget(t, round.peekDeadline(), lateHold())
+  }
+  const lateHold = (): number => inputHold.holdMs({ graceMs: R.graceMs, ...budget.inputHold })
+
   function feed(inputs: Input[]): void {
     if (mode !== 'fight' || paused()) return
-    // Judge every input at the time it is handled, not at the last frame: a window that closed (deadline +
-    // grace) before this handler ran is closed for it too, whatever the frame timing. Inputs keep their own
-    // timestamps; the delivery log records this handling time so the replay resolves them the same way.
+    // Judge every input at the time it is handled, not at the last frame: a window that closed (deadline + grace)
+    // before this handler ran is closed for it too, whatever the frame timing. Inputs keep their own timestamps;
+    // the delivery log records this round time so the replay resolves them the same way. When input has been
+    // arriving later than the grace, the close waits that much longer (roundTarget), for frames and handlers alike.
     if (inputs.length) {
-      const hn = clock()
+      const hn = roundTarget(clock())
       round.advanceTo(hn)
       roundAt = Math.max(roundAt, hn)
+      inputDirty = true
     }
     for (const i of inputs) {
       input(i)
@@ -422,7 +509,22 @@ export async function startApp(): Promise<void> {
 
   // ── input ───────────────────────────────────────────────────────────────
   const tOf = (e: Event): number => (manual ? manualNow : clock(e.timeStamp))
+  /** Input delivery delay (event timeStamp to handler) of real input, for the late-input hold. */
+  const inputHold = new InputHold(budget.inputHold.samples)
+  function noteDelivery(e: Event, coalesced: readonly Event[] = []): void {
+    if (!e.isTrusted || manual || paused()) return
+    const handled = performance.now()
+    if (coalesced.length) for (const c of coalesced) inputHold.note(c.timeStamp, handled)
+    else inputHold.note(e.timeStamp, handled)
+  }
+  /** A tap or key: draw its answer on the next refresh, and do not judge render cost around it. */
+  function noteTap(): void {
+    inputDirty = true
+    governor.quiet(performance.now() + budget.quietMs.tap)
+  }
   frameEl.addEventListener('pointerdown', (e) => {
+    noteDelivery(e)
+    noteTap()
     if ((e.target as Element).closest('[data-hud-ui]')) return
     audio.unlock()
     if (paused()) return
@@ -438,13 +540,19 @@ export async function startApp(): Promise<void> {
   })
   frameEl.addEventListener('pointermove', (e) => {
     const evs = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : []
+    noteDelivery(e, evs)
     if (evs.length) for (const c of evs) feed(gestures.pointerMove(e.pointerId, tOf(c), c.clientX, c.clientY))
     else feed(gestures.pointerMove(e.pointerId, tOf(e), e.clientX, e.clientY))
   })
-  frameEl.addEventListener('pointerup', (e) => feed(gestures.pointerUp(e.pointerId, tOf(e), e.clientX, e.clientY)))
+  frameEl.addEventListener('pointerup', (e) => {
+    noteDelivery(e)
+    feed(gestures.pointerUp(e.pointerId, tOf(e), e.clientX, e.clientY))
+  })
   frameEl.addEventListener('pointercancel', (e) => feed(gestures.pointerCancel(e.pointerId, tOf(e))))
   frameEl.addEventListener('lostpointercapture', (e) => feed(gestures.pointerCancel(e.pointerId, tOf(e))))
   window.addEventListener('keydown', (e) => {
+    noteDelivery(e)
+    noteTap()
     if (e.code === 'KeyM') return audio.setMuted(!audio.muted)
     if (e.code === 'KeyP' || e.code === 'Escape') return paused() ? resume() : pause()
     if (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow')) e.preventDefault()
@@ -459,31 +567,108 @@ export async function startApp(): Promise<void> {
     }
     feed(gestures.keyDown(e.code, tOf(e), e.repeat))
   })
-  window.addEventListener('keyup', (e) => feed(gestures.keyUp(e.code, tOf(e))))
+  window.addEventListener('keyup', (e) => {
+    noteDelivery(e)
+    feed(gestures.keyUp(e.code, tOf(e)))
+  })
+  // The loop stops while paused: whatever a player does on the pause screen (its toggles stop their clicks from
+  // bubbling, so listen in the capture phase) wakes one frame that redraws the HUD.
+  for (const type of ['pointerdown', 'click', 'keydown'] as const) {
+    window.addEventListener(type, () => {
+      if (paused()) wake()
+    }, { capture: true, passive: true })
+  }
 
-  // ── pause on visibility loss / blur ─────────────────────────────────────
+  // ── pause on visibility loss / blur / a lost WebGL context ───────────────
   function pause(): void {
     if (paused() || manual) return
     const t = clock()
     feed(gestures.cancelAll(t))
     pausedAt = performance.now()
     audio.suspend()
+    wake() // one frame for the pause screen, then the loop stops until resume
   }
   function resume(): void {
-    if (!paused()) return
+    // a lost context resumes only once it is back and recompiled (and then on the player's tap, like any pause)
+    if (!paused() || glState !== 'ok') return
     pausedTotal += performance.now() - pausedAt
     pausedAt = NaN
     audio.unlock()
-    last = performance.now()
+    governor.quiet(performance.now() + budget.quietMs.resume)
+    nextSlice() // a catch-up paused mid-way carries on
+    wake()
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') pause()
   })
   window.addEventListener('blur', () => pause())
 
+  /**
+   * WebGL context loss (a phone reclaiming the GPU, a driver reset): pause exactly like a visibility pause (the sim
+   * clock stops, the pause screen shows). When the context comes back, three.js has rebuilt its own state; the
+   * environment map lived in a render target and is rebuilt, every program is recompiled and every texture
+   * re-uploaded behind the pause screen, and only the player's tap resumes.
+   */
+  let glState: 'ok' | 'lost' | 'restoring' = 'ok'
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault() // ask for a restore (three.js does too)
+    glState = 'lost'
+    pause()
+    wake()
+  })
+  canvas.addEventListener('webglcontextrestored', () => {
+    glState = 'restoring'
+    void restoreGl()
+  })
+  async function restoreGl(): Promise<void> {
+    const old = env
+    env = createWarmEnv(stage.renderer)
+    stage.scene.traverse((o) => {
+      const mats = (o as THREE.Mesh).material
+      for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+        const std = m as THREE.MeshStandardMaterial
+        if (std.envMap === old) std.envMap = env
+      }
+    })
+    await stage.precompile(true)
+    if (glState !== 'restoring') return // lost again meanwhile
+    glState = 'ok'
+    canvasDirty = true
+    governor.quiet(performance.now() + budget.quietMs.resume)
+    wake()
+  }
+
   // ── HUD view ────────────────────────────────────────────────────────────
   const view: HudView = defaultHudView()
-  const aspect = (): number => canvas.clientWidth / Math.max(1, canvas.clientHeight)
+  // The canvas size is read on resize, never per frame: a layout read there forced a style recalc every frame
+  // (and in every catch-up pose). Handlers only note the new size; the next frame applies it before drawing.
+  let viewW = Math.max(1, canvas.clientWidth)
+  let viewH = Math.max(1, canvas.clientHeight)
+  let resizePending = false
+  function measure(): void {
+    const w = Math.max(1, canvas.clientWidth)
+    const h = Math.max(1, canvas.clientHeight)
+    const dpr = window.devicePixelRatio || 1
+    if (w === viewW && h === viewH && dpr === viewDpr) return
+    viewW = w
+    viewH = h
+    viewDpr = dpr
+    resizePending = true
+    wake()
+  }
+  let viewDpr = window.devicePixelRatio || 1
+  window.addEventListener('resize', measure)
+  window.visualViewport?.addEventListener('resize', measure)
+  if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(canvas)
+  const aspect = (): number => viewW / viewH
+  /** Apply a noted resize or render-scale change (it clears the drawing buffer, so always before drawing). */
+  function applySize(): boolean {
+    if (!resizePending) return false
+    resizePending = false
+    stage.resize(viewW, viewH)
+    canvasDirty = true
+    return true
+  }
   function buildView(now: number): HudView {
     const s = round.state
     view.settings = { muted: audio.muted, reducedMotion: settings.reducedMotion, leftHanded: settings.leftHanded }
@@ -540,13 +725,6 @@ export async function startApp(): Promise<void> {
   }
 
   // ── frame loop ──────────────────────────────────────────────────────────
-  let last = performance.now()
-  let ema = budget.targetFrameMs
-  let slowFor = 0
-  let fastFor = 0
-  /** Fast time before one step back up; doubles each time a step up does not hold (no resize ping-pong). */
-  let upWaitMs = 4000
-  let lastUpAt = Number.NEGATIVE_INFINITY
   function step(now: number): void {
     if (mode === 'replay') {
       const rt = replayTime()
@@ -556,8 +734,9 @@ export async function startApp(): Promise<void> {
     }
     if (bot) feed2(bot.step(round.state, fresh, now))
     fresh = []
-    round.advanceTo(now)
-    roundAt = Math.max(roundAt, now)
+    const target = roundTarget(now)
+    round.advanceTo(target)
+    roundAt = Math.max(roundAt, target)
     pump()
     audio.syncClock(now)
     director.update(now, aspect())
@@ -574,50 +753,101 @@ export async function startApp(): Promise<void> {
     }
   }
 
-  function frame(realNow: number): void {
-    const dt = realNow - last
-    last = realNow
-    if (!paused() && !manual) step(clock(realNow))
-    hud.update(buildView(manual ? manualNow : clock(realNow)))
-    // resize before drawing: resizing clears the canvas, so a resize after render() presented a black frame
-    adaptResolution(dt)
+  // Display cadence and the ~60 fps cap (pacing.ts), and dynamic resolution: drop render scale before ever
+  // touching input or timing (AGENTS.md), and only when the GPU is what makes frames slow.
+  const meter = new RefreshMeter({ capMs: budget.targetFrameMs })
+  const governor = new ResolutionGovernor({ minScale: budget.minRenderScale, ...budget.governor })
+  let rafId = 0
+  /** This rAF was requested by the previous one (no gap for the refresh meter). */
+  let chained = false
+  let lastDrawn = Number.NaN
+  let firstDrawn = Number.NaN
+  /** Input changed something: draw on the next refresh even under the cap. */
+  let inputDirty = false
+  /** The drawing buffer was cleared (resize, restored context): redraw even while paused. */
+  let canvasDirty = false
+  const lastCam = { pos: new THREE.Vector3(Number.NaN, 0, 0), fov: Number.NaN }
+  // Main-thread time of a drawn frame including the style, layout and paint after its callback: a message posted
+  // at the end of the callback is delivered once that rendering work is done. Without it, HUD style work looked
+  // like an idle main thread waiting on the GPU.
+  const frameDone = new MessageChannel()
+  let frameStartAt = 0
+  let frameMainMs = 0
+  frameDone.port1.onmessage = () => {
+    frameMainMs = performance.now() - frameStartAt
+  }
+  function wake(): void {
+    if (rafId === 0) rafId = requestAnimationFrame(frame)
+  }
+  function next(): void {
+    chained = true
+    rafId = requestAnimationFrame(frame)
+  }
+
+  /** rAF callbacks and drawn frames so far (probes: the loop sleeps while paused). */
+  const loopCount = { rafs: 0, drawn: 0 }
+  function draw(): void {
     stage.render()
-    requestAnimationFrame(frame)
+    loopCount.drawn++
+    canvasDirty = false
   }
-
-  // Dynamic resolution: drop render scale before ever touching input or timing (AGENTS.md).
-  function adaptResolution(dt: number): void {
-    if (manual || paused() || dt <= 0 || dt > 250) return
-    ema += (dt - ema) * 0.05
-    if (ema > budget.targetFrameMs * 1.12) {
-      slowFor += dt
-      fastFor = 0
-    } else if (ema <= budget.targetFrameMs * 1.06) {
-      // holding the frame target counts as headroom: a 60 Hz display never delivers frames faster than
-      // 16.7 ms, so the old 0.8 x target bar meant one slow patch kept the scale down for good
-      fastFor += dt
-      slowFor = 0
-    } else {
-      // in between (an odd missed frame): neither slow nor proof of headroom
-      slowFor = 0
-      fastFor = Math.max(0, fastFor - dt)
+  function frame(realNow: number): void {
+    rafId = 0
+    loopCount.rafs++
+    const start = performance.now()
+    meter.tick(realNow, !chained)
+    chained = false
+    if (manual) {
+      // capture mode: time only moves through seek(); every refresh shows that instant
+      hud.update(buildView(manualNow))
+      applySize()
+      draw()
+      return next()
     }
-    // tenths, rounded: 1 - 4 x 0.1 is not 0.6, and that sliver bought one more needless resize at the floor
-    const tenth = (x: number): number => Math.round(x * 10) / 10
-    if (slowFor > 1200 && stage.renderScale > budget.minRenderScale) {
-      if (last - lastUpAt < 8000) upWaitMs = Math.min(64000, upWaitMs * 2)
-      stage.renderScale = Math.max(budget.minRenderScale, tenth(stage.renderScale - 0.1))
-      stage.resize()
-      slowFor = 0
-    } else if (fastFor > upWaitMs && stage.renderScale < 1) {
-      stage.renderScale = Math.min(1, tenth(stage.renderScale + 0.1))
-      stage.resize()
-      fastFor = 0
-      lastUpAt = last
+    if (paused()) {
+      // one frame for the pause screen, then nothing until resume(), a pause-screen control, a resize or a
+      // restored context wakes the loop again (it used to redraw the frozen scene at full rate)
+      hud.update(buildView(clock(realNow)))
+      if ((applySize() || canvasDirty) && !job && glState === 'ok') draw()
+      return
     }
+    if (job) {
+      // a catch-up is running (in slices between frames): the last frame stays up and nothing steps until it lands
+      governor.quiet(realNow + budget.quietMs.catchUp)
+      return next()
+    }
+    if (!meter.shouldDraw(realNow, lastDrawn, inputDirty || canvasDirty || resizePending)) return next()
+    inputDirty = false
+    const now = clock(realNow)
+    step(now)
+    if (job) return next() // the step started a catch-up (the title's next demo): keep the last frame up
+    hud.update(buildView(now))
+    applySize()
+    draw()
+    const interval = realNow - lastDrawn
+    lastDrawn = realNow
+    if (Number.isNaN(firstDrawn)) {
+      firstDrawn = realNow
+      governor.quiet(realNow + budget.quietMs.boot)
+    }
+    noteCut(realNow)
+    // work: this callback, or the previous drawn frame's whole main-thread time if that was longer
+    const scale = governor.frame({ t: realNow, intervalMs: interval, workMs: Math.max(performance.now() - start, frameMainMs), gpuMs: stage.gpuMs, budgetMs: meter.budgetMs })
+    frameStartAt = start
+    frameDone.port2.postMessage(0)
+    if (scale !== stage.renderScale) {
+      stage.renderScale = scale
+      resizePending = true // applied before the next frame draws
+    }
+    next()
   }
-
-  window.addEventListener('resize', () => stage.resize())
+  /** A camera cut (a jump between drawn frames): its first frames build new shadows and culling, not a slow GPU. */
+  function noteCut(t: number): void {
+    const c = stage.camera
+    if (c.position.distanceTo(lastCam.pos) > budget.cut.moveM || Math.abs(c.fov - lastCam.fov) > budget.cut.fovDeg) governor.quiet(t + budget.quietMs.cut)
+    lastCam.pos.copy(c.position)
+    lastCam.fov = c.fov
+  }
   startAttract(clock())
   if (capture) {
     mode = 'fight'
@@ -626,15 +856,36 @@ export async function startApp(): Promise<void> {
     // the replay re-simulates with the same sleeper flag, so it ends the way this round did
     lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: q.get('sleeper') === '1', log: recorded, startT: 0, endT: NaN }
   }
-  requestAnimationFrame(frame)
+  wake()
 
   Object.assign(window, {
     __catbeef: {
       ready: true,
-      info: () => ({ ...stage.info(), renderScale: stage.renderScale, loaded: cast.loaded, set: set?.loaded ?? [], mode, phase: round.state.phase, audio: audio.info() }),
+      info: () => ({
+        ...stage.info(),
+        renderScale: stage.renderScale,
+        loaded: cast.loaded,
+        set: set?.loaded ?? [],
+        mode,
+        phase: round.state.phase,
+        audio: audio.info(),
+        gl: glState,
+        pacing: {
+          refreshMs: meter.periodMs,
+          stride: meter.stride,
+          budgetMs: meter.budgetMs,
+          gpuMs: stage.gpuMs,
+          scaleChange: governor.lastChange,
+          holdMs: lateHold(),
+          deliverySamples: inputHold.samples,
+          catchUp: job ? job.kind : null,
+          ...loopCount,
+        },
+      }),
       /** Capture mode: advance the sim deterministically (60 Hz) to absolute time `ms`, then render once. */
       seek(ms: number, hz = 60): void {
         manual = true
+        runCatchUp(Number.POSITIVE_INFINITY) // one started before capture took over lands first
         const h = 1000 / hz
         // the HUD samples every step like the real frame loop, so its own timers (result phases) start on time
         while (manualNow + h <= ms) {
