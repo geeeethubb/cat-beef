@@ -1,0 +1,126 @@
+// Loads the street set GLBs exported by the Blender pipeline and applies per-object conventions
+// declared as Blender custom properties (exported as glTF node extras -> object.userData):
+//   cb_unlit: true                 -> MeshBasicMaterial with the same map (lighting baked into the albedo)
+//   cb_lightmap: "file.jpg"        -> lightMap on TEXCOORD_1 (uv1), file relative to the GLB
+//   cb_lightmapIntensity: number   -> lightMapIntensity (default 1)
+//   cb_shadowCatcher: true         -> ShadowMaterial (receives the real-time character shadows only)
+//   cb_shadowOpacity: number       -> ShadowMaterial opacity (default 0.45)
+//   cb_castShadow / cb_receiveShadow: booleans
+//   cb_alphaTest: number           -> alphaTest cutout (fences, posters)
+//   cb_emissive: "#rrggbb", cb_emissiveIntensity: number -> glow (windows, lamps)
+//   cb_doubleSide: true            -> DoubleSide
+//   cb_name: string                -> registered in SetHandles.named for runtime control
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+
+export interface SetHandles {
+  root: THREE.Group
+  /** Objects tagged with cb_name, e.g. 'hood_surface', 'train_root', 'headlight_L'. */
+  named: Map<string, THREE.Object3D>
+  loaded: string[]
+  missing: string[]
+}
+
+export const SET_FILES = ['street.glb', 'sedan.glb', 'train.glb', 'boxes.glb', 'props.glb'] as const
+
+const texLoader = new THREE.TextureLoader()
+
+function prop<T>(o: THREE.Object3D, key: string): T | undefined {
+  // Blender exports object custom props on the node; GLTFLoader puts them in userData.
+  // Check the mesh and its parent (exporter may wrap meshes in a node).
+  const v = (o.userData as Record<string, unknown>)[key] ?? (o.parent?.userData as Record<string, unknown> | undefined)?.[key]
+  return v as T | undefined
+}
+
+function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<string, THREE.Object3D>): void {
+  obj.traverse((o) => {
+    const name = prop<string>(o, 'cb_name')
+    if (name && !named.has(name)) named.set(name, o)
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const out: THREE.Material[] = []
+    for (const m0 of mats) {
+      const m = m0 as THREE.MeshStandardMaterial
+      let mat: THREE.Material = m
+      if (prop<boolean>(o, 'cb_shadowCatcher')) {
+        mat = new THREE.ShadowMaterial({ opacity: prop<number>(o, 'cb_shadowOpacity') ?? 0.45 })
+        mesh.receiveShadow = true
+      } else if (prop<boolean>(o, 'cb_unlit')) {
+        mat = new THREE.MeshBasicMaterial({
+          map: m.map ?? null,
+          color: m.map ? 0xffffff : m.color,
+          vertexColors: Boolean(mesh.geometry.getAttribute('color')),
+          transparent: m.transparent,
+          alphaTest: prop<number>(o, 'cb_alphaTest') ?? m.alphaTest,
+          side: prop<boolean>(o, 'cb_doubleSide') ? THREE.DoubleSide : m.side,
+          fog: true,
+        })
+      } else {
+        const lam = new THREE.MeshLambertMaterial({
+          map: m.map ?? null,
+          color: m.map ? 0xffffff : m.color,
+          vertexColors: Boolean(mesh.geometry.getAttribute('color')),
+          transparent: m.transparent,
+          alphaTest: prop<number>(o, 'cb_alphaTest') ?? m.alphaTest,
+          side: prop<boolean>(o, 'cb_doubleSide') ? THREE.DoubleSide : m.side,
+        })
+        const lm = prop<string>(o, 'cb_lightmap')
+        if (lm) {
+          const t = texLoader.load(baseUrl + lm)
+          t.channel = 1
+          t.colorSpace = THREE.SRGBColorSpace
+          t.flipY = false
+          lam.lightMap = t
+          lam.lightMapIntensity = prop<number>(o, 'cb_lightmapIntensity') ?? 1
+        }
+        const em = prop<string>(o, 'cb_emissive')
+        if (em) {
+          lam.emissive = new THREE.Color(em)
+          lam.emissiveIntensity = prop<number>(o, 'cb_emissiveIntensity') ?? 1
+          if (m.emissiveMap) lam.emissiveMap = m.emissiveMap
+        }
+        mat = lam
+      }
+      if (mat !== m) {
+        mat.name = m.name
+        m.dispose()
+      }
+      out.push(mat)
+    }
+    mesh.material = Array.isArray(mesh.material) ? out : out[0]!
+    const cast = prop<boolean>(o, 'cb_castShadow')
+    const recv = prop<boolean>(o, 'cb_receiveShadow')
+    if (cast !== undefined) mesh.castShadow = cast
+    if (recv !== undefined) mesh.receiveShadow = recv
+    mesh.matrixAutoUpdate = Boolean(prop<string>(o, 'cb_name')) || mesh.matrixAutoUpdate
+  })
+}
+
+export async function loadSet(
+  scene: THREE.Scene,
+  base = new URL('assets/set/', document.baseURI).href,
+  files: readonly string[] = SET_FILES,
+): Promise<SetHandles> {
+  const loader = new GLTFLoader()
+  const root = new THREE.Group()
+  root.name = 'set'
+  const named = new Map<string, THREE.Object3D>()
+  const loaded: string[] = []
+  const missing: string[] = []
+  await Promise.all(
+    files.map(async (f) => {
+      try {
+        const gltf = await loader.loadAsync(base + f)
+        gltf.scene.name = f
+        applyConventions(gltf.scene, base, named)
+        root.add(gltf.scene)
+        loaded.push(f)
+      } catch {
+        missing.push(f)
+      }
+    }),
+  )
+  scene.add(root)
+  return { root, named, loaded, missing }
+}

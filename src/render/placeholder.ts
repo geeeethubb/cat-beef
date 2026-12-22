@@ -27,17 +27,27 @@ export function addPlaceholderSet(scene: THREE.Scene): THREE.Group {
   awning.position.set(d.facadeX + aw.depth / 2, aw.y, (aw.zFrom + aw.zTo) / 2)
   g.add(awning)
 
+  g.add(addPlaceholderCats(scene))
+  scene.add(g)
+  return g
+}
+
+/** Two stand-in cat volumes at the fighter marks (framing checks only). */
+export function addPlaceholderCats(scene: THREE.Scene): THREE.Group {
+  const g = new THREE.Group()
+  g.name = 'placeholder-cats'
   for (const [name, color] of [['mango', '#d8873a'], ['cash', '#222']] as const) {
     const f = layout.fighters[name]
-    const cat = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.32, 4, 8), mat(color))
-    cat.rotation.z = Math.PI / 2
     const holder = new THREE.Group()
-    holder.add(cat)
-    cat.rotation.set(0, 0, 0)
-    cat.rotation.x = Math.PI / 2
-    holder.position.set(f.pos[0]!, f.pos[1]! + 0.2, f.pos[2]!)
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, 0.32, 4, 8), new THREE.MeshLambertMaterial({ color }))
+    body.rotation.x = Math.PI / 2
+    body.position.y = 0.2
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 8), new THREE.MeshLambertMaterial({ color }))
+    head.position.set(0, 0.33, 0.24)
+    holder.add(body, head)
+    holder.position.set(f.pos[0]!, f.pos[1]!, f.pos[2]!)
     holder.rotation.y = THREE.MathUtils.degToRad(f.yawDeg)
-    cat.castShadow = true
+    holder.traverse((o) => ((o as THREE.Mesh).castShadow = true))
     g.add(holder)
   }
   scene.add(g)
