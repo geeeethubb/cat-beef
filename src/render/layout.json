@@ -25,7 +25,7 @@
     "mango": { "pos": [-0.33, 0.985, 0.32], "yawDeg": 70 },
     "cash": { "pos": [0.33, 0.985, 0.32], "yawDeg": -70 }
   },
-  "sleeper": { "pos": [0.0, 0.99, 0.36], "yawDeg": 15 },
+  "sleeper": { "pos": [0.1, 0.975, 0.42], "yawDeg": -56 },
   "boxes": { "pos": [1.75, 0.0, 0.55], "yawDeg": -12 },
   "spectators": [
     { "id": "crate", "pos": [-2.2, 0.47, -2.6], "yawDeg": 120, "coat": "brownTabby" },
@@ -67,6 +67,6 @@
     "intro": { "pos": [-2.6, 3.4, 5.6], "target": [0.25, 0.95, -0.6], "fovDeg": 48 },
     "overShoulder": { "pos": [0.95, 1.36, 0.02], "target": [-0.35, 1.18, 0.42], "fovDeg": 46 },
     "koFront": { "pos": [-1.35, 1.02, 0.75], "target": [1.4, 0.8, 0.45], "fovDeg": 64 },
-    "sleeper": { "pos": [0.0, 1.24, 2.45], "target": [0.0, 0.98, 0.2], "fovDeg": 44 }
+    "sleeper": { "pos": [0.0, 1.32, 2.3], "target": [0.0, 1.04, 0.0], "fovDeg": 46 }
   }
 }

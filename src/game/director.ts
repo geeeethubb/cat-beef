@@ -540,17 +540,27 @@ export class Director {
     sleeper.stance = 'curl'
     sleeper.clearClips()
     sleeper.plant()
+    // behind the hood's rear edge: body hidden below it, head just over it, paws up on the hood
+    const H = layout.car.hood
+    const edgeY = (x: number) => H.rearY + H.crown * (1 - Math.min(1, (x / 0.8) ** 2))
     const peek = (a: CatActor, x: number, yaw: number) => {
       a.clearClips()
+      a.chew = null
       a.stance = 'peek'
+      a.focus = sleeper
       a.holder.visible = true
-      a.holder.position.set(x, 0.8, -0.38)
+      a.holder.position.set(x, edgeY(x) - 0.265, H.rearZ - 0.27)
       a.holder.rotation.y = (yaw * Math.PI) / 180
       a.plant()
+      const pz = H.rearZ - 0.035
+      a.peekPaws = {
+        L: new THREE.Vector3(x + 0.055, edgeY(x + 0.055) + 0.012, pz),
+        R: new THREE.Vector3(x - 0.055, edgeY(x - 0.055) + 0.012, pz),
+      }
       this.act(a, 'smug', t)
     }
-    peek(mango, -0.36, 25)
-    peek(cash, 0.36, -25)
+    peek(mango, -0.47, 28)
+    peek(cash, 0.47, -28)
     this.act(cash, 'earTwitch', t + 900, { side: 'L' })
     this.cam.cut('sleeper', this.show(t))
     this.cue('sleeperSnore', t + 200)
@@ -663,6 +673,8 @@ export class Director {
       a.clearClips()
       a.chew = null
       a.stance = 'fight'
+      a.focus = null
+      a.peekPaws = null
       a.holder.visible = true
       a.holder.position.set(pos[0]!, pos[1]!, pos[2]!)
       a.holder.rotation.y = (yaw * Math.PI) / 180
@@ -718,7 +730,11 @@ export class Director {
     this.bounce.step(0, dt)
     const by = this.reducedMotion ? 0 : this.bounce.x
     const car = this.set?.named.get('car_body')
-    if (car) car.position.y = by
+    if (car) {
+      // the node may carry its own rest offset (pivot at the axle line): bounce relative to it
+      const rest = (car.userData.cbRestY ??= car.position.y) as number
+      car.position.y = rest + by
+    }
     for (const a of [this.cast.mango, this.cast.cash, this.cast.sleeper]) if (a.stance !== 'free') a.ground.y = by
     // train pass (once per round)
     if (this.train) {

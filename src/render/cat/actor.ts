@@ -58,6 +58,10 @@ export class CatActor {
   readonly clips: ClipInstance[] = []
   stance: Stance = 'fight'
   rival: CatActor | null = null
+  /** Overrides the rival as the head/eye target (e.g. both rivals glaring at the sleeper). */
+  focus: CatActor | null = null
+  /** World points for the paws in the 'peek' stance (on the hood's rear edge). */
+  peekPaws: { L: THREE.Vector3; R: THREE.Vector3 } | null = null
   /** World point the eyes track when there is no rival (spectators). */
   lookAt: THREE.Vector3 | null = null
   chew: ChewPlan | null = null
@@ -334,25 +338,39 @@ export class CatActor {
         break
       }
       case 'curl': {
-        p.off('pelvis', 0, -0.17, 0).off('chest', 0, -0.06, 0)
-        p.rot('pelvis', 0, 0, 82).rot('spine', 0, -38, 0).rot('chest', 0, -42, 0).rot('neck', 20, -36, 0).rot('head', 18, -30, -10)
-        for (const s of ['L', 'R'] as const) p.rot(`upperarm_${s}`, -70).rot(`forearm_${s}`, 90).rot(`thigh_${s}`, -60).rot(`shin_${s}`, 70)
-        tailCurve(p, [10, 20, 0, 0, 0, 0], -55)
+        // art 07: asleep on its side in a loose donut on the warm hood, belly to camera, face tucked
+        // toward the paws, eyes shut (rolling onto the side turns spine flexion into the curl)
+        p.root.y += 0.06
+        p.root.roll += 80
+        p.rot('pelvis', -20).rot('spine', 22).rot('chest', 25).rot('neck', 42).rot('head', 31)
+        for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 31)
+        for (const s of ['L', 'R'] as const) {
+          p.rot(`upperarm_${s}`, -30).rot(`forearm_${s}`, 40).rot(`paw_${s}`, 30)
+          p.rot(`thigh_${s}`, -40).rot(`shin_${s}`, 50).rot(`hock_${s}`, -20)
+        }
         Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
         p.lids(1)
         p.look = 0
         p.headAim = 0
+        p.ears(0.1, 0.3, 0)
         break
       }
       case 'peek': {
-        // standing on hind legs behind the hood edge, paws on the hood (art 07)
-        p.off('pelvis', 0, -0.02, -0.05).rot('pelvis', -52).rot('spine', -16).rot('chest', -12).rot('neck', 10).rot('head', 14)
+        // art 07: behind the hood's rear edge, only the head over it, both front paws up on the hood,
+        // chin low and outraged (the director sets peekPaws and focus)
+        p.rot('chest', -10).rot('neck', 12).rot('head', 6)
+        const e = this.peekPaws
+        if (e) {
+          p.target.L = { pos: e.L, w: 1 }
+          p.target.R = { pos: e.R, w: 1 }
+        }
         Object.assign(p.plant, { pawL: 0, pawR: 0 })
-        for (const s of ['L', 'R'] as const) p.rot(`upperarm_${s}`, -58).rot(`forearm_${s}`, 34).rot(`paw_${s}`, 40)
         tailCurve(p, [20, 10, 6, 0, 0, 0], 0)
-        p.lids(0.55)
-        p.lidTilt += 6
-        p.morph('brow_angry', 0.3)
+        p.lids(0.5)
+        p.lidTilt += 10
+        p.morph('brow_angry', 0.55)
+        p.ears(0.5, 0.25, 0)
+        p.headAim = 0.6
         break
       }
       case 'free':
@@ -467,7 +485,7 @@ export class CatActor {
   }
 
   private layerHeadAim(p: Pose): void {
-    const target = this.rival ? this.rival.headPos(_v) : this.lookAt
+    const target = this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt
     if (!target || p.headAim <= 0 || p.look <= 0) return
     // direction to the target in the holder (model) frame from the current head position
     this.rig.worldPos('head', _v2)
@@ -515,7 +533,7 @@ export class CatActor {
     this.holder.updateWorldMatrix(true, true)
 
     // eyes locked on the rival (or look target)
-    const target = this.rival ? this.rival.headPos(_v) : this.lookAt
+    const target = this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt
     if (target && p.look > 0) {
       for (const s of ['L', 'R'] as const) {
         const eye = rig.bone(`eye_${s}`)
