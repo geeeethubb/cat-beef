@@ -58,6 +58,7 @@ All timestamps are milliseconds on one monotonic timeline that **excludes pause*
 | masher 260 / 600+taps / 1500+taps | 0% / 0% / 100% | 0% / 0% / 0% | 4.0–4.9 s (losses) |
 | chaos | 1% | 0.6% | 8.5 s |
 
+* ±20% sensitivity (1000 seeds per model, one value changed in a copy of `combat.mjs`): a gold zone 144 ms or 216 ms wide (centre kept at 370 ms) leaves honest at 99.3% and moves always-bap to 37.9% or 12.9%; a dodge window of 336 ms or 504 ms gives honest 89.1% or 99.6%, never-attack 83.8% or 100% and always-bap 7.9% or 28.3%. No ±20% change to one window brings honest into 55–75%.
 * **Known gap (honest win rate):** the honest model wins 99.3% (target 55–75%). The exchange windows (420 ms dodge with a 40 ms grace, 600 ms counter, 300–650 ms finisher) are unchanged and lenient for that model; only the bap was tuned here. A growler is still faster than an honest bapper (3.87 s vs 5.27 s), because the bap's guard wait costs more time than its one point saves. Raising the stakes needs a decision on the exchange windows or Cash's chew range, not on the bap.
 
 ### 2. Tell and dodge
