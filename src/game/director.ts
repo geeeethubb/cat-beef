@@ -49,7 +49,6 @@ export const SHOW = {
   koSlowMoMs: 260,
   sleeperDelayMs: 2300,
   victoryDelayMs: 420,
-  koBoxesCutMs: 280,
   counterCamMs: 170,
   counterCamHoldMs: 420,
   counterCamBackMs: 560,
@@ -57,6 +56,31 @@ export const SHOW = {
   finisherCamMs: 520,
   /** Attract demo: how long the establishing shot holds before the push in to the title lens. */
   titleHoldMs: 560,
+  /** Chew close-up (concept 01): the lens eases in on both faces as a chew starts. */
+  chewCamMs: 620,
+  /** Tell: a fast push in to the low tell lens on Cash's windup (silence + push = the cue). */
+  tellCamMs: 240,
+  /** Dodge or struck: snap back to the combat lens so the duck and the recoil stay whole in frame. */
+  recoilCamMs: 220,
+  /** KO close-up: the aim leans this far onto Cash (0..1); the lens slides sideways with him (share of his
+   *  travel per axis, never down into the car). The box-pile lens takes over this long after the launch. */
+  koFrontAim: 1,
+  koFrontDolly: [0.6, 0, 0.2] as V3,
+  koBoxesCutMs: 420,
+  /** KO box-pile lens: aim and dolly onto Cash for the crash; how long the aim takes to settle after the cut. */
+  koBoxesAim: 1,
+  koBoxesDolly: [0.4, 0.5, 0] as V3,
+  koBoxesAimMs: 0,
+  /** Reduced motion: the last still (the box pile) cuts in this long after the launch (show time). */
+  koStillCMs: 520,
+  /** Loss: the knock-off framing (both cats, Mango's slide), then the gloat on Cash and its slow push. */
+  lossKnockMs: 300,
+  lossGloatPushMs: 1800,
+  /** Tie: the ease back at the car alarm (both startled cats whole, headroom for the jump). */
+  tieCamMs: 320,
+  /** The El train is rescheduled to run through the sleeper or car-alarm shot (both look up the street at the El)
+   *  this long after it starts, if it has not run yet this round. */
+  trainResultMs: 600,
 } as const
 
 const STRIKE_REACH = 110
@@ -152,6 +176,21 @@ export class Director {
     return this.attract ? 'title' : 'combat'
   }
 
+  /** Real fights get the close framing (chew close-up, tell push, recoil pull-back); the attract demo keeps the
+   *  title lens and the instant replay keeps its own angles. */
+  private get closeCam(): boolean {
+    return !this.replay && !this.attract
+  }
+
+  /** Cash's body centre in flight (between pelvis and head): steadier than the tumbling head, and it keeps the
+   *  face inside a frame built around it. */
+  private cashBody(out = new THREE.Vector3()): THREE.Vector3 {
+    const rig = this.cast.cash.rig
+    return rig.worldPos('pelvis', out).lerp(rig.worldPos('head', this.tmpV), 0.55)
+  }
+  private readonly tmpV = new THREE.Vector3()
+  private readonly followV = new THREE.Vector3()
+
   // ── clock ──────────────────────────────────────────────────────────────
   /** Map a sim timestamp to show time. */
   show(t: number): number {
@@ -229,6 +268,8 @@ export class Director {
         this.dodged = false
         this.strikeStartT = NaN
         this.tellT = NaN
+        // concept 01: ease in on both faces for the chew (Cash favoured, Mango still whole on the left)
+        if (this.closeCam && !this.outcome) this.cam.move('chew', this.show(e.t), SHOW.chewCamMs, 'inOut')
         // Mango's la-wu taunt (head roll 24° / 320 ms, three uneven jaw beats); Cash answers slower
         const tauntT = e.t + (e.ex === 0 ? 260 : 180 + this.rng.range(0, 260))
         if ((e.ex === 0 || this.rng.next() < 0.55) && tauntT + 760 < this.chewEndT) {
@@ -278,7 +319,9 @@ export class Director {
         // the tell is SILENCE: chop the la-wu on the tell timestamp and duck the street
         if (this.audio?.tell) this.audio.tell(e.t, 520, -10)
         else this.audio?.duckAmbience?.(e.t, -10, 520)
-        this.cam.setPush(1)
+        // the push in: a fast move to the low tell lens in fights, the gentle FOV push in the demo and replay
+        if (this.closeCam) this.cam.move('tell', this.show(e.t), SHOW.tellCamMs, 'out')
+        else this.cam.setPush(1)
         // the strike is timed so its contact lands when the window (plus grace) closes
         const strikeT = e.t + rules.dodge + R.graceMs - STRIKE_REACH
         this.at(strikeT, () => {
@@ -296,6 +339,7 @@ export class Director {
         this.act(mango, 'duck', e.t, { until: 380 })
         this.cue('duckSwish', e.t)
         this.cam.setPush(0)
+        if (this.closeCam) this.cam.move('combat', this.show(e.t), SHOW.recoilCamMs, 'out')
         if (Number.isNaN(this.strikeStartT)) this.startStrike(Math.max(e.t, this.tellT + 120), true)
         else {
           const s = cash.instance('strike')
@@ -308,6 +352,7 @@ export class Director {
       case 'struck': {
         const t = e.t
         this.cam.setPush(0)
+        if (this.closeCam) this.cam.move('combat', this.show(t), SHOW.recoilCamMs, 'out')
         if (Number.isNaN(this.strikeStartT)) this.startStrike(t - STRIKE_REACH, false)
         this.contact(t, cash, mango, 'struck', { late: e.late }, -1)
         this.nerveShown.mango = e.nerve.mango
@@ -545,6 +590,8 @@ export class Director {
         })
       }
       this.act(mango, 'knockedOff', hitT + 240)
+      // frame the knock-off whole (Cash's follow-through, Mango sliding off backwards), then the gloat
+      if (!this.replay) this.cam.move('lossKnock', this.show(hitT + 20), SHOW.lossKnockMs, 'out')
       this.at(hitT + 900, () => {
         mango.holder.visible = false
         this.cue('loseSting', hitT + 900)
@@ -556,12 +603,19 @@ export class Director {
         cash.chew = { start, end: start + 2600, beats, ex: 0 }
         this.beats = beats
         this.beatIx = 0
-        this.cam.move({ pos: v3([0.62, 1.2, 1.15]), target: v3([0.3, 1.24, 0.3]), fovDeg: 44 }, hitT + 1000, 1800)
+        // the result: Cash's smug face three-quarter to the lens, then a slow push in on the chewing
+        if (!this.replay) {
+          this.cam.cut('lossGloat', this.show(hitT + 900))
+          if (!this.reducedMotion) this.cam.move('lossClose', this.show(hitT + 1000), SHOW.lossGloatPushMs, 'inOut')
+        }
       })
     } else {
       // tie: the car alarm goes off under them
       const a = t + 220
+      this.trainInto(a + 600)
       this.at(a, () => {
+        // ease back with headroom: both cats jump at the alarm and must stay whole under the HUD
+        if (!this.replay) this.cam.move('tie', this.show(a), SHOW.tieCamMs, 'out')
         this.alarmStart = a
         this.alarmUntil = a + 3000
         this.cue('carAlarm', a)
@@ -586,13 +640,33 @@ export class Director {
     cash.stance = 'free'
     this.act(cash, 'launch', t, { from, to, dur, peak: 0.55 })
     this.cue('cashReact', t + 60, { variant: 'mrrow' })
-    // art 06: hard cut on the impact to Mango's follow-through big on the left with Cash leaving the hood,
-    // (a portrait frame cannot hold the follow-through and the box pile at once, and the car blocks a pan)
+    // art 06: the hit lands in the finisher framing, then hard cuts follow Cash (a portrait frame cannot hold
+    // Mango's follow-through and the box pile at once, and the car blocks a pan)
     if (this.replay) this.cam.move('overShoulder', this.show(t) + 40, 380, 'out')
-    else {
-      this.cam.cutAt('koFront', this.show(t) + 20)
-      // cut on the action to a low lens behind the boxes: Cash flies at it, Mango and the deli door behind
-      this.cam.cutAt('koBoxes', this.show(t) + SHOW.koBoxesCutMs)
+    else if (this.reducedMotion) {
+      // reduced motion: no live aim; hard cuts to still frames that each hold one stretch of the flight
+      const s0 = this.show(t)
+      this.cam.cutAt('koStillA', s0)
+      this.cam.cutAt('koStillB', s0 + SHOW.koSlowMoMs)
+      this.cam.cutAt('koStillC', s0 + SHOW.koStillCMs)
+    } else {
+      // the slow-mo close-up: aim locked on Cash's face leaving the hood, Mango's paw and chain swinging through
+      // on the left; the lens drifts with him (anchored where he was hit, so every run frames the same)
+      const anchor = this.cashBody()
+      const point = () => this.cashBody(this.followV)
+      const offset = new THREE.Vector3(0, -0.04, 0)
+      this.cam.cutAt('koFront', this.show(t), { point, aim: SHOW.koFrontAim, dolly: v3(SHOW.koFrontDolly), anchor, offset })
+      // cut on the action to a low lens at the box pile: Cash flies down into it (the fence regular watching
+      // behind), the aim stays on him through the crash
+      const boxAnchor = to.clone().add(new THREE.Vector3(-0.2, 0.25, 0))
+      this.cam.cutAt('koBoxes', this.show(t) + SHOW.koBoxesCutMs, {
+        point,
+        offset,
+        aim: SHOW.koBoxesAim,
+        dolly: v3(SHOW.koBoxesDolly),
+        anchor: boxAnchor,
+        ms: SHOW.koBoxesAimMs,
+      })
     }
     // the arc runs in show time (slow-mo at the start); convert its end back to sim time
     const land = this.simOf(this.show(t) + dur)
@@ -613,6 +687,13 @@ export class Director {
       this.showResult(land + SHOW.victoryDelayMs)
     })
     if (sleeper) this.at(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs, () => this.revealSleeper(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs))
+    // the El train runs through the sleeper shot (that lens looks up the street at the El)
+    if (sleeper) this.trainInto(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs)
+  }
+
+  /** Reschedule the train (once per round) to run through a result shot starting at sim time `t`. */
+  private trainInto(t: number): void {
+    if (this.train && this.train.start === Infinity && !this.replay) this.trainAt = t + SHOW.trainResultMs
   }
 
   private revealSleeper(t: number): void {

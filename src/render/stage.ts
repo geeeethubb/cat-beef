@@ -32,6 +32,41 @@ export interface LightRig {
   /** Real-time character key; the only shadow caster. */
   key: THREE.DirectionalLight
   rim: THREE.DirectionalLight
+  /** Warm street bounce from the camera side: opens the cats' shadow sides (no shadows). */
+  fill: THREE.DirectionalLight
+}
+
+/**
+ * Look: ACES with a warm toe so the darkest pixels settle on a deep amber-brown (concept p5 luma ~0.06) instead of
+ * crushing to black, plus a weak warm fill from the camera side for the cats' far shoulders and Cash's black coat.
+ * The low amber key, the cool sky fill and the baked set stay as they are.
+ */
+export const LOOK = {
+  exposure: 1.0,
+  /** Linear RGB floor added under the ACES curve, fading out by (1 - c)^4 so mid-tones and highlights keep. */
+  toeLift: [0.0052, 0.0044, 0.0034] as [number, number, number],
+  fillColor: '#ffb27a',
+  fillIntensity: 0.5,
+  /** Points FROM the light toward the scene (front-right, a little above). */
+  fillDir: [-0.6, -0.3, -0.75] as [number, number, number],
+}
+
+/** Install the toe-lifted ACES as three's custom tone mapping (shared shader chunk; idempotent). */
+function installToneCurve(): void {
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment
+  if (chunk.includes('cbToeLift')) return
+  const [r, g, b] = LOOK.toeLift.map((x) => x.toFixed(5))
+  THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(
+    'vec3 CustomToneMapping( vec3 color ) { return color; }',
+    `vec3 CustomToneMapping( vec3 color ) {
+	vec3 c = ACESFilmicToneMapping( color );
+	vec3 k = 1.0 - c;
+	k *= k;
+	k *= k;
+	const vec3 cbToeLift = vec3( ${r}, ${g}, ${b} );
+	return c + cbToeLift * k;
+}`,
+  )
 }
 
 export interface Stage {
@@ -57,8 +92,9 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
     stencil: false,
   })
   renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.0
+  installToneCurve()
+  renderer.toneMapping = THREE.CustomToneMapping
+  renderer.toneMappingExposure = LOOK.exposure
   renderer.shadowMap.enabled = opts.shadows ?? true
   renderer.shadowMap.type = THREE.PCFShadowMap
 
@@ -96,11 +132,16 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
   rim.target.position.copy(hood)
   scene.add(rim, rim.target)
 
+  const fill = new THREE.DirectionalLight(LOOK.fillColor, LOOK.fillIntensity)
+  fill.position.copy(hood).addScaledVector(v3(LOOK.fillDir).normalize(), -6)
+  fill.target.position.copy(hood)
+  scene.add(fill, fill.target)
+
   const stage: Stage = {
     renderer,
     scene,
     camera,
-    lights: { hemi, key, rim },
+    lights: { hemi, key, rim, fill },
     renderScale: 1,
     resize() {
       const w = Math.max(1, canvas.clientWidth)

@@ -1,14 +1,20 @@
 // Camera director: named shots from layout.json, timed blends, hit kicks (< 1 % of frame height),
-// a tell push-in and a very light handheld drift. Driven by presentation time so replays repeat exactly.
-// Reduced motion: no kicks, no drift, cuts instead of long moves.
+// a tell push-in, a live aim that follows a subject (the KO flight) and a very light handheld drift.
+// Driven by presentation time so replays repeat exactly. Reduced motion: no kicks, no drift, no follow,
+// cuts instead of long moves.
 import * as THREE from 'three'
 import { shot, type Shot, type ShotName } from './stage.ts'
 import { Spring } from './cat/springs.ts'
 import { ease, noise1, type Ease } from './cat/curves.ts'
 import { feel } from '../tuning.ts'
+import { applyFollow, type ActiveFollow, type Follow } from './follow.ts'
+
+export type { Follow } from './follow.ts'
 
 /** Design aspect of the combat framing (portrait 9:19.5). Narrower screens widen the FOV to keep both faces. */
 const DESIGN_ASPECT = 9 / 19.5
+/** FOV narrowing at full push (setPush(1)). */
+const PUSH_DEPTH = 0.06
 
 interface Blend {
   from: Shot
@@ -23,8 +29,9 @@ export class CameraRig {
   reducedMotion = false
   private cur: Shot
   private blend: Blend | null = null
-  /** Hard cuts scheduled at a future presentation time, earliest first. */
-  private pending: { t: number; shot: Shot }[] = []
+  /** Hard cuts scheduled at a future presentation time, earliest first (each may start a follow). */
+  private pending: { t: number; shot: Shot; follow: Follow | null }[] = []
+  private follow: ActiveFollow | null = null
   private readonly kx = new Spring(7.5, 0.42)
   private readonly ky = new Spring(7.5, 0.42)
   private readonly push = new Spring(3.2, 0.9)
@@ -42,21 +49,25 @@ export class CameraRig {
     return this.cur
   }
 
-  /** Hard cut now. Cancels any blend and any scheduled cut. */
+  /** Hard cut now. Cancels any blend, follow and scheduled cut. */
   cut(name: ShotName | Shot, t: number): void {
     this.cur = typeof name === 'string' ? shot(name) : name
     this.blend = null
+    this.follow = null
     this.pending.length = 0
     this.lastT = t
   }
 
-  /** Hard cut when presentation time reaches `t` (cut on the action without a sim-time timer). */
-  cutAt(name: ShotName | Shot, t: number): void {
-    this.pending.push({ t, shot: typeof name === 'string' ? shot(name) : name })
+  /**
+   * Hard cut when presentation time reaches `t` (cut on the action without a sim-time timer). The cut can start a
+   * live follow at the same instant (ignored in reduced motion).
+   */
+  cutAt(name: ShotName | Shot, t: number, follow: Follow | null = null): void {
+    this.pending.push({ t, shot: typeof name === 'string' ? shot(name) : name, follow })
     this.pending.sort((a, b) => a.t - b.t)
   }
 
-  /** Move from the current framing to `name` over `ms`. */
+  /** Move from the current framing to `name` over `ms`. Ends any follow (its aim is baked into the start). */
   move(name: ShotName | Shot, t: number, ms: number, e: Ease = 'inOut'): void {
     const to = typeof name === 'string' ? shot(name) : name
     this.pending.length = 0
@@ -64,7 +75,18 @@ export class CameraRig {
       this.cut(to, t)
       return
     }
-    this.blend = { from: this.sample(t), to, start: t, ms, ease: e }
+    const from = cloneShot(this.sample(t))
+    if (this.follow) {
+      // continue from where the follow had the lens, not from the shot it was leaning off
+      this.applyFollow(from, t)
+      this.follow = null
+    }
+    this.blend = { from, to, start: t, ms, ease: e }
+  }
+
+  /** Lean `s` (a sampled shot, modified in place) toward the active follow's point at show time `t`. */
+  private applyFollow(s: Shot, t: number): void {
+    if (this.follow) applyFollow(s, this.follow, t)
   }
 
   /** Impact kick. `strength` 1 = feel.cameraKick of frame height. Direction in screen space (x right, y up). */
@@ -82,7 +104,7 @@ export class CameraRig {
     }
   }
 
-  /** Tell push-in amount 0..1 (narrows the FOV a little). */
+  /** Push-in amount 0..1 (narrows the FOV by up to PUSH_DEPTH on top of the current shot). */
   setPush(k: number): void {
     this.pushTarget = this.reducedMotion ? 0 : k
   }
@@ -110,9 +132,12 @@ export class CameraRig {
       this.pending.shift()
       this.cur = next.shot
       this.blend = null
+      this.follow = next.follow && !this.reducedMotion ? { ...next.follow, start: next.t, origin: null } : null
     }
-    const s = this.sample(t)
-    if (!this.blend) this.cur = s
+    const s0 = this.sample(t)
+    if (!this.blend) this.cur = s0
+    const s = cloneShot(s0)
+    this.applyFollow(s, t)
     const cam = this.camera
     cam.position.copy(s.pos).add(this.shake)
     const target = s.target.clone()
@@ -126,7 +151,7 @@ export class CameraRig {
     this.ky.step(0, dt)
     this.push.step(this.pushTarget, dt)
     // fit: keep the design horizontal coverage on narrower screens
-    let fov = s.fovDeg * (1 - 0.06 * this.push.x)
+    let fov = s.fovDeg * (1 - PUSH_DEPTH * this.push.x)
     if (aspect < DESIGN_ASPECT) {
       const h = Math.tan((fov * Math.PI) / 360) * DESIGN_ASPECT
       fov = ((2 * Math.atan(h / aspect)) * 180) / Math.PI
@@ -148,4 +173,8 @@ export class CameraRig {
   kickFraction(): number {
     return Math.hypot(this.kx.x, this.ky.x)
   }
+}
+
+function cloneShot(s: Shot): Shot {
+  return { pos: s.pos.clone(), target: s.target.clone(), fovDeg: s.fovDeg }
 }
