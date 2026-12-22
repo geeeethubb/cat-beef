@@ -263,12 +263,13 @@ export const fx = {
   guard: { eyeM: 0.012, mouthM: 0.012, featherM: 0.012, faceM: 0.045, eyeCoreM: 0.005 },
   /**
    * BIG SLAP (art 06): a gold smear ribbon along Mango's paw path through the swing and the hit, built from the paw's
-   * recorded positions. It opens on the release (the windup voice stops) and closes followMs after the contact;
-   * each stretch fades lifeMs after the paw passed it and at most lenMs of path shows. Width follows paw speed between
+   * recorded positions. It opens on the release (the windup voice stops) and closes followMs after the contact, or
+   * openMs after the release when no contact or whiff follows (the director's contact lands 85 ms after it); each
+   * stretch fades lifeMs after the paw passed it and at most lenMs of path shows. Width follows paw speed between
    * speedMs[0] and speedMs[1] (m/s), so the slow windup and the frozen hit pause leave no smear. A gold flash
    * (flashSize of the frame width, flashMs) marks the hit.
    */
-  smear: { halfWidthM: 0.026, lifeMs: 200, lenMs: 120, followMs: 90, speedMs: [2.5, 8], flashSize: 0.15, flashMs: 32 },
+  smear: { halfWidthM: 0.026, lifeMs: 200, lenMs: 120, followMs: 90, openMs: 100, speedMs: [2.5, 8], flashSize: 0.15, flashMs: 32 },
   /**
    * Gold sparks off the BIG SLAP contact (instanced sprites, ballistic with drag, seeded per hit): sprayed up and out
    * of the struck cheek (outK along the head-to-cheek line, upK up, swingK along the swing) in a spreadDeg cone, some

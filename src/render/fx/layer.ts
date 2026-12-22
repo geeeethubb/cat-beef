@@ -112,7 +112,7 @@ interface Trail {
   style: TrailStyle
   /** Whose paw: 0 Mango's right (socket_paw_R), 1 Cash's left (socket_paw_L). */
   who: 0 | 1
-  /** Show-time window of the path drawn; until = Infinity while the swing is still open. */
+  /** Show-time window of the path drawn. */
   from: number
   until: number
   fadeMs: number
@@ -122,6 +122,8 @@ interface Trail {
   hi: number
   /** Longest stretch drawn on screen (frame widths; Infinity: the smear). */
   maxFrac: number
+  /** The finisher swing, released and waiting for its contact or whiff (closes by itself at until). */
+  open: boolean
   /** Offset direction sign, fixed when the trail is first drawn (lines stay on one side of the path). */
   sign: number
 }
@@ -226,7 +228,7 @@ export class ImpactFx {
         az: new THREE.Vector3(),
         rnd: new Float32Array(MAX_PARTICLES * PARTICLE_VALUES),
       })
-    for (let i = 0; i < 6; i++) this.trails.push({ live: false, style: 'cash', who: 1, from: 0, until: 0, fadeMs: 0, lenMs: 0, lifeMs: 0, lo: 0, hi: 1, maxFrac: Infinity, sign: 0 })
+    for (let i = 0; i < 6; i++) this.trails.push({ live: false, style: 'cash', who: 1, from: 0, until: 0, fadeMs: 0, lenMs: 0, lifeMs: 0, lo: 0, hi: 1, maxFrac: Infinity, open: false, sign: 0 })
     this.group.name = 'fx'
     this.group.add(this.ribbons.mesh, this.sprites.mesh)
     scene.add(this.group)
@@ -497,13 +499,14 @@ export class ImpactFx {
       t.hi = L.speedMs[1]
       t.maxFrac = L.maxFrac
     }
+    t.open = false
     t.sign = 0
     return t
   }
 
-  /** The open (until = Infinity) trail of a style, if any. */
+  /** The open trail of a style (a released swing waiting for its contact), if any. */
   private openOf(style: TrailStyle): Trail | null {
-    for (const t of this.trails) if (t.live && t.style === style && t.until === Infinity) return t
+    for (const t of this.trails) if (t.live && t.style === style && t.open) return t
     return null
   }
 
@@ -527,16 +530,21 @@ export class ImpactFx {
       case 'windup':
         break
       case 'release': {
-        // the swing leaves now: the smear follows the paw from here (its speed gate keeps the slow parts clear)
+        // the swing leaves now: the smear follows the paw from here (its speed gate keeps the slow parts clear). The
+        // contact or the whiff confirms it; without either (a cancelled hold that expired) it stops on its own
         const open = this.openOf('smear')
         if (open) open.live = false
-        this.openTrail('smear', 0, birth, Infinity)
+        const t = this.openTrail('smear', 0, birth, birth + T.smear.openMs)
+        if (t) t.open = true
         break
       }
       case 'finisher': {
         // no release seen (an older director, or a port that never stops the windup): draw the swing from the path
-        const s = this.openOf('smear') ?? this.openTrail('smear', 0, birth - 110, Infinity)
-        if (s) s.until = birth + T.smear.followMs
+        const s = this.openOf('smear') ?? this.openTrail('smear', 0, birth - 110, birth)
+        if (s) {
+          s.until = birth + T.smear.followMs
+          s.open = false
+        }
         this.finisherHit(ev, birth)
         break
       }

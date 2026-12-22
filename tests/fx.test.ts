@@ -463,6 +463,18 @@ describe('ImpactFx', () => {
     assert.ok(biggest(true) < biggest(false) * 0.85, `smaller star (${biggest(true)} vs ${biggest(false)} px)`)
   })
 
+  test('a windup stopped with no contact or whiff after it (a cancelled hold that expired) leaves no smear running', () => {
+    // the finisher window expires after the press was cancelled: the windup voice stops, no slap and no whiff follow
+    const script = SCRIPT.filter((c) => c.cue !== 'finisherSlap' && c.cue !== 'boxCrash')
+    const s = makeScene()
+    const snaps = run(s, grid(0, 2600, 4), new Set([1856, 2300]), linear, script)
+    assert.equal(snaps.get(2300)!.ribbons.length, 0, 'nothing drawn long after')
+    assert.equal(s.fx.stats().trails, 0, 'the swing trail closed on its own')
+    // the same windup confirmed by its contact draws the smear through the hit
+    const hit = run(makeScene(), grid(0, 1900, 4), new Set([1856]))
+    assert.ok(hit.get(1856)!.ribbons.length > 0)
+  })
+
   test('motion lines stay short on screen however fast the paw crosses the lens', () => {
     const s = makeScene()
     const times = grid(0, 1220, 4)
