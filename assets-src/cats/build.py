@@ -1,6 +1,7 @@
 """Cat Beef cat pipeline (headless Blender 5.2).
 
   blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- [--only mango,cash,base] [--voxel 1.5] [--tris 6800]
+          [--dump_maps]   (also cache the bakes in _build/cache/ for repaint.py)
 
 Builds public/assets/cats/{mango,cash,cat_base}.glb, coat_<name>.jpg, coats.json and
 assets-src/cats/_build/report.json. Everything is procedural: SDF anatomy -> OpenVDB surface ->
@@ -19,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
-from catlib import anatomy, atlas, bake, bl, contract, export, mesher, paint, parts, planes, rig, sdf  # noqa: E402
+from catlib import anatomy, atlas, bake, bl, coatpaint, contract, export, mesher, paint, parts, planes, rig, sdf  # noqa: E402
 from catlib.contract import bl_to_gl, gl_to_bl  # noqa: E402
 
 T = {}
@@ -315,53 +316,10 @@ def save_jpg(rgb8, path, quality=90):
     bpy.data.images.remove(img)
 
 
-def paint_atlas(maps, J, L, coat, stride=1, chunk=900_000):
-    """Paint the coat at every covered texel of the bake maps (every `stride`-th texel per axis),
-    in chunks so a supersampled (2x) atlas stays within memory."""
-    if stride > 1:
-        maps = {k: v[::stride, ::stride] for k, v in maps.items()}
-    mask = maps["mask"]
-    res = mask.shape[0]
-    flat = {k: maps[k][mask] for k in ("position", "normal", "fc", "cc", "aux", "ao")}
-    n = int(mask.sum())
-    lin = np.zeros((n, 3))
-    for a in range(0, n, chunk):
-        b = min(n, a + chunk)
-        lin[a:b] = _paint_texels({k: v[a:b] for k, v in flat.items()}, J, L, coat)
-    out = np.zeros((res, res, 3))
-    out[mask] = lin
-    out[~mask] = lin.mean(0)
-    return out
-
-
-def _paint_texels(m, J, L, coat):
-    P = bl_to_gl(m["position"][:, :3].astype(np.float64))
-    N = bl_to_gl(m["normal"][:, :3].astype(np.float64))
-    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
-    C = m["fc"][:, :3].astype(np.float64)
-    zero = np.linalg.norm(C, axis=1) < 1e-9
-    C = bl_to_gl(C)
-    C[zero] = P[zero]
-    CC = m["cc"][:, :3].astype(np.float64)
-    zc = np.linalg.norm(CC, axis=1) < 1e-9
-    CC = bl_to_gl(CC)
-    CC[zc] = C[zc]
-    aux = m["aux"][:, :3].astype(np.float64)
-    ao = m["ao"][:, 0].astype(np.float64)
-    # lid texels are painted with the fur just outside the eye (pushed out radially to the brow)
-    lid = np.round(aux[:, 0] * 10).astype(int) == 1
-    if np.any(lid):
-        E = np.where((P[lid, 0] > 0)[:, None], L["eye_c_L"][None, :], L["eye_c_R"][None, :])
-        for A in (P, C, CC):
-            A[lid] = E + (A[lid] - E) * 1.3
-    R = paint.Regions(P, N, C, J, L)
-    R.CC = CC
-    return paint.paint(R, coat, aux, ao)
-
-
-def downsample(lin, f):
-    h, w, c = lin.shape
-    return lin.reshape(h // f, f, w // f, f, c).mean((1, 3))
+# paint_atlas / paint_texels / downsample live in catlib/coatpaint.py (no bpy), so repaint.py can run the same
+# painter on the bakes cached by --dump_maps
+paint_atlas = coatpaint.paint_atlas
+downsample = coatpaint.downsample
 
 
 # ----------------------------------------------------------------------------- materials
@@ -446,6 +404,10 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain):
     wh.hide_render = False
     T.update({geo_variant + "." + k: v for k, v in bt.items()})
     tick(geo_variant + ".bakes", t0)
+    if opt.get("dump_maps"):
+        t0 = time.perf_counter()
+        coatpaint.dump_maps(geo_variant, maps, L)   # _build/cache/: repaint.py paints from these
+        tick(geo_variant + ".dump_maps", t0)
     return dict(body=body, L=L, eyes=eyes, lids=lids, mouth=mouth, whiskers=wh, chain=chain, maps=maps)
 
 
@@ -587,7 +549,7 @@ def main():
             except Exception:
                 old = {}
     old.update(coats_manifest)
-    with open(man_path, "w", encoding="utf-8") as fh:
+    with open(man_path, "w", encoding="utf-8", newline="\n") as fh:   # LF on every host (.gitattributes)
         json.dump({"_doc": "Coat textures share cat_base.glb's UV layout (mango.glb uses the same mesh; cash.glb has its own notched-ear mesh and UVs). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
                    "bounce": [round(float(t), 4) for t in FUR_BOUNCE],
                    "coats": old}, fh, indent=2)

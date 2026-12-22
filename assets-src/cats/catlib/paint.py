@@ -202,6 +202,19 @@ class Regions:
         d = np.minimum(d, self.ellipsoid(L["chin"] + np.array([0, -0.002, -0.004]), np.array([0.022, 0.016, 0.022]) * width, P))
         return sstep(1.12, 0.92, d)
 
+    def muzzle_bold(self, P=None):
+        """Concept cream muzzle (art/03, 08): the whisker pads and chin, widened, plus a band up each
+        side of the nose to below the inner eye corner (the bridge between the bands stays orange)."""
+        P = self.P if P is None else P
+        m = self.muzzle(P, width=1.12)
+        for s in (1.0, -1.0):
+            a = np.array([s * 0.0118, 0.3190, 0.3010])     # beside the nose leather
+            b = np.array([s * 0.0165, 0.3405, 0.2885])     # below the inner eye corner
+            d, t = _seg_dist(P, a, b)
+            w = 0.0068 - 0.0022 * t
+            m = np.maximum(m, sstep(w * 1.15, w * 0.85, d))
+        return m
+
     def bib(self, P=None, width=1.0):
         P = self.P if P is None else P
         pts = [np.array([0, 0.282, 0.27]), np.array([0, 0.255, 0.225]), np.array([0, 0.205, 0.185]), np.array([0, 0.155, 0.15]), np.array([0, 0.13, 0.09])]
@@ -322,13 +335,38 @@ class Regions:
             keep = np.maximum(keep, np.where(near, k, 0.0))
         return base * keep
 
+    def eye_rim_full(self):
+        """Dark lid line all round the eye window (concept): ~2.2 mm on the upper margin, ~1.4 mm below."""
+        m = np.zeros(len(self.P))
+        for side in ("L", "R"):
+            d = self.P - self.L["eye_c_" + side]
+            v = d @ self.L["eye_up_" + side] - self.L["win_drop"]
+            near = np.linalg.norm(d, axis=1) < 0.03
+            w = 0.0014 + 0.0008 * sstep(-0.003, 0.003, v)
+            m = np.maximum(m, np.where(near, sstep(w, w * 0.3, self.win), 0.0))
+        return m * self.head
+
 
 # ----------------------------------------------------------------------------- coats
 
+# Optional per-coat keys (defaults keep the other coats as they were):
+#   face="bold"       concept head markings: a broad five-band forehead M, two cheek bars a side, a crisp cream
+#                     muzzle that runs up the sides of the nose to the inner eye corners, a lid line all round
+#   seamless=True     body patterns cross-fade between torso, legs and tail (no hard switch where the nearest
+#                     bone changes), and the head markings blend in over the head mask
+#   snap, edge        face-centroid snap of stripe/cream edges (0.55) and the stripe edge smoothstep
+#   dry, wc           dry-brush streak amplitude (0.14) and warm/cool mottle per channel (0.10, 0.02, -0.08)
+#   plane_light       painted top-front key lift/drop per plane (0.09, 0.04)
+#   jit, jit_q, jit_tri, jit_temp   per-plane value jitter (0.055), quantised to jit_q levels (0 = off),
+#                     per-triangle jitter (0.015) and per-plane temperature (0.025)
+#   ao_k, ao_plane    AO strength on the body (0.72) and how much of it is the plane's mean AO (0)
 COATS = {
+    # light coat: calm planes (quantised low jitter, no dry brush, fine grain only), bold markings, plane AO
     "mango": dict(kind="tabby", base="#d39c64", back="#bf8248", stripe="#a3642f", cream="#f0dcb8", belly_tint="#ecd2a8",
-                  nose="#d88884", nose_line="#8e4a44", ear="#d79a8c", lip="#3b2219", rim="#4a2a1a", stripes=1.0,
-                  stripe_w=0.50, stripe_freq=0.92, paw_h=(0.034, 0.03), muzzle=1.0, bib=1.0, belly=1.0, mottle=0.08, strokes=0.08),
+                  nose="#de8c86", nose_line="#783a36", ear="#d79a8c", lip="#2e1a14", rim="#36200f", stripes=1.0,
+                  stripe_w=0.50, stripe_freq=0.92, paw_h=(0.034, 0.03), muzzle=1.0, bib=1.0, belly=1.0, mottle=0.025,
+                  strokes=0.045, face="bold", seamless=True, snap=0.0, edge=(0.36, 0.64), dry=0.0, wc=(0.04, 0.01, -0.03),
+                  plane_light=(0.06, 0.03), jit=0.03, jit_q=3, jit_tri=0.0, jit_temp=0.012, ao_k=0.6, ao_plane=0.6),
     "cash": dict(kind="tuxedo", base="#2b2422", back="#221c1b", sheen="#5a463a", white="#ebe4d8", nose="#d48c8a",
                  nose_line="#5a3434", ear="#c48680", lip="#1a1212", rim="#0e0a0a", paw_h=(0.062, 0.05), mottle=0.10, strokes=0.10),
     "sleeper": dict(kind="tabby", base="#908777", back="#776e60", stripe="#3e372f", cream="#d8d0c0", belly_tint="#cbc3b2",
@@ -352,13 +390,77 @@ EYE_TINTS = {"mango": "#c8d43a", "cash": "#f2c21a", "sleeper": "#b8b040", "brown
              "black": "#62c048", "calico": "#d6b62a", "grey": "#e0c02a"}
 
 
-def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3):
+# forehead frame for the bold M: origin on the forehead plane above the nose bridge, v runs up and
+# back over the crown (brow line v ~ -0.012, crown between the ears v ~ 0.045)
+_FH_O = np.array([0.0, 0.372, 0.276])
+_FH_UP = np.array([0.0, 0.8, -0.6])
+_FH_N = np.array([0.0, 0.6, 0.8])
+# five fanning bands (u = |x| is mirrored, so the centre band is one stroke): polyline in (u, v), half width
+_M_STROKES = ((((0.0000, 0.0000), (0.0000, 0.0470)), 0.0034),
+              (((0.0060, -0.0110), (0.0105, 0.0160), (0.0155, 0.0430)), 0.0028),
+              (((0.0215, -0.0125), (0.0290, 0.0150), (0.0395, 0.0320)), 0.0034))
+# cheek bars, drawn in the side (y, z) projection on the cheeks: polyline in (y, z), half width
+_CHEEK_BARS = ((((0.3470, 0.2660), (0.3405, 0.2430), (0.3335, 0.2230)), 0.0031),
+               (((0.3290, 0.2610), (0.3240, 0.2420), (0.3185, 0.2240)), 0.0028))
+
+
+def _polyline_d(a, b, pts):
+    """Distance from points (a, b) to a 2D polyline and the arc-length parameter (0..1)."""
+    pts = np.asarray(pts, np.float64)
+    seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    tot, acc = float(seg.sum()), 0.0
+    best = np.full(a.shape, 9.0)
+    tb = np.zeros(a.shape)
+    for (p0, p1), L in zip(zip(pts[:-1], pts[1:]), seg):
+        e = p1 - p0
+        t = np.clip(((a - p0[0]) * e[0] + (b - p0[1]) * e[1]) / float(e @ e), 0, 1)
+        d = np.hypot(a - (p0[0] + t * e[0]), b - (p0[1] + t * e[1]))
+        better = d < best
+        best = np.where(better, d, best)
+        tb = np.where(better, (acc + t * L) / tot, tb)
+        acc += L
+    return best, tb
+
+
+def _strokes(a, b, strokes, taper0, taper1, soft):
+    """0..1 coverage of painted strokes (polyline, half width) at points (a, b): each stroke narrows
+    toward its start (taper0) and end (taper1); soft = half the edge transition (m)."""
+    cov = np.zeros(a.shape)
+    for pts, hw in strokes:
+        d, t = _polyline_d(a, b, pts)
+        w = hw * (1 - taper0 * sstep(0.35, 0.0, t)) * (1 - taper1 * sstep(0.7, 1.0, t))
+        cov = np.maximum(cov, sstep(w + soft, w - soft, d))
+    return cov
+
+
+def _bold_face(R, P, seed):
+    """Concept head markings (art/03, 05, 08) as 0..1: the forehead M as five broad bands (6-7 mm)
+    fanning up from the brow over the crown, and two cheek bars a side from behind the outer eye
+    corner back to the jowl. Distances are measured in the forehead plane / the cheek's side
+    projection, so the strokes keep their width across the head's planes."""
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    ax = np.abs(x)
+    v = (P - _FH_O) @ _FH_UP
+    u = ax + 0.0008 * (fbm(P, 70.0, 2, seed + 7) - 0.5) * 2 + 0.0004 * np.sin(v * 420.0 + 0.8)
+    facing = sstep(0.05, 0.35, R.N @ _FH_N)
+    region = (sstep(-0.0175, -0.0125, v) * sstep(0.062, 0.045, v) * facing * (z > 0.2)
+              * (1 - R.ear_any()) * sstep(0.0005, 0.0025, R.win))
+    m_fore = _strokes(u, v, _M_STROKES, 0.45, 0.3, 0.0011) * region
+    yy = y + 0.0007 * (fbm(P, 80.0, 2, seed + 8) - 0.5) * 2
+    side = sstep(0.2, 0.45, np.abs(R.N[:, 0])) * sstep(0.040, 0.047, ax) * (z > 0.2)
+    m_cheek = _strokes(yy, z, _CHEEK_BARS, 0.4, 0.45, 0.0009) * side * sstep(0.0005, 0.0025, R.win)
+    return np.maximum(m_fore, m_cheek)
+
+
+def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False):
     """Stripe intensity (0..1) for a mackerel/bold tabby, from 3D position P (glTF).
 
     Torso, shoulders and haunches share one set of broad bands that wrap the barrel (curving back
     as they run down the flank); the lower legs get horizontal bands; the tail gets rings along
     its spline; the head gets the forehead 'M' and cheek bars. Every coordinate is continuous, so
-    no segment seams (which read as scribbles at a distance).
+    no segment seams (which read as scribbles at a distance). seamless=True also cross-fades the
+    regions (torso / limbs / tail by distance to their bones, head by the head mask) instead of
+    switching on the nearest bone's label; face="bold" draws the concept head (_bold_face).
     """
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     ax = np.abs(x)
@@ -396,8 +498,40 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3):
         acc += L_
     ring = 0.5 + 0.5 * np.cos(2 * math.pi * (smin_ + 0.006 * (fbm(P, 30, 2, seed + 9) - 0.5)) / (0.045 / freq))
     tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * (dmin < 0.03)
-    # head: forehead M + cheek bars
-    head = np.zeros(len(P))
+    # neck necklace rings (faint)
+    neck_phase = (y * 0.6 - z * 0.8) / 0.028
+    neck = sstep(0.6, 0.85, 0.5 + 0.5 * np.cos(2 * math.pi * neck_phase)) * 0.6
+    neck_zone = sstep(0.15, 0.2, z) * (1 - R.head) * (y > 0.21)
+    if seamless:
+        # cross-fade by distance to each region's bones (12 mm), not by the nearest bone's label
+        up_w = np.where(z > 0, sstep(0.122, 0.17, y), sstep(0.105, 0.15, y))
+        leg = legs * (1 - up_w) + bands * up_w
+        tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * sstep(0.034, 0.026, dmin)
+        labels = np.array(R.labels)
+        kinds = (np.char.startswith(labels, "fore") | np.char.startswith(labels, "hind"), labels == "tail", labels == "torso")
+        dk = np.stack([R.D[:, k].min(1) for k in kinds], 1)
+        wk = sstep(0.012, 0.0, dk - dk.min(1, keepdims=True))
+        wk /= wk.sum(1, keepdims=True)
+        out = wk[:, 0] * leg + wk[:, 1] * tail + wk[:, 2] * torso
+        out = np.maximum(out * (1 - neck_zone), neck * neck_zone)
+        headm = _bold_face(R, P, seed) if face == "bold" else _classic_face(R, P, seed)
+        return np.clip(out * (1 - R.head) + headm * R.head, 0, 1)
+    head = _classic_face(R, P, seed)
+    is_limb = fore | hind
+    is_tail = R.lab == "tail"
+    is_torso = (R.lab == "torso") & ~(R.head > 0.5)
+    out = np.where(is_limb, leg, 0.0)
+    out = np.where(is_tail, np.maximum(tail, out), out)
+    out = np.where(is_torso, torso, out)
+    out = np.maximum(out * (1 - neck_zone), neck * neck_zone)
+    out = np.where(R.head > 0.5, head, out * (1 - R.head))
+    return np.clip(out, 0, 1)
+
+
+def _classic_face(R, P, seed):
+    """The original head markings: a thin forehead M (two strokes a side) and banded cheek bars."""
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    ax = np.abs(x)
     fh = (y > 0.352) & (z > 0.19)
     wig = 0.0015 * np.sin((y - 0.35) * 260 + 0.6) + 0.0010 * (fbm(P, 90.0, 2, seed + 7) - 0.5)
     q = np.stack([ax + wig, y, z], 1)
@@ -410,31 +544,19 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3):
     cheek_phase = (y - 0.326 + 0.32 * (z - 0.262)) / 0.0105
     bars = 0.5 + 0.5 * np.cos(2 * math.pi * cheek_phase)
     m_cheek = sstep(0.55, 0.78, bars) * sstep(0.03, 0.045, ax) * sstep(0.30, 0.312, y) * sstep(0.35, 0.338, y) * (z > 0.2)
-    head = np.maximum(m_fore, m_cheek)
-    # neck necklace rings (faint)
-    neck_phase = (y * 0.6 - z * 0.8) / 0.028
-    neck = sstep(0.6, 0.85, 0.5 + 0.5 * np.cos(2 * math.pi * neck_phase)) * 0.6
-    is_limb = fore | hind
-    is_tail = R.lab == "tail"
-    is_torso = (R.lab == "torso") & ~(R.head > 0.5)
-    out = np.where(is_limb, leg, 0.0)
-    out = np.where(is_tail, np.maximum(tail, out), out)
-    out = np.where(is_torso, torso, out)
-    neck_zone = sstep(0.15, 0.2, z) * (1 - R.head) * (y > 0.21)
-    out = np.maximum(out * (1 - neck_zone), neck * neck_zone)
-    out = np.where(R.head > 0.5, head, out * (1 - R.head))
-    return np.clip(out, 0, 1)
+    return np.maximum(m_fore, m_cheek)
 
 
-def paint(R, coat_name, aux, ao, P_snap=None):
-    """Return linear RGB (M,3)."""
+def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None):
+    """Return linear RGB (M,3). ao_plane: each texel's plane-mean AO (coatpaint), for cfg["ao_plane"]."""
     cfg = COATS[coat_name]
     P, N = R.P, R.N
     M = len(P)
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     seed = sum(ord(ch) * (i + 1) for i, ch in enumerate(coat_name)) % 997
     C = R.C if P_snap is None else P_snap
-    snap = 0.55
+    snap = cfg.get("snap", 0.55)
+    bold = cfg.get("face") == "bold"
     kind = cfg["kind"]
     pale = np.zeros(M)
     pid = np.round(aux[:, 0] * 10).astype(int)
@@ -446,17 +568,23 @@ def paint(R, coat_name, aux, ao, P_snap=None):
     if "back" in cfg:
         col = mix(col, np.tile(hex_lin(cfg["back"]), (M, 1)), top * 0.75)
     if kind == "tabby":
-        st_p = _tabby_stripes(R, P, cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed)
-        st_c = _tabby_stripes(R, C, cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed)
-        st = st_p * (1 - snap * 0.55) + st_c * snap * 0.55   # cleaner bands; facets still nudge the edge
-        st = sstep(0.25, 0.75, st)
+        sargs = (cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed, cfg.get("face", "classic"), cfg.get("seamless", False))
+        st = _tabby_stripes(R, P, *sargs)
+        if snap > 0:
+            st_c = _tabby_stripes(R, C, *sargs)
+            st = st * (1 - snap * 0.55) + st_c * snap * 0.55   # cleaner bands; facets still nudge the edge
+        st = sstep(*cfg.get("edge", (0.25, 0.75)), st)
         stripe = hex_lin(cfg["stripe"])
         cream = hex_lin(cfg["cream"])
-        light = np.maximum.reduce([R.muzzle() * cfg.get("muzzle", 1.0), R.bib(width=0.85) * cfg.get("bib", 1.0),
+        muzzle = R.muzzle_bold if bold else R.muzzle
+        light = np.maximum.reduce([muzzle() * cfg.get("muzzle", 1.0), R.bib(width=0.85) * cfg.get("bib", 1.0),
                                    R.belly() * cfg.get("belly", 1.0), R.inner_legs() * 0.85,
                                    np.clip(R.paws(*cfg["paw_h"]), 0, 1)])
-        lightC = np.maximum.reduce([R.muzzle(C) * cfg.get("muzzle", 1.0), R.bib(C, width=0.85) * cfg.get("bib", 1.0)])
-        light = np.clip(light * (1 - snap * 0.5) + lightC * snap * 0.5, 0, 1)
+        if snap > 0:
+            lightC = np.maximum.reduce([muzzle(C) * cfg.get("muzzle", 1.0), R.bib(C, width=0.85) * cfg.get("bib", 1.0)])
+            light = np.clip(light * (1 - snap * 0.5) + lightC * snap * 0.5, 0, 1)
+        if bold:
+            light = sstep(0.3, 0.7, light)     # crisp cream edges (the concept's muzzle and bib are clean shapes)
         col = mix(col, np.tile(stripe, (M, 1)), st * (1 - light) * 0.92)
         col = mix(col, np.tile(cream, (M, 1)), light)
         pale = light
@@ -465,7 +593,7 @@ def paint(R, coat_name, aux, ao, P_snap=None):
         for side in ("L", "R"):
             e = R.L["eye_c_" + side]
             spect = np.maximum(spect, sstep(1.25, 0.9, R.ellipsoid(e + np.array([0, -0.008, 0.004]), (0.024, 0.012, 0.02))))
-        col = mix(col, np.tile(cream, (M, 1)), spect * 0.45 * (R.win > 0.001))
+        col = mix(col, np.tile(cream, (M, 1)), spect * 0.45 * (R.win > 0.001) * ((1 - st) if bold else 1.0))
     elif kind == "tuxedo":
         white = hex_lin(cfg["white"])
         mz = R.muzzle(width=1.18)
@@ -520,15 +648,20 @@ def paint(R, coat_name, aux, ao, P_snap=None):
     col = col * lum[:, None]
     # painted plane light: each plane lifted / dropped by how much it faces a soft top-front key (+-9%)
     kd = np.clip(N @ KEY, -1, 1)
-    col = col * (1 + 0.09 * np.maximum(kd, 0) - 0.04 * np.maximum(-kd, 0))[:, None]
-    col = col * (1 + warm_cool[:, None] * np.array([0.10, 0.02, -0.08]))
+    pl_up, pl_dn = cfg.get("plane_light", (0.09, 0.04))
+    col = col * (1 + pl_up * np.maximum(kd, 0) - pl_dn * np.maximum(-kd, 0))[:, None]
+    col = col * (1 + warm_cool[:, None] * np.array(cfg.get("wc", (0.10, 0.02, -0.08))))
     # per-facet value/temperature jitter (painterly planes): per cluster, plus a little per triangle
     CC = getattr(R, "CC", C)
     jit = (hash_point(CC, seed + 21) - 0.5) * 2
+    q = cfg.get("jit_q", 0)
+    if q:   # a few value steps, not a continuum: neighbouring planes differ by a clear, calm amount
+        jit = np.round((jit + 1) / 2 * (q - 1)) / (q - 1) * 2 - 1
     jt = (hash_point(CC, seed + 22) - 0.5) * 2
     jtri = (hash_point(C, seed + 23) - 0.5) * 2
-    col = col * (1 + 0.055 * jit + 0.015 * jtri)[:, None]
-    col = col * (1 + jt[:, None] * np.array([0.025, 0.0, -0.025]))
+    col = col * (1 + cfg.get("jit", 0.055) * jit + cfg.get("jit_tri", 0.015) * jtri)[:, None]
+    jtt = cfg.get("jit_temp", 0.025)
+    col = col * (1 + jt[:, None] * np.array([jtt, 0.0, -jtt]))
 
     # ----------------------------------------------------------- facial details
     inner = R.inner_ear()
@@ -539,7 +672,7 @@ def paint(R, coat_name, aux, ao, P_snap=None):
     col = mix(col, np.tile(hex_lin(cfg["nose"]), (M, 1)), nose)
     col = mix(col, np.tile(hex_lin(cfg["nose_line"]), (M, 1)), R.nose_outline() * 0.85)
     col = mix(col, np.tile(hex_lin(cfg["lip"]), (M, 1)), R.lips() * 0.95)
-    rim = R.eye_rim() * (1 - lidm)
+    rim = (R.eye_rim_full() if bold else R.eye_rim()) * (1 - lidm)
     col = mix(col, np.tile(hex_lin(cfg["rim"]), (M, 1)), rim * 0.95)
     col = mix(col, np.tile(hex_lin(cfg.get("pad", cfg["nose"])), (M, 1)), R.pads() * 0.92)
     # mouth interior (slot walls): palate pink-red, darker toward the throat
@@ -558,7 +691,7 @@ def paint(R, coat_name, aux, ao, P_snap=None):
         # only the last ~1.5 mm before the edge is the dark lid margin
         edge = aux[lidm, 1]  # 0 top .. 1 edge
         lc = col[lidm]
-        lc = mix(lc, np.tile(hex_lin(cfg["rim"]), (lidm.sum(), 1)), sstep(0.915, 0.955, edge))
+        lc = mix(lc, np.tile(hex_lin(cfg["rim"]), (lidm.sum(), 1)), sstep(*((0.86, 0.93) if bold else (0.915, 0.955)), edge))
         col[lidm] = lc
     tooth = pid == 2
     if np.any(tooth):
@@ -577,10 +710,12 @@ def paint(R, coat_name, aux, ao, P_snap=None):
 
     # ----------------------------------------------------------- baked AO
     a = np.clip(ao, 0, 1)
+    if ao_plane is not None and cfg.get("ao_plane", 0.0) > 0:
+        a = a * (1 - cfg["ao_plane"]) + np.clip(ao_plane, 0, 1) * cfg["ao_plane"]   # planes read as planes
     body_part = pid == 0
     throat = sstep(1.0, 0.6, R.ellipsoid((0.0, 0.262, 0.212), (0.045, 0.034, 0.045)))
     soft = np.clip(np.maximum(pale, throat), 0, 1)
-    strength = np.where(body_part, 0.72 - 0.27 * soft, 0.45)
+    strength = np.where(body_part, cfg.get("ao_k", 0.72) - 0.27 * soft, 0.45)
     occl = 1 - strength * (1 - a)
     tint = np.stack([occl ** 0.9, occl ** 1.0, occl ** 1.12], 1)  # warm shadows
     col = col * tint

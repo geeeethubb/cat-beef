@@ -13,8 +13,9 @@ CATS_SRC = os.path.dirname(HERE)                       # assets-src/cats
 REPO = os.path.dirname(os.path.dirname(CATS_SRC))      # repo root
 CONTRACT_PATH = os.path.join(REPO, "assets-src", "cat_contract.json")
 LAYOUT_PATH = os.path.join(REPO, "src", "render", "layout.json")
-BUILD_DIR = os.path.join(CATS_SRC, "_build")
-PUBLIC_DIR = os.path.join(REPO, "public", "assets", "cats")
+# CATBEEF_CATS_BUILD / CATBEEF_CATS_OUT redirect a build (working files / GLBs and coats) for experiments
+BUILD_DIR = os.environ.get("CATBEEF_CATS_BUILD") or os.path.join(CATS_SRC, "_build")
+PUBLIC_DIR = os.environ.get("CATBEEF_CATS_OUT") or os.path.join(REPO, "public", "assets", "cats")
 
 
 def load_contract():

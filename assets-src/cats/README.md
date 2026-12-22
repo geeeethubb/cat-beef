@@ -9,14 +9,14 @@ reference for side-by-side review.
 
 | File | Bytes | Contents |
 |---|---|---|
-| `mango.glb` | 976,856 | Orange mackerel tabby hero. Embedded 1024² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop |
+| `mango.glb` | 943,860 | Orange mackerel tabby hero. Embedded 1024² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop |
 | `cash.glb` | 913,720 | Black tuxedo hero with a two-bite notch in the LEFT ear and heavier jowls. Its own mesh and UVs. Embedded 1024² coat, yellow iris (`#f2c21a`) |
 | `cat_base.glb` | 820,316 | Shared mesh and rig for the sleeper and spectators. Embedded 512² sleeper coat |
-| `coat_mango.jpg`, `coat_cash.jpg` | 231,240 / 183,156 | 1024² colour atlases (the same images are embedded in the hero GLBs) |
+| `coat_mango.jpg`, `coat_cash.jpg` | 198,241 / 183,156 | 1024² colour atlases (the same images are embedded in the hero GLBs) |
 | `coat_sleeper/brownTabby/black/calico/grey.jpg` | 75,888 / 75,246 / 39,801 / 78,973 / 56,767 | 512² atlases on `cat_base.glb`'s UV layout |
-| `coats.json` | 1,553 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
+| `coats.json` | 1,502 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 3.45 MB. Mango and the base mesh hold 9,262 triangles each and Cash 9,252: body 6,754 (Cash 6,744),
+All cat files total 3.39 MB. Mango and the base mesh hold 9,262 triangles each and Cash 9,252: body 6,754 (Cash 6,744),
 eyes 2 × 440, lids 2 × 456, mouth 524, whiskers 192. That is 7 draw calls per cat plus a hidden LINES guide on Mango,
 and 4 shadow-pass draws (body, lids, mouth). The glTF validator 2.0.0-dev.3.10 reports 0 errors, 0 warnings, 0 infos
 and 0 hints for all three GLBs.
@@ -31,7 +31,11 @@ BL=../.cat-beef-tools/blender/blender-5.2.6-windows-x64/blender.exe
 # Writes the GLBs, coats, coats.json and _build/report.json
 "$BL" -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- --only base,mango,cash
 #   options: --tris 6800 (decimation target), --voxel 1.5 (mm), --res 1024 (atlas size), --ss 2 (bake and paint
-#            supersampling), --detail_factor 0.08 (head/face density bias), --ao_spp 128
+#            supersampling), --detail_factor 0.08 (head/face density bias), --ao_spp 128,
+#            --dump_maps (also cache the bakes in _build/cache/ for repaint.py)
+# paint iteration without Blender (numpy + Pillow, 25-40 s a coat with --fast): repaints from the cached bakes and
+# writes coat JPGs plus copies of the GLBs with the new coat embedded to _build/repaint/ (cat lab: &src=<that folder>)
+python assets-src/cats/repaint.py mango --glb --fast
 # shape + plane iteration (no UVs, bakes or paint): Workbench sheets of the designed planes in _build/preview/
 "$BL" -b --factory-startup --python-exit-code 1 -P assets-src/cats/plane_preview.py -- base 1.5 6800
 # shape-only contact sheets (SDF -> high / decimated)
@@ -130,21 +134,37 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
    1024² (Cash 9.6 and 13.4).
 6. **Bakes** (`catlib/bake.py`). Cycles EMIT bakes of position, normal, face centroid, plane centroid and part ids,
    then AO (128 spp, 5.5 cm), all at 2× the atlas size.
-7. **Paint** (`catlib/paint.py`). Every texel is painted from its 3D position at 2× and box-filtered down, so masks
-   have clean edges:
+7. **Paint** (`catlib/paint.py`, driven by `catlib/coatpaint.py`). Every texel is painted from its 3D position at 2×
+   and box-filtered down, so masks have clean edges:
    - countershading (darker back, cream belly, bib, muzzle and paws);
-   - coat patterns: mackerel tabby bands (half the old diagonal sweep), ringed tail, barred legs, a forehead "M" of
-     four strokes without a centre line, cheek bars; tuxedo blaze up the nose, a 4.4 cm belly strip with black inner
-     legs, white boots; split-face calico patches; solid coats with a warm sheen;
+   - coat patterns: mackerel tabby bands (half the old diagonal sweep), ringed tail, barred legs; tuxedo blaze up the
+     nose, a 4.4 cm belly strip with black inner legs, white boots; split-face calico patches; solid coats with a
+     warm sheen;
+   - tabby heads: the sleeper and spectator tabbies keep a thin forehead "M" of four strokes without a centre line
+     and banded cheek bars. Mango (`face="bold"`) has the concept's markings (art/03, 05, 08), measured in the
+     forehead plane and in the cheek's side projection so they keep their width across the planes: five forehead
+     bands 5.6–6.8 mm wide fanning up from the brow over the crown, two cheek bars a side (5.6 and 6.2 mm), a crisp
+     cream muzzle and chin that run up beside the nose to the inner eye corners, and a dark lid line all round the
+     eye (about 2.2 mm above, 1.4 mm below);
+   - Mango's body stripes come from the texel position alone (no face-centroid snap) and cross-fade over 12 mm
+     between torso, legs and tail (`seamless=True`), so they run on across UV seams and bone borders;
    - pink paw pads (four toe beans and a palm pad);
-   - dry-brush streaks along a fur-flow field (75 per metre, amplitude 0.14), mottling, warm/cool drift;
-   - painted plane light: planes facing a soft top-front key are lifted 9%, planes facing away dropped 4%; Cash's
-     sheen (0.5) only on up- and key-facing planes;
-   - per-plane value and temperature jitter;
-   - nose leather, lip line, eye rims on the upper margin and the corners only, inner ears, mouth interior;
-   - lids painted with the fur around the eye (sampled 1.3× out from the eye centre); only the last 1.5 mm is dark;
-   - warm-tinted AO, 0.72 on the body and 0.45 on white or cream fur and the throat;
+   - dry-brush streaks along a fur-flow field (75 per metre, amplitude 0.14; none on Mango), mottling, warm/cool
+     drift;
+   - painted plane light: planes facing a soft top-front key are lifted 9%, planes facing away dropped 4% (Mango 6%
+     and 3%); Cash's sheen (0.5) only on up- and key-facing planes;
+   - per-plane value and temperature jitter (Mango: three value steps of ±3% and no per-triangle jitter, so the light
+     coat's planes stay calm instead of reading as crumpled paper);
+   - nose leather, lip line, eye rims on the upper margin and the corners only (all round on Mango), inner ears,
+     mouth interior;
+   - lids painted with the fur around the eye (sampled 1.3× out from the eye centre); only the last 1.5 mm is dark
+     (about 2.4 mm on Mango);
+   - warm-tinted AO, 0.72 on the body and 0.45 on white or cream fur and the throat; Mango 0.6, 60% of it the mean AO
+     of the texel's plane, so each plane shades as one value;
    - the iris is a greyscale 256² texture (slit pupil, limbal ring, streaks) tinted by the eye material.
+
+   The optional per-coat keys are listed above `COATS`. Coats that do not set them paint exactly as before: Cash,
+   the sleeper, brown tabby, black, calico and grey matched the previous painter bit for bit on 150k texels each.
 8. **Rig** (`catlib/rig.py`). The contract armature `rig` (46 bones, identity rest). Weights are geometric, with region
    labels from the SDF nodes, and the runtime's limb falloff (`LIMB_RULES`, the same numbers as `limitLimbWeights` in
    `cast.ts`) is baked in before the top-4 normalisation. There are 8 shape keys.
@@ -245,6 +265,13 @@ art calls for big jowly cheeks, and Cash is the heavier cat.
   view).
 - Under the stage's current cool fill, planes facing down or away from the key still read grey-brown on the heroes
   and dark on the spectators; notes 2 and 3 above fix most of it.
+- With the forelegs raised (the counter beats) a dark sliver can show between Mango's forelegs. It is skinning, not
+  paint or a hole: the brisket faces between the forearms carry forearm_L, forearm_R and chest weights (0.2–0.33
+  forearm each on the midline), stretch 50–150× under linear-blend skinning, and keep their rest plane normals, which
+  then face away from the light. Moving that weight to the chest or the upper arms, a midline fade and carving the
+  torso clear of the forearm all made it worse; squaring the forelimb weights cut it by a third at the counter beats
+  but almost doubled the mismatched-normal area over a whole round; pose-robust static normals removed at most about
+  30% of it. Shading such faces from their deformed geometry (flat or derivative normals at runtime) would remove it.
 - 11 non-manifold edges remain on the midline (4 faces each, left by the symmetric collapse); 0 open edges and no
   visible artefact. 52 body faces are flipped inside their UV charts (40 on Cash); they repeat a neighbouring texel.
 - The gold chain itself, poses, acting and VFX belong to the runtime.
