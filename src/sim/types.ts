@@ -107,7 +107,7 @@ export interface RoundState {
   readonly phaseStart: number
   /** Latest time the controller has advanced to. */
   readonly now: number
-  /** Exchange index, starting at 0. Every chew opens one (a bap ends its exchange early). */
+  /** Exchange index, starting at 0. Every fresh chew opens one; a chew resumed after the guard stays in its exchange. */
   readonly ex: number
   readonly nerve: Readonly<Nerve>
   /** Charge banked (carried) right now. */

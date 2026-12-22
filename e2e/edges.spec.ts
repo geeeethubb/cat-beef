@@ -150,26 +150,34 @@ test.describe('window edges (real touch, paused page clock)', () => {
     expect(end.result.charged, 'the banked charge survives the strike').toBe(true)
   })
 
-  test('long hold: a press in the intro growls from the chew start, holds through the tell, and growls again in the next chew', async ({ page, clock, touch }) => {
+  test('long hold: a press in the intro growls from the chew start; held on, the bar runs out (whiff, cheap shot) and the spent hold never growls again', async ({ page, clock, touch }) => {
     const p = gamePoint(page)
     const rs = await startFight(page, touch)
     await clock.to(rs.t + 300) // in the intro
     await touch.down(p.x, p.y)
     const chew0 = await firstChew(page, clock, rs)
-    const end0 = await waitEvent(page, clock, 'exchangeEnd', { since: chew0.t, maxMs: 4000 })
-    const chew1 = await afterExchange(page, clock, end0)
+    const out = chew0.t + rules.charge + B.barMs
+    // the cheap shot, his recovery, then a fresh chew
+    const chew1 = await nextChew(page, clock, chew0.t + 1, out + B.cheapShotMs + B.recoverCheapMs - 1)
     await clock.to(chew1.t + 100)
+    await touch.up() // the spent hold's lift: nothing
+    await clock.to(chew1.t + 150)
+    await touch.down(p.x, p.y) // a fresh press growls
+    await clock.to(chew1.t + 250)
     await touch.up()
-    await clock.to(chew1.t + 200)
     const ev = await gameEvents(page, { since: rs.t })
     const msg = trace(ev, rs.t)
-    expect(only(ev, 'growlStart').map((e) => e.t), msg).toEqual([chew0.t, chew1.t])
+    expect(chew1.t, msg).toBe(out + B.cheapShotMs + B.recoverCheapMs)
+    expect(chew1.ex, msg).toBe(chew0.ex + 1)
+    expect(only(ev, 'growlStart').map((e) => e.t), msg).toEqual([chew0.t, chew1.t + 150])
     expect(only(ev, 'charged').map((e) => e.t), msg).toEqual([chew0.t + rules.charge])
+    expect(only(ev, 'bap').map((e) => [e.t, e.outcome]), 'held to the bar’s end: the bap goes by itself and whiffs').toEqual([[out, 'whiff']])
     expect(only(ev, 'growlStop').map((e) => [e.t, e.reason]), msg).toEqual([
-      [chew0.tellStart, 'tell'],
-      [chew1.t + 100, 'release'],
+      [out, 'bap'],
+      [chew1.t + 250, 'release'],
     ])
-    expect(only(ev, 'struck').map((e) => [e.t, e.late]), 'holding is not a dodge: the hit lands at the close').toEqual([[chew0.tellStart + rules.dodge + R.graceMs, false]])
+    expect(only(ev, 'cheapShot').map((e) => [e.t, e.cause]), msg).toEqual([[out + B.cheapShotMs, 'whiff']])
+    expect(only(ev, 'struck'), 'no tell strike: the cheap shot ended that exchange').toEqual([])
     expect((await roundState(page)).holding).toBe(false)
   })
 })

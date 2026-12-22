@@ -374,3 +374,114 @@ describe('knock-off (acting2-7: no pops)', () => {
     assert.ok(maxDrop < 0.1, `the plant lets go over several 240 Hz frames (largest step ${maxDrop.toFixed(3)})`)
   })
 })
+
+/** A fighter whose rig answers fixed world points (the bap and guard clips aim at bones and sockets). */
+function rigActor(points: Record<string, THREE.Vector3>, extra: Record<string, unknown> = {}): CatActor {
+  const holder = new THREE.Object3D()
+  holder.updateMatrixWorld(true)
+  const rig = { worldPos: (name: string, out: THREE.Vector3) => out.copy(points[name] ?? new THREE.Vector3()) }
+  return { holder, lensSide: 1, rig, ...extra } as unknown as CatActor
+}
+
+describe('release to bap (concept 12)', () => {
+  const C = acting.slap.contactMs
+  const B = acting.bap
+  // Cash a hand's reach to Mango's right: his raised paw low in front, his near cheek above it
+  const guardPaw = new THREE.Vector3(0.3, 0.22, 0)
+  const cheek = new THREE.Vector3(0.32, 0.34, 0.03)
+  const head = new THREE.Vector3(0.36, 0.34, 0)
+  const cash = rigActor({ socket_paw_L: guardPaw }, { cheek: (_s: string, out: THREE.Vector3) => out.copy(cheek), headPos: (out: THREE.Vector3) => out.copy(head) })
+  // the mock socket answers one point whatever the pose: the cocked paw, beside his shoulder, where a swing starts
+  const mango = () => rigActor({ scapula_R: new THREE.Vector3(0, 0.3, 0), socket_paw_R: new THREE.Vector3(0.06, 0.3, 0.08) }, { rival: cash })
+  const pose = (clip: 'bap' | 'guard', a: CatActor, t: number, d: Record<string, unknown>): Pose => {
+    const p = new Pose()
+    CLIPS[clip].fn(p, t, a, d)
+    return p
+  }
+
+  test('queued before they start, the bap and the guard do nothing', () => {
+    for (const [clip, a] of [
+      ['bap', mango()],
+      ['guard', cash],
+    ] as const) {
+      const p = pose(clip, a, -120, {})
+      assert.equal(p.j.size, 0, `${clip}: no joints`)
+      assert.deepEqual(p.target, { L: null, R: null }, `${clip}: no paw target`)
+      assert.deepEqual(p.plant, { pawL: 1, pawR: 1, footL: 1, footR: 1 }, `${clip}: still planted`)
+    }
+  })
+
+  test('the cocked paw comes up off the hood over cockMs and goes back down after a let-go', () => {
+    const a = mango()
+    const d: Record<string, unknown> = {}
+    const up = pose('bap', a, B.cockMs, d)
+    assert.equal(up.target.R?.w, 1)
+    assert.equal(up.plant.pawR, 0)
+    d.drop = 300
+    const half = pose('bap', a, 300 + B.dropMs / 2, d)
+    assert.ok(half.target.R!.w > 0 && half.target.R!.w < 1, 'lowering')
+    assert.equal(pose('bap', a, 300 + B.dropMs + 1, d).target.R, null, 'down and done')
+  })
+
+  test('at contact the paw is on his cheek (hit), on his raised paw (blocked) or short and low (whiff)', () => {
+    const at = (mode: string, tb: number, d: Record<string, unknown> = { swing: 0, mode }) => pose('bap', mango(), tb, d)
+    const hit = at('hit', C).target.R!.pos
+    assert.ok(hit.distanceTo(cheek) < 0.013, `hit ${hit.distanceTo(cheek).toFixed(3)} m from the cheek`)
+    const blk = at('blocked', C).target.R!.pos
+    assert.ok(Math.abs(blk.distanceTo(guardPaw) - 0.022) < 1e-6, `blocked on the guard paw (${blk.distanceTo(guardPaw).toFixed(3)} m)`)
+    assert.ok(blk.distanceTo(cheek) > 0.08, 'nowhere near the face')
+    const wh = at('whiff', C).target.R!.pos
+    assert.ok(wh.distanceTo(cheek) > 0.04 && wh.y < cheek.y - 0.03, 'short of the face and under it')
+    // a block bounces the paw back off the guard; a whiff carries on through and down
+    const d: Record<string, unknown> = { swing: 0, mode: 'blocked' }
+    const a = mango()
+    pose('bap', a, C, d)
+    assert.ok(pose('bap', a, C + B.bounceMs, d).target.R!.pos.distanceTo(guardPaw) > 0.04, 'rebounds')
+    const dw: Record<string, unknown> = { swing: 0, mode: 'whiff' }
+    const aw = mango()
+    pose('bap', aw, C, dw)
+    assert.ok(pose('bap', aw, C + 120, dw).target.R!.pos.y < wh.y - 0.02, 'falls through')
+  })
+
+  test('the swing reaches contact slap.contactMs after the release and lets go of the paw by its end', () => {
+    for (const mode of ['hit', 'blocked', 'whiff']) {
+      const d: Record<string, unknown> = { swing: 50, mode }
+      const a = mango()
+      for (let t = 50; t <= 50 + C; t += 1000 / 240) pose('bap', a, t, d)
+      const end = mode === 'hit' ? acting.slap.resumeMs : C + B.bounceMs + 520
+      const last = pose('bap', a, 50 + end, d)
+      assert.ok(!last.target.R || last.target.R.w < 1e-9, `${mode}: the paw is back on the hood at the end`)
+      assert.equal(pose('bap', a, 50 + end + 1, d).target.R, null, `${mode}: done`)
+    }
+  })
+
+  test('the guard paw rises over raiseMs, gives under a block and comes down after d.until', () => {
+    const d: Record<string, unknown> = {}
+    const up = pose('guard', cash, acting.guard.raiseMs, d)
+    assert.equal(up.target.L?.w, 1)
+    assert.equal(up.plant.pawL, 0)
+    assert.ok(up.jawOpen > 10, 'he hisses over it')
+    const held = pose('guard', cash, 400, d).target.L!.pos.clone()
+    const hitD: Record<string, unknown> = { ...d, block: 380 }
+    const knocked = pose('guard', cash, 400, hitD).target.L!.pos
+    assert.ok(knocked.y < held.y - 0.005, 'the block knocks it down a little')
+    const down: Record<string, unknown> = { ...d, until: 900 }
+    const half = pose('guard', cash, 900 + acting.guard.lowerMs / 2, down).target.L!
+    assert.ok(half.w > 0 && half.w < 1, 'lowering')
+    assert.equal(pose('guard', cash, 900 + acting.guard.lowerMs + 1, down).target.L, null, 'down: the chew can start')
+  })
+
+  test('the cheap shot keeps the struck head snap whole and scales only the body recoil (d.body)', () => {
+    const a = mockActor(-1)
+    const at = (d: Record<string, unknown>) => {
+      const p = new Pose()
+      CLIPS.struck.fn(p, 180, a, d)
+      return p
+    }
+    const full = at({})
+    const cheap = at({ body: 0.15 })
+    assert.deepEqual(cheap.j.get('head'), full.j.get('head'))
+    const z = (p: Pose) => p.o.get('chest')?.z ?? 0
+    assert.ok(Math.abs(z(cheap) - 0.15 * z(full)) < 1e-9 && z(full) < -0.03, `chest recoil ${z(cheap)} vs ${z(full)}`)
+  })
+})

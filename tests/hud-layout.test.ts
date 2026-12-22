@@ -5,7 +5,16 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   ALARM,
+  BAP_BAR,
+  BAP_CALL,
+  BAP_LABEL,
+  BAP_THUMB,
   CALL_CENTRE,
+  CAUSE_CALL,
+  CAUSE_POP,
+  CHEAP_CALL,
+  CHEAP_POP,
+  GROWL_HINT,
   CHEWED,
   DODGE_CALL,
   DRAW_PLATE,
@@ -52,6 +61,39 @@ describe('callout lane', () => {
         for (const p of allPrompts) assert.ok(!spansOverlap(s, p), `${name} ${s} clear of prompt ${p}`)
       }
     }
+  })
+})
+
+describe('release to bap', () => {
+  const calls = [
+    ['BAP!', lineSpan(BAP_CALL), CALL_CENTRE.bap, LANE_POP],
+    ['BLOCKED / WHIFF / TOO EARLY', lineSpan(CAUSE_CALL), CALL_CENTRE.cause, CAUSE_POP],
+    ['CHEAP SHOT', lineSpan(CHEAP_CALL), CALL_CENTRE.cheap, CHEAP_POP],
+  ] as const
+
+  test('BAP!, the cause line and CHEAP SHOT sit inside the lane at rest and at the top of their pop-in, clear of every prompt', () => {
+    for (const [name, s, c, pop] of calls) {
+      assert.ok(s[0] >= LANE[0] && s[1] <= LANE[1], `${name} ${s} inside ${LANE}`)
+      const popped = scaleSpan(s, c, pop)
+      assert.ok(popped[0] >= LANE[0] - 1e-9 && popped[1] <= LANE[1] + 1e-9, `${name} popped ${popped} inside ${LANE}`)
+      for (const p of allPrompts) assert.ok(!spansOverlap(popped, p), `${name} ${popped} clear of prompt ${p}`)
+    }
+  })
+
+  test('CHEAP SHOT pops under the cause line without touching it (they show together)', () => {
+    const cause = scaleSpan(lineSpan(CAUSE_CALL), CALL_CENTRE.cause, CAUSE_POP)
+    const cheap = scaleSpan(lineSpan(CHEAP_CALL), CALL_CENTRE.cheap, CHEAP_POP)
+    assert.ok(cheap[1] <= cause[0], `cheap ${cheap} under cause ${cause}`)
+  })
+
+  test('the bar, its label and the thumb disc stack without overlapping, under the growl prompt’s hint row', () => {
+    const thumb: Span = [BAP_THUMB.cB - BAP_THUMB.d / 2, BAP_THUMB.cB + BAP_THUMB.d / 2]
+    const label = lineSpan(BAP_LABEL)
+    const bar: Span = [BAP_BAR.bottom - BAP_BAR.marker.over, BAP_BAR.bottom + BAP_BAR.height + BAP_BAR.marker.over]
+    assert.ok(!spansOverlap(thumb, label) && !spansOverlap(label, bar), `thumb ${thumb}, label ${label}, bar ${bar}`)
+    assert.ok(thumb[0] >= 0, 'the thumb disc is on the HUD')
+    assert.ok(bar[1] <= GROWL_HINT.row.bottom, `the bar (up to ${bar[1]}) under the hint row (from ${GROWL_HINT.row.bottom})`)
+    assert.ok(BAP_BAR.left >= 0 && BAP_BAR.left + BAP_BAR.width <= 941, 'the bar fits the HUD width')
   })
 })
 

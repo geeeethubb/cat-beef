@@ -22,8 +22,9 @@
 // * Hold to growl, release to bap (GAME.md rule 1): a hold growls while Cash chews or guards. At
 //   the charge mark the charge banks and the RELEASE TO BAP bar opens. Let go before its gold zone
 //   and only the charge stays; in the zone, the bap lands (or hits his raised paw if he guards); after
-//   it, or held to the bar's end, it whiffs. A landed bap ends the exchange: Cash raises his guard for
-//   an irregular guardMs, then chews a fresh loop. A whiff or a block ends it with his cheap shot.
+//   it, or held to the bar's end, it whiffs. A landed bap interrupts the chew: Cash raises his guard
+//   for an irregular guardMs, then the rest of the same chew resumes (at least resumeMinMs), in the
+//   same exchange. A whiff or a block earns his cheap shot; after a block his guard goes back up.
 // * Cash reads the flinch (DESIGN §3.2): a swipe stamped inside the chew, before the tell, earns his
 //   cheap shot (the exchange ends; a fresh chew follows the recovery). A blind masher is punished
 //   for every flick. Not read: a swipe in the chew's first flinchGraceMs, one delivered after the tell
