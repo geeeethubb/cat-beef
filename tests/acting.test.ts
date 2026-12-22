@@ -75,6 +75,29 @@ describe('KO launch (art 06)', () => {
     assert.ok(comOf(a, crash).distanceTo(end.com) < 1e-3, 'no jump at the launch → crash hand-off')
     assert.equal(crash.root.pitch, end.p.root.pitch, 'same orientation on the hand-off')
   })
+
+  test('he curls into the crash: back un-arched and chin tucked by touchdown, the pose the crash holds', () => {
+    const a = mockActor()
+    const d = { from, to, peak: L.peakM }
+    const rx = (p: Pose, j: string) => p.j.get(j)?.rx ?? 0
+    const joints = ['spine', 'chest', 'neck', 'head']
+    const end = fly(a, L.ms, d).p
+    const crash = new Pose()
+    CLIPS.inBoxes.fn(crash, 0, a, { at: to.clone() })
+    for (const j of joints) assert.ok(Math.abs(rx(end, j) - rx(crash, j)) < 1e-6, `${j} continuous on the hand-off`)
+    assert.ok(rx(end, 'neck') > 15 && rx(end, 'head') > 20, 'chin tucked to the chest at touchdown')
+    // the curl only starts late in the flight (the shocked face stays on Mango through the flip) and eases in
+    const before = fly(a, L.tuckFrom * L.ms - 1, d).p
+    assert.ok(Math.abs(rx(before, 'neck')) < 1e-6 && Math.abs(rx(before, 'spine') + 16) < 1e-6, 'no curl before tuckFrom')
+    let prev = fly(a, 0, d).p
+    for (let t = 1000 / 240; t <= L.ms + 1e-9; t += 1000 / 240) {
+      const p = fly(a, t, d).p
+      for (const j of ['neck', 'head']) {
+        if (t > 150) assert.ok(Math.abs(rx(p, j) - rx(prev, j)) < 2.5, `${j} turns smoothly at ${t.toFixed(1)} ms`)
+      }
+      prev = p
+    }
+  })
 })
 
 describe('strike smear (anim-7)', () => {

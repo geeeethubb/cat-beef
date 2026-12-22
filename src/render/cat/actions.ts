@@ -687,10 +687,13 @@ const defs = {
         p.rot(`upperarm_${s}`, (-118 + 9 * flail * o) * k, 0, 32 * o * k).rot(`forearm_${s}`, -12 * k).rot(`paw_${s}`, -38 * k)
         p.rot(`thigh_${s}`, (-64 - 7 * flail * o) * k, 0, 24 * o * k).rot(`shin_${s}`, -22 * k).rot(`hock_${s}`, -12 * k)
       }
-      // belly out; the head counter-rotates against the lean so the face stays on Mango until the flip
+      // belly out; the head counter-rotates against the lean so the face stays on Mango until the flip. Into the
+      // crash he curls: the back un-arches and the chin tucks to the chest (upside down that keeps the head end up,
+      // over the box rim, not first in), the pose inBoxes holds
       const face = 1 - ramp(u, L.flipFrom, L.flipFrom + 0.22, 'inOut')
-      p.rot('spine', -16 * k).rot('chest', -6 * k)
-      p.rot('neck', 14 * face * snap).rot('head', 18 * face * snap, 0, 0)
+      const tuck = ramp(u, L.tuckFrom, 1, 'inOut')
+      p.rot('spine', -16 * k + 10 * tuck).rot('chest', -6 * k + 6 * tuck)
+      p.rot('neck', 14 * face * snap + 22 * tuck).rot('head', 18 * face * snap + 26 * tuck, 0, 0)
       p.headAim = 0.25 * face
       p.look = 0.3 + 0.7 * face
       // the shocked face: jaw dropped wide, eyes popped, brows up, ears blown flat, whiskers splayed
@@ -751,9 +754,10 @@ const defs = {
         p.rot(`upperarm_${s}`, (-118 + 10 * k + 128 * flop) + tw(o), 0, (26 + 24 * flop) * o).rot(`forearm_${s}`, -12 + 40 * k).rot(`paw_${s}`, -38 + 50 * k)
         p.rot(`thigh_${s}`, (-64 - 30 * k) + tw(o + 3), 0, 24 * o).rot(`shin_${s}`, -22 + 60 * k).rot(`hock_${s}`, -12)
       }
-      // chin tucked to the chest (upside down that lifts the head off the street), the head lolling round to the lens
+      // chin tucked to the chest (upside down that lifts the head off the street; the launch lands him curled like
+      // this), the head lolling round to the lens
       const turn = (box ? L.boxTurnDeg : 0) * a.lensSide * k
-      p.rot('spine', -16 + 10 * k).rot('chest', -6 + 6 * k).rot('neck', 22 * k, 0.45 * turn, 0).rot('head', 26 * k, 0.55 * turn, 12 * Math.sin(t / 700))
+      p.rot('spine', -6).rot('chest', 0).rot('neck', 22, 0.45 * turn, 0).rot('head', 26, 0.55 * turn, 12 * Math.sin(t / 700))
       p.headAim = 0
       // dazed: lids half down, jaw hanging, eyes rolling round
       p.lids(0.5 * k).morph('brow_up', 0.6).morph('brow_angry', -0.3)

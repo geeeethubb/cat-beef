@@ -156,6 +156,8 @@ export const acting = {
     startSpeed: 0.5,
     leanDeg: -34,
     flipFrom: 0.3,
+    /** From this share of the flight he curls into the crash (back un-arched, chin to chest: the head end stays up). */
+    tuckFrom: 0.7,
     flipDeg: -540,
     rollDeg: 18,
     settleMs: 260,
