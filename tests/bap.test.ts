@@ -1,4 +1,4 @@
-// Hold to growl, release to bap (GAME.md rule 1, docs/DESIGN.md §3.6): the bar, its gold zone at each edge and
+// Hold to growl, release to bap (GAME.md rule 1, docs/DESIGN.md §3.1b): the bar, its gold zone at each edge and
 // 1 ms beyond, Cash's guard, his cheap shot, and the bap's place in the exchange.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'

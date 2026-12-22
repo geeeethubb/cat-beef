@@ -42,24 +42,28 @@ All timestamps are milliseconds on one monotonic timeline that **excludes pause*
 ### 1b. Release to bap (GAME.md rule 1, concept 12)
 * At the charge mark (`barOpen`, the same instant as `charged`) the hold opens the RELEASE TO BAP bar: `bapRules.bar` 700 ms with the gold zone at 280–460 ms (`combat.mjs`, read through `src/tuning.ts` `bap`). `release = t − barOpen`.
 * A release before the zone only ends the growl (`growlStop` 'release'); the charge stays. A release in the zone (both edges inclusive) is a bap that lands: Cash −1. After it, or held to the bar's end (`release` NaN, the round fires it itself at `barOpen + 700`), it whiffs. While Cash's guard is up any bap is `blocked`. A whiff or a block puts Cash's cheap shot `cheapShotMs` (220 ms) away: Mango −1 when it lands. The tell stops a growl and closes an open bar without a bap (the hold still dodges with a swipe).
-* **Decision (KEEP, not SPEND):** a bap keeps the charge (`bapRules.spend = false`). Measured with `src/sim/tools/balance.ts` (1000 seeds per model, the models in `src/sim/players.ts`): under SPEND a player who never baps finishes rounds faster than one who baps, so the attack would be a trap; under KEEP the bap is a free first hit that does not cost the finisher.
+* **Decision (KEEP, not SPEND):** a bap keeps the charge (`bapRules.spend = false`). Measured with `src/sim/tools/balance.ts` (the models in `src/sim/players.ts`, 400 seeds per model, before the 600 ms resume floor): under SPEND the honest bapper wins 97.3% in 6.25 s on average while never-attack (no growl, no bap) wins 100% in 5.89 s, so the attack would be a trap; under KEEP the honest bapper wins 99.3% in 5.20 s and the bap is a free first hit that does not cost the finisher. Under either rule a growler who never baps is faster still (see the table below): the bap is insurance against a sloppy exchange, not tempo.
 * **Decision (guard):** a landed bap raises Cash's near paw for `U[guardMinMs, guardMaxMs]` = 900–1400 ms (its own seeded stream, `GUARD_SALT`). It drops when that runs out and the rest of the interrupted chew resumes, at least `resumeMinMs` (600 ms), so a bap never shortens the wait for the tell to nothing. The paw stays up while a growl started under it is still held. After a blocked cheap shot it goes straight back up (another 900–1400 ms). The telegraph: the raised paw itself (high and forward with a hiss, unlike the tell's silent coil back) and the growl prompt's hint row, which reads PAW UP: WAIT FOR THE CHEW while the guard is up.
 * **Decision (flinch replaces `chewExtend`):** see §2. The old free retry is gone: a read flinch costs a nerve.
 * The HUD bar follows the hold, not the sim (`src/hud/growl.ts` BapShown): it keeps sweeping through the tell (nothing in the HUD changes at the tell), stops where the release was and shows what it came to for `BAP_LINGER_MS` (260 ms): gold for a landed bap, steel for a block, red past the zone, dimmed for an early let-go.
 * Measured, 1000 seeds per model (`src/sim/tools/balance.ts`; before = 591497f at 400 seeds, where the bap did not exist):
 
-| model | before win | after win | after mean round |
-|---|---:|---:|---:|
-| skilled | 100% | 100% | 4.03 s |
-| honest | 100% | 99.3% | 5.27 s |
-| growler (never baps, growls for the charge) | 100% | 100% | 3.87 s |
-| never-attack (no growl) | 100% | 99.9% | 5.94 s |
-| always-bap (baps into the guard too) | 100% | 22.2% | 6.44 s |
-| masher 260 / 600+taps / 1500+taps | 0% / 0% / 100% | 0% / 0% / 0% | 4.0–4.9 s (losses) |
-| chaos | 1% | 0.6% | 8.5 s |
+| model | before win | before mean round | after win | after mean round |
+|---|---:|---:|---:|---:|
+| skilled | 100% | 2.75 s | 100% | 4.03 s |
+| honest | 100% | 3.60 s | 99.3% | 5.27 s |
+| growler (never baps, growls for the charge) | 100% | 3.58 s | 100% | 3.87 s |
+| never-attack (no growl) | 100% | 5.76 s | 99.9% | 5.94 s |
+| always-bap (baps into the guard too; before, the release did nothing) | 100% | 3.60 s | 22.2% | 6.44 s |
+| masher 260 | 0% (every round a tie) | 20.00 s | 0% (every round lost) | 3.99 s |
+| masher 600+taps | 0% (every round a tie) | 20.00 s | 0% (every round lost) | 4.33 s |
+| masher 1500+taps | 100% | 9.21 s | 0% (every round lost) | 4.93 s |
+| chaos | 1.0% (2.5% ties) | 16.11 s | 0.6% | 8.53 s |
+
+* After the change every round of every model ends by a KO before the 20 s clock. Mean rounds are longer than before: skilled +1.3 s, honest +1.7 s, growler +0.3 s, never-attack +0.2 s. A landed bap holds the chew behind the guard (0.9–1.4 s, then at least 600 ms of chew).
 
 * ±20% sensitivity (1000 seeds per model, one value changed in a copy of `combat.mjs`): a gold zone 144 ms or 216 ms wide (centre kept at 370 ms) leaves honest at 99.3% and moves always-bap to 37.9% or 12.9%; a dodge window of 336 ms or 504 ms gives honest 89.1% or 99.6%, never-attack 83.8% or 100% and always-bap 7.9% or 28.3%. No ±20% change to one window brings honest into 55–75%.
-* **Known gap (honest win rate):** the honest model wins 99.3% (target 55–75%). The exchange windows (420 ms dodge with a 40 ms grace, 600 ms counter, 300–650 ms finisher) are unchanged and lenient for that model; only the bap was tuned here. A growler is still faster than an honest bapper (3.87 s vs 5.27 s), because the bap's guard wait costs more time than its one point saves. Raising the stakes needs a decision on the exchange windows or Cash's chew range, not on the bap.
+* **Known gap (honest win rate):** the honest model wins 99.3% (target 55–75%). The exchange windows (420 ms dodge with a 40 ms grace, 600 ms counter, 300–650 ms finisher) are unchanged and lenient for that model; only the bap was tuned here. A growler is still faster than an honest bapper (3.87 s vs 5.27 s), because the bap's guard wait costs more time than its one point saves. Never-attack is slower than honest (5.94 s vs 5.27 s) but wins slightly more often (99.9% vs 99.3%), so "never-attack wins less often or more slowly" holds on time only, and a player who never baps but growls beats honest on both. Raising the stakes needs a decision on the exchange windows or Cash's chew range, not on the bap.
 
 ### 2. Tell and dodge
 * The tell starts at chew end. That instant is the visible tell start: the renderer stops the jaw, cuts the la-wu audio and starts the shoulder lift on that timestamp.
