@@ -1,0 +1,65 @@
+---
+name: catbeef-blender
+description: Build or change Cat Beef 3D assets (the faceted cats, the Marlin Deli street, the sedan, boxes and props) with the project's headless Blender pipeline, keep them inside the runtime contract (layout.json, rig contract, cb_* properties, budgets) and verify them in the real renderer before review.
+---
+Use this before touching anything under `assets-src/` or `public/assets/`. For general Blender technique use the
+`blender-*` skills; this one is the project's contract. A build that exports is not a reviewed asset: always look at
+it in the real renderer (see the `catbeef-review` skill) and compare with `art/*.png`.
+
+## Toolchain
+- Blender 5.2 portable, outside the repo: `../.cat-beef-tools/blender/blender-5.2.6-windows-x64/blender.exe`
+  (relative to the repo root; never commit it, never write a machine-specific absolute path into a tracked file).
+- Headless form: `"$BL" -b --factory-startup --python-exit-code 1 -P <script.py> -- <args>`.
+- Texture generation that does not need Blender runs on system Python 3 with Pillow and numpy.
+- Every build writes its working files, logs, previews, raw bakes and optional `.blend` to `assets-src/<track>/_build/`
+  (git-ignored). `.blend*`, `__pycache__/` and `captures/` are ignored too. Scripts should set
+  `sys.dont_write_bytecode = True`.
+
+## Tracks and rebuild commands (each README has the full option list)
+| Track | Script | Writes | Rebuild time |
+|---|---|---|---|
+| cats | `assets-src/cats/build.py -- --only base,mango,cash` | `public/assets/cats/{mango,cash,cat_base}.glb`, coats, `coats.json` | about 3-4 min, deterministic |
+| street | `python assets-src/street/tex/make_textures.py`, then `assets-src/street/build.py -- [--quick]` | `public/assets/set/{street,train}.glb` | full bake about 14 min, `--quick` about 30 s |
+| props | `assets-src/props/{sedan,boxes,props}.py` | `public/assets/set/{sedan,boxes,props}.glb` | see the script headers |
+
+## The contract the runtime depends on
+- **World placement** comes from `src/render/layout.json` (metres, glTF +Y up; Blender (x, y, z) = glTF (x, -z, y)).
+  The combat camera looks -Z; the sedan's front faces +Z; Mango stands at x -0.33 and Cash at x +0.33 on the hood
+  (y about 0.985). The hood surface must follow `layout.car.hood` within about 1 cm under the fighter marks.
+- **Cat rig**: `assets-src/cat_contract.json` is the single source for bone names, hierarchy and rest positions
+  (46 bones, identity rest, the cat faces +Z, its LEFT is +X). `src/render/cat/rig.ts` drives exactly these names.
+  The 8 shape keys are driven by name from `src/render/cat/pose.ts`. Renaming or re-resting a bone breaks every
+  clip: change the contract and the runtime together, never one side.
+- **Faceted look is intended** (the concept cats are faceted): the cat bodies ship without NORMAL so three.js
+  flat-shades the planes; only the eyeballs get smooth normals in the export post-process.
+- **Set objects** are tagged with glTF extras that `src/render/set/loadSet.ts` reads:
+  `cb_name` (lookup key), `cb_unlit` (baked, MeshBasicMaterial), `cb_fog` (default true), `cb_sky` (sky dome: no depth
+  write, drawn first, both faces), `cb_alphaTest`, `cb_doubleSide`, `cb_castShadow`, `cb_receiveShadow`,
+  `cb_shadowCatcher` + `cb_shadowOpacity`, `cb_lightmap` + `cb_lightmapIntensity`, `cb_emissive` + `cb_emissiveIntensity`.
+- **Names the game looks up** (renaming one silently disables its behaviour): `car_body` (suspension bounce; its
+  rest offset is kept in `userData.cbRestY`), `hood_surface`, `headlight_L` / `headlight_R` (car-alarm flash),
+  `train_root` (slides along Z), `box_1`..`box_8` (KO crash physics) and, on Mango, `chain_guide` (the gold chain's
+  rest loop). The builds also tag `hood_shadow`, `lamp_glow` and `manhole_steam`; nothing reads them yet.
+
+## Budgets (measure, then report the numbers)
+- Set: at most about 45 draw calls and 90k triangles per camera shot with both cats; each cat is 7 draw calls and
+  about 9k triangles.
+- Files: under 10 MB each (the checkpoint guard refuses larger), textures 1024 px or less, baked lighting preferred
+  over real-time shadows.
+- Measure in the real renderer: `lab/set.html?shot=<combat|intro|overShoulder|koFront|sleeper>` and
+  `lab/cat.html?view=<combat|hero|turntable|face|expressions|coats|poses|stress|checks>`; both expose
+  `window.__lab.info()` with draw calls and triangles.
+
+## Rights and provenance (the repository is public)
+- Original geometry, lettering, posters and graffiti only. No real brands, logos or car badges (invent an emblem).
+- Downloaded inputs must be CC0 or equivalent with the licence checked on the asset page; record source, author, URL,
+  licence and any edit in a PROVENANCE file next to them (see `assets-src/textures/PROVENANCE.md`).
+- Fonts used to bake lettering must allow it (OFL is fine) and be named in the track README.
+- Never commit `.blend` masters, raw bakes or renders; keep large editable masters in separate storage.
+
+## Verify before handing an asset to review
+1. The glTF validator reports 0 errors (the tracks run it; keep it that way).
+2. Load it in the lab pages above at 390x844 and in the game (`/?capture=1&plan=attract&seed=7`, see `catbeef-review`).
+3. Compare each shot with the matching concept image side by side; look at contact with the hood, scale against the
+   cats, silhouette, palette and whether faces stay readable.
+4. Run `node --test` (the runtime tests must still pass) and report sizes, triangles and draw calls.
