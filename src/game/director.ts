@@ -13,7 +13,7 @@ import type { CatActor } from '../render/cat/actor.ts'
 import type { ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
-import { chewBeats, type Beat } from './beats.ts'
+import { chewPattern, mangoTaunt, type ChewBeat } from '../audio/pattern.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
 import { rules, round as R, feel, acting } from '../tuning.ts'
@@ -23,6 +23,9 @@ export interface AudioPort {
   play(cue: string, atSimMs: number, params?: Record<string, unknown>): unknown
   stop?(handle: unknown, atSimMs?: number): void
   duckAmbience?(atSimMs: number, depthDb: number, ms: number): void
+  /** Chop the la-wu and duck the world bus on the tell timestamp. */
+  tell?(atSimMs: number, holdMs?: number, depthDb?: number): void
+  stopAll?(atSimMs?: number): void
 }
 export interface HudPort {
   flash(kind: FlashKind, opts?: FlashOpts): void
@@ -85,7 +88,7 @@ export class Director {
   private seq = 0
   private seed = 1
   private rng = new Rng(1)
-  private beats: Beat[] = []
+  private beats: ChewBeat[] = []
   private beatIx = 0
   private beatHandles: unknown[] = []
   private growlHandle: unknown = null
@@ -106,8 +109,11 @@ export class Director {
   private trainAt = Infinity
   private alarmUntil = -Infinity
   private alarmStart = 0
+  /** Nerve as the HUD should show it: drops on the visible contact, not at exchange resolution. */
+  readonly nerveShown: { mango: number; cash: number } = { mango: R.nerve, cash: R.nerve }
   /** Outcome flags read by the driver for the HUD. */
   resultShown = false
+  sleeperPlanned = false
   sleeperRevealed = false
   outcome: 'win' | 'loss' | 'tie' | null = null
   /** Show time the result appeared (HUD sync). */
@@ -172,9 +178,9 @@ export class Director {
       case 'chewStart': {
         this.chewStartT = e.t
         this.chewEndT = e.t + e.durationMs
-        this.beats = chewBeats(this.seed, e.ex, e.t, e.durationMs)
+        this.beats = chewPattern(e.t, e.durationMs, this.seed * 31 + e.ex, { startIntensity: Math.min(0.6, 0.28 + 0.08 * e.ex) })
         this.beatIx = 0
-        cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats.map((b) => b.t), ex: e.ex }
+        cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats, ex: e.ex }
         this.dodged = false
         this.strikeStartT = NaN
         this.tellT = NaN
@@ -182,7 +188,7 @@ export class Director {
         const tauntT = e.t + (e.ex === 0 ? 260 : 180 + this.rng.range(0, 260))
         if ((e.ex === 0 || this.rng.next() < 0.55) && tauntT + 760 < this.chewEndT) {
           this.act(mango, 'taunt', tauntT)
-          for (const [i, b] of [0, 105, 265].entries()) this.cue('lawuMango', tauntT + b, { syllable: i % 2 ? 'wu' : 'la', intensity: 0.5 })
+          for (const b of mangoTaunt(tauntT, this.seed + e.ex)) this.cue('lawuMango', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch, durMs: b.durMs })
           this.act(cash, 'answerTilt', tauntT + acting.rivalOffsetMs)
         }
         // one spectator unconsciously chews along
@@ -218,7 +224,9 @@ export class Director {
         cash.chew = cash.chew ? { ...cash.chew, end: e.t } : null
         this.cancelBeats(e.t)
         this.act(cash, 'tellWindup', e.t)
-        this.audio?.duckAmbience?.(e.t, -10, 520)
+        // the tell is SILENCE: chop the la-wu on the tell timestamp and duck the street
+        if (this.audio?.tell) this.audio.tell(e.t, 520, -10)
+        else this.audio?.duckAmbience?.(e.t, -10, 520)
         this.cam.setPush(1)
         // the strike is timed so its contact lands when the window (plus grace) closes
         const strikeT = e.t + rules.dodge + R.graceMs - STRIKE_REACH
@@ -251,6 +259,7 @@ export class Director {
         this.cam.setPush(0)
         if (Number.isNaN(this.strikeStartT)) this.startStrike(t - STRIKE_REACH, false)
         this.contact(t, cash, mango, 'struck', { late: e.late }, -1)
+        this.nerveShown.mango = e.nerve.mango
         this.cue('struck', t)
         this.cue('collarTick', t + 95)
         this.cue('mangoHurt', t + 120)
@@ -268,9 +277,10 @@ export class Director {
         this.lastContact = c
         this.at(c, () => {
           this.contact(c, mango, cash, 'hitReact', { side: side === 'R' ? 'L' : 'R' }, 1)
+          this.nerveShown.cash = Math.max(0, this.nerveShown.cash - 1)
           this.cue('slap', c, { n: e.n })
           this.cue('collarTick', c + 90)
-          this.cue('cashReact', c + 110, { n: e.n })
+          this.cue('cashReact', c + 110)
           this.flash(e.n === 1 ? 'counter1' : 'counter2')
           this.bounceKick(0.18)
           this.chainKick(0.8)
@@ -299,9 +309,10 @@ export class Director {
             mango.freeze(this.show(c), heavy.hitPauseMs)
             cash.freeze(this.show(c), heavy.hitPauseMs)
             if (!this.koPending) this.act(cash, 'hitReact', c, { side: 'L', big: true })
+            this.nerveShown.cash = Math.max(0, this.nerveShown.cash - 2)
             cash.jolt(-90, -160, 1.2)
             this.cue('finisherSlap', c)
-            this.cue('cashReact', c + 130, { big: true })
+            this.cue('cashReact', c + 130, { variant: 'mrrow' })
             this.cue('collarTick', c + 100)
             this.cam.kick(1, 0.3, 1)
             this.flash('finisherSuccess')
@@ -328,8 +339,14 @@ export class Director {
         }
         this.act(cash, 'browRaise', e.t + 200)
         break
-      case 'exchangeEnd':
+      case 'exchangeEnd': {
+        const n = { ...e.nerve }
+        this.at(Math.max(e.t, this.lastContact), () => {
+          this.nerveShown.mango = n.mango
+          this.nerveShown.cash = n.cash
+        })
         break
+      }
       case 'timeUp':
         this.cancelBeats(e.t)
         this.flash('timeUp')
@@ -393,6 +410,7 @@ export class Director {
   private roundEnd(t: number, outcome: 'win' | 'loss' | 'tie', reason: 'ko' | 'timeout', sleeper: boolean): void {
     const { mango, cash } = this.cast
     this.outcome = outcome
+    this.sleeperPlanned = outcome === 'win' && sleeper
     this.cancelBeats(t)
     cash.chew = null
     this.cam.setPush(0)
@@ -428,9 +446,9 @@ export class Director {
         // Cash goes straight back to chewing, smug
         this.act(cash, 'smug', hitT + 900)
         const start = hitT + 1100
-        const beats = chewBeats(this.seed, 99, start, 2600)
-        cash.chew = { start, end: start + 2600, beats: beats.map((b) => b.t), ex: 0 }
-        this.beats = beats.map((b) => ({ ...b, intensity: b.intensity * 0.7 }))
+        const beats = chewPattern(start, 2600, this.seed + 99, { startIntensity: 0.3 }).map((b) => ({ ...b, intensity: b.intensity * 0.7, cut: false }))
+        cash.chew = { start, end: start + 2600, beats, ex: 0 }
+        this.beats = beats
         this.beatIx = 0
         this.cam.move({ pos: v3([0.62, 1.2, 1.15]), target: v3([0.3, 1.24, 0.3]), fovDeg: 44 }, hitT + 1000, 1800)
       })
@@ -461,7 +479,7 @@ export class Director {
     const dur = 720
     cash.stance = 'free'
     this.act(cash, 'launch', t, { from, to, dur, peak: 0.55 })
-    this.cue('cashReact', t + 60, { big: true, yowl: true })
+    this.cue('cashReact', t + 60, { variant: 'mrrow' })
     if (!this.reducedMotion) this.cam.move(this.replay ? 'overShoulder' : 'koFront', this.show(t) + 40, 380, 'out')
     else this.cam.cut('koFront', this.show(t))
     // the arc runs in show time (slow-mo at the start); convert its end back to sim time
@@ -601,7 +619,10 @@ export class Director {
     this.strikeStartT = NaN
     this.resultShown = false
     this.sleeperRevealed = false
+    this.sleeperPlanned = false
     this.outcome = null
+    this.nerveShown.mango = R.nerve
+    this.nerveShown.cash = R.nerve
     this.resultAt = NaN
     this.lastShow = t
     const F = layout.fighters
@@ -655,7 +676,7 @@ export class Director {
     // la-wu beats: schedule just ahead so a cancelled chew never leaves a stray syllable
     while (this.beatIx < this.beats.length && this.beats[this.beatIx]!.t <= simNow + 90) {
       const b = this.beats[this.beatIx++]!
-      const h = this.cue('lawu', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch })
+      const h = this.cue('lawu', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch, durMs: b.durMs, cut: b.cut })
       if (h) this.beatHandles.push(h)
       if (this.beatHandles.length > 6) this.beatHandles.shift()
     }

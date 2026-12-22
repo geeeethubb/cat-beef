@@ -1,22 +1,8 @@
-// Entry point. Scaffold stage: renders the placeholder set in the combat shot.
-import { createStage } from './render/stage.ts'
-import { addPlaceholderSet } from './render/placeholder.ts'
+// Entry point: the Marlin Deli encounter.
+import { startApp } from './game/app.ts'
 
-const canvas = document.getElementById('view') as HTMLCanvasElement
-const stage = createStage(canvas)
-addPlaceholderSet(stage.scene)
-
-window.addEventListener('resize', () => stage.resize())
-
-function frame(): void {
-  stage.render()
-  requestAnimationFrame(frame)
-}
-requestAnimationFrame(frame)
-
-declare global {
-  interface Window {
-    __catbeef?: { ready: boolean; info: () => unknown }
-  }
-}
-window.__catbeef = { ready: true, info: () => stage.info() }
+startApp().catch((err: unknown) => {
+  console.error(err)
+  const el = document.getElementById('hud')
+  if (el) el.textContent = 'Cat Beef failed to start. Reload to try again.'
+})

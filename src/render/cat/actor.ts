@@ -7,7 +7,7 @@ import { CatRig, MORPHS } from './rig.ts'
 import { Pose, type Side } from './pose.ts'
 import { Spring, Spring2 } from './springs.ts'
 import { solveTwoBone, setWorldQuaternion } from './ik.ts'
-import { noise1, curve } from './curves.ts'
+import { noise1 } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
 import { CLIPS, type ClipName } from './actions.ts'
 import { acting } from '../../tuning.ts'
@@ -22,10 +22,22 @@ export interface ClipInstance {
   data: Record<string, unknown>
 }
 
+/** One la-wu syllable for the jaw (same beats as the audio: src/audio/pattern.ts). */
+export interface JawBeat {
+  /** Onset (ms): the jaw starts opening. */
+  t: number
+  /** Voiced length (ms); the jaw snaps shut (gum smack) at t + durMs unless the beat is cut by the tell. */
+  durMs: number
+  syllable: 'la' | 'wu'
+  /** Chopped by the tell: the jaw is still open when the silence hits. */
+  cut: boolean
+}
+
 export interface ChewPlan {
   start: number
+  /** Tell start: the jaw stops dead here. */
   end: number
-  beats: number[]
+  beats: JawBeat[]
   ex: number
 }
 
@@ -301,38 +313,40 @@ export class CatActor {
   }
 
   private layerChew(p: Pose, now: number, c: ChewPlan): void {
-    // Aggressive imaginary-gum chew: irregular beats, sideways grind, alternating cheek bulge,
-    // whisker bounce and head bob. Stops dead at the tell (c.end).
-    if (now < c.start || now >= c.end) return
+    // Aggressive imaginary-gum chew on the audio's la-wu beats: the jaw opens on each syllable onset,
+    // grinds sideways, snaps shut on the gum smack, and stops dead at the tell (c.end).
+    if (now < c.start || now >= c.end || c.beats.length === 0) return
     const prog = (now - c.start) / Math.max(1, c.end - c.start)
     const k = 1 + 0.35 * prog + 0.12 * Math.min(4, c.ex)
     let i = 0
-    while (i + 1 < c.beats.length && c.beats[i + 1]! <= now) i++
-    const b0 = c.beats[i]!
-    const b1 = c.beats[i + 1] ?? c.end
-    if (now < b0) return
-    const len = Math.max(60, b1 - b0)
-    const u = (now - b0) / len
-    const la = i % 2 === 0
-    // jaw: quick open, hold, snap shut (gum smack at ~85%)
-    const open = curve(u, [
-      [0, 0],
-      [0.32, 1, 'out'],
-      [0.62, 0.8, 'lin'],
-      [0.86, 0, 'in'],
-    ])
+    while (i + 1 < c.beats.length && c.beats[i + 1]!.t <= now) i++
+    const b = c.beats[i]!
+    if (now < b.t) return
+    const la = b.syllable === 'la'
     const side = i % 2 === 0 ? 1 : -1
-    p.jawOpen += open * (la ? acting.jawChewDeg * 1.7 : acting.jawChewDeg * 1.05) * k
+    const close = b.t + b.durMs
+    // jaw: fast open (≈45 ms), held with a little flutter while voiced, then a hard 30 ms snap shut
+    let open: number
+    if (now < close) {
+      const att = Math.min(1, (now - b.t) / 45)
+      const flutter = 1 + 0.08 * Math.sin((now - b.t) * 0.09)
+      open = (1 - (1 - att) ** 3) * flutter * (la ? 1 : 0.72)
+    } else open = b.cut ? 0 : Math.max(0, 1 - (now - close) / 30) * (la ? 1 : 0.72)
+    const chewDeg = acting.jawChewDeg * (la ? 1.75 : 1.15) * k
+    p.jawOpen += open * chewDeg
     p.jawSide += side * acting.jawShiftM * (0.6 + 0.4 * open) * k
     p.rot('jaw', 0, side * 7 * open * k, side * 2 * open)
-    p.morph(la ? 'snarl' : 'mouth_wu', la ? 0.35 * open * k : 0.9 * open)
-    p.morph(side > 0 ? 'cheek_puff_L' : 'cheek_puff_R', 0.45 + 0.55 * (1 - open))
+    // la = wide snarl, wu = rounded lips; the gum bulges the cheek on the closed beat
+    p.morph(la ? 'snarl' : 'mouth_wu', la ? 0.4 * open * k : 0.95 * open)
+    const puffSide = side > 0 ? 'cheek_puff_L' : 'cheek_puff_R'
+    p.morph(puffSide, 0.45 + 0.55 * (1 - open))
     p.morph(side > 0 ? 'cheek_puff_R' : 'cheek_puff_L', 0.15 * open)
-    // head bobs with each chew and rolls into the grind
+    // head bobs with each chew and rolls into the grind; ears flick back on the smack
     p.rot('head', 2.6 * open * k - 0.8, side * 2.2 * open, side * 2.8 * open * k)
     p.rot('neck', 1.2 * open, 0, 0)
-    p.ears(0.25 * open * k, 0, -4 * open)
-    p.lids(0.08 * open)
+    const smack = now >= close && !b.cut ? Math.max(0, 1 - (now - close) / 90) : 0
+    p.ears(0.25 * open * k + 0.2 * smack, 0, -4 * open)
+    p.lids(0.08 * open + 0.12 * smack)
   }
 
   private layerBlink(p: Pose, now: number): void {
