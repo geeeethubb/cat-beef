@@ -1,0 +1,424 @@
+"""Build the Cat Beef voice bank: real cat recordings -> one MP3 sprite + its manifest.
+
+    python -E -P assets-src/audio/build.py            # from the repo root
+    python -E -P assets-src/audio/build.py --preview  # also write every clip as WAV to captures/audio/bank/
+
+Inputs are the licensed recordings listed in sources.json, fetched by fetch.py into captures/audio-src/
+(git-ignored). Outputs:
+
+    public/assets/audio/cats.mp3   the sprite: a sync pulse, then every clip with silence between
+    src/audio/samples/bank.ts      the manifest the game reads (clip offsets, lengths, pitch, loops)
+
+Every clip is cut from a real recording, lightly cleaned (high-pass, soft spectral gate), pitched to its
+cat's register (varispeed, so a bigger cat also gets lower formants), time-fitted where a cue needs it
+(WSOLA keeps the pitch) and loudness-normalised (loudest 100 ms at -16 dBFS RMS, peaks under -1 dBFS).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import catdsp as D  # noqa: E402
+
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+SRC_DIR = os.path.join(ROOT, 'captures', 'audio-src')
+PREVIEW_DIR = os.path.join(ROOT, 'captures', 'audio', 'bank')
+OUT_MP3 = os.path.join(ROOT, 'public', 'assets', 'audio', 'cats.mp3')
+OUT_TS = os.path.join(ROOT, 'src', 'audio', 'samples', 'bank.ts')
+SR = D.SR
+MARKER_AT = 0.05
+HEAD = 0.12
+GAP = 0.07
+LOOP_GUARD = 0.05
+TARGET_DB = -16.0
+
+SOURCES = {s['id']: s for s in json.load(open(os.path.join(HERE, 'sources.json'), encoding='utf-8'))}
+_cache: dict[str, np.ndarray] = {}
+
+
+def src(sid: str) -> np.ndarray:
+    """A source decoded to 44.1 kHz mono float (ffmpeg), cached."""
+    if sid not in _cache:
+        s = SOURCES[sid]
+        path = os.path.join(SRC_DIR, s['folder'], s['file'])
+        out = subprocess.run(['ffmpeg', '-v', 'error', '-i', path, '-vn', '-f', 'f32le', '-ac', '1', '-ar', str(SR), '-'],
+                             capture_output=True, check=True).stdout
+        _cache[sid] = np.frombuffer(out, dtype='<f4').astype(np.float32)
+    return _cache[sid]
+
+
+def seg(sid: str, a: float, b: float) -> np.ndarray:
+    x = src(sid)
+    return x[max(0, int(a * SR)):min(len(x), int(b * SR))].copy()
+
+
+def median_f0(x: np.ndarray, fmin=90.0, fmax=1400.0) -> float:
+    t, f0, ap = D.yin(x, SR, fmin=fmin, fmax=fmax)
+    v = f0[(~np.isnan(f0)) & (ap < 0.25)]
+    return float(np.median(v)) if len(v) >= 3 else float('nan')
+
+
+def onset_index(x: np.ndarray, rel_db: float = -28.0) -> int:
+    """First sample where the 5 ms RMS comes within `rel_db` of the clip's loudest 5 ms."""
+    t, r = D.frame_rms(x, SR, win=0.005, hop=0.001)
+    db = 20 * np.log10(r + 1e-9)
+    k = int(np.argmax(db >= db.max() + rel_db))
+    return max(0, int(t[k] * SR) - int(0.0025 * SR))
+
+
+def offset_index(x: np.ndarray, rel_db: float = -30.0) -> int:
+    t, r = D.frame_rms(x, SR, win=0.005, hop=0.001)
+    db = 20 * np.log10(r + 1e-9)
+    above = np.where(db >= db.max() + rel_db)[0]
+    return min(len(x), int(t[above[-1]] * SR) + int(0.004 * SR)) if len(above) else len(x)
+
+
+def to_pitch(x: np.ndarray, target: float | None, measured: float | None = None, limit: float = 7.0) -> tuple[np.ndarray, float]:
+    """Varispeed to put the median f0 on `target` Hz. Returns the clip and the shift (semitones)."""
+    if not target:
+        return x, 0.0
+    f = measured if measured else median_f0(x)
+    if not np.isfinite(f):
+        return x, 0.0
+    semis = float(np.clip(12 * np.log2(target / f), -limit, limit))
+    return D.pitch_shift(x, semis), semis
+
+
+def soft_clip(x: np.ndarray, drive: float) -> np.ndarray:
+    pk = np.abs(x).max() + 1e-9
+    y = np.tanh(drive * x / pk) / np.tanh(drive)
+    return (y * pk).astype(np.float32)
+
+
+def growl_mod(n: int, depth: float, seed: int) -> np.ndarray:
+    """The pulse envelope of a real growl (0658), as an amplitude modulator of `n` samples: what makes a yowl
+    'growly' is the throat pulsing at 25-40 Hz through it."""
+    g = seg('bsb-0658', 16.75, 18.45)
+    g = D.clean(g, SR, hp_hz=60)
+    env = np.abs(g)
+    k = int(0.004 * SR)
+    env = np.convolve(env, np.ones(k) / k, mode='same')
+    env /= env.mean() + 1e-9
+    rng = np.random.default_rng(seed)
+    start = int(rng.integers(0, max(1, len(env) - n)))
+    e = np.resize(env[start:], n) if len(env) - start < n else env[start:start + n]
+    m = 1 - depth + depth * np.clip(e, 0, 2.2) / 1.1
+    return m.astype(np.float32)
+
+
+def roughen(x: np.ndarray, depth: float, drive: float, grit_db: float, seed: int) -> np.ndarray:
+    y = x * growl_mod(len(x), depth, seed)
+    y = soft_clip(y, drive)
+    if grit_db > -60:
+        g = seg('bsb-0658', 35.5, 37.5)
+        g = D.clean(g, SR, hp_hz=250, lp_hz=3500)
+        g = np.resize(g, len(x))
+        env = D.frame_rms(x, SR, 0.02, 0.005)
+        e = np.interp(np.arange(len(x)) / SR, env[0], env[1])
+        e /= e.max() + 1e-9
+        gr = g / (np.sqrt(np.mean(g ** 2)) + 1e-9) * np.sqrt(np.mean(y ** 2)) * 10 ** (grit_db / 20)
+        y = y + gr * e
+    return y.astype(np.float32)
+
+
+def crossfade_loop(x: np.ndarray, xf: float) -> np.ndarray:
+    """A seamless loop body of len(x) - xf seconds: the head is blended with what follows the end (equal power)."""
+    X = int(xf * SR)
+    L = len(x) - X
+    b = x[:L].copy()
+    th = np.linspace(0, np.pi / 2, X)
+    b[:X] = x[:X] * np.sin(th) + x[L:L + X] * np.cos(th)
+    return b
+
+
+def spit_from(h: np.ndarray, seed: int, length=0.2) -> np.ndarray:
+    """A spit: the loud middle of a real hiss under a hard attack (2 ms) and a fast decay, with a lip 'puh'."""
+    rng = np.random.default_rng(seed)
+    a = int(len(h) * 0.35)
+    y = h[a:a + int(length * SR)].copy()
+    t = np.arange(len(y)) / SR
+    env = np.minimum(1, t / 0.002) * np.exp(-np.maximum(0, t - 0.018) / 0.05)
+    y = y * env
+    n = int(0.008 * SR)
+    puh = rng.standard_normal(n) * np.exp(-np.arange(n) / (0.0018 * SR))
+    S = np.fft.rfft(puh)
+    f = np.fft.rfftfreq(n, 1 / SR)
+    S *= np.exp(-((f - 1400) / 900) ** 2)
+    puh = np.fft.irfft(S, n)
+    puh *= 0.9 * np.abs(y).max() / (np.abs(puh).max() + 1e-9)
+    y[:n] += puh
+    return y.astype(np.float32)
+
+
+# ── the recipe ────────────────────────────────────────────────────────────────
+
+# Cash's yowls (bsb-0903: a big tom groaning at an enemy cat; indoor, ME66): onset, offset (s)
+CASH_YOWLS = [(0.085, 1.495), (2.42, 3.36), (6.69, 7.41), (8.54, 9.165), (10.40, 12.775), (13.625, 15.28), (16.745, 17.61)]
+CASH_F0 = 330.0  # Hz: lower than the recording (~350-415 Hz), and well under Mango
+# Mango's meows (bsb-1889..1902, one studio cat, KM184): onset, offset (s)
+MANGO_MEOWS = [('bsb-1891', 0.185, 1.43), ('bsb-1893', 0.825, 2.06), ('bsb-1898', 0.375, 1.35), ('bsb-1900', 0.305, 1.525),
+               ('bsb-1901', 0.875, 2.01), ('bsb-1901', 4.005, 5.425), ('bsb-1902', 0.51, 1.48), ('bsb-1890', 0.63, 1.965)]
+MANGO_F0 = 520.0
+SYL_LEN = 0.46  # long enough for a syllable chopped by the tell (durMs clamps at 450 ms)
+MANGO_SYL_LEN = 0.40
+
+
+def build_clips() -> list[dict]:
+    clips: list[dict] = []
+
+    def add(cid: str, y: np.ndarray, group: str, **meta):
+        y = D.fade(y, SR, meta.pop('fin', 0.003), meta.pop('fout', 0.012))
+        if meta.pop('norm', True):
+            y = D.normalize_loud(y, SR, meta.pop('target', TARGET_DB))
+        clips.append({'id': cid, 'group': group, 'y': y.astype(np.float32), **meta})
+
+    # Cash: la = the onset of each yowl (the mouth opening: "mrrAA"), wu = its end (closing: "-ooww").
+    noise_0903 = seg('bsb-0903', 18.3, 18.65)
+    for k, (a, b) in enumerate(CASH_YOWLS):
+        y = D.clean(seg('bsb-0903', a - 0.06, b + 0.08), SR, hp_hz=110, gate_db=8, noise_from=noise_0903)
+        f = median_f0(y)
+        y, semis = to_pitch(y, CASH_F0, f)
+        on, off = onset_index(y), offset_index(y)
+        # the la bites: it starts 20 ms before the yowl is within 14 dB of full voice (a chew syllable is
+        # 110-250 ms long, so the slow "mrr" swell of a yowl's first 100 ms would leave it half-voiced)
+        on = max(on, onset_index(y, -14.0) - int(0.02 * SR))
+        n = int(SYL_LEN * SR)
+        la = y[on:on + n]
+        wu = y[max(on, off - n):off + int(0.01 * SR)]
+        meta = {'f0': CASH_F0, 'shift': round(semis, 2), 'src': 'bsb-0903'}
+        add(f'cash.la.{k}', la, 'cash.la', **meta)
+        add(f'cash.wu.{k}', wu, 'cash.wu', fin=0.006, **meta)
+        # hot: the same throat pulsing like a growl through the yowl, driven harder ("rougher")
+        add(f'cash.la.hot.{k}', roughen(la, 0.55, 2.2, -15, 100 + k), 'cash.la.hot', **meta)
+        add(f'cash.wu.hot.{k}', roughen(wu, 0.55, 2.2, -15, 200 + k), 'cash.wu.hot', fin=0.006, **meta)
+
+    # Mango: the studio cat's meows, pitched down to a young tom.
+    for k, (sid, a, b) in enumerate(MANGO_MEOWS):
+        y = D.clean(seg(sid, a - 0.05, b + 0.08), SR, hp_hz=140, gate_db=8)
+        f = median_f0(y)
+        y, semis = to_pitch(y, MANGO_F0, f)
+        on, off = onset_index(y), offset_index(y)
+        on_la = max(on, onset_index(y, -14.0) - int(0.02 * SR))
+        n = int(MANGO_SYL_LEN * SR)
+        meta = {'f0': MANGO_F0, 'shift': round(semis, 2), 'src': sid}
+        add(f'mango.la.{k}', y[on_la:on_la + n], 'mango.la', **meta)
+        add(f'mango.wu.{k}', y[max(on, off - n):off + int(0.01 * SR)], 'mango.wu', fin=0.006, **meta)
+        # hurt: the whole meow squeezed to 0.42 s (WSOLA keeps the pitch) and roughened at the onset: "mrrRAW"
+        if k < 6:
+            whole = y[on:off + int(0.01 * SR)]
+            sq = D.wsola(whole, SR, 0.42 / (len(whole) / SR))
+            r = roughen(sq, 0.6, 2.4, -14, 300 + k)
+            w = np.clip(1 - np.arange(len(sq)) / (0.16 * SR), 0, 1)
+            hurt = r * w + soft_clip(sq, 1.8) * (1 - w)
+            add(f'mango.hurt.{k}', hurt, 'mango.hurt', fout=0.03, **meta)
+
+    # Mango's growl (0658, a studio growl; the "hold to growl"): onsets that bite, and long seamless loops.
+    growls = [(0.0, 2.4), (5.2, 7.6), (16.6, 18.5), (35.4, 37.6), (44.8, 47.2)]
+    noise_0658 = seg('bsb-0658', 26.6, 27.6)
+    for k, (a, b) in enumerate(growls):
+        y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
+        on = onset_index(y, -24)
+        if k < 4:
+            # the press bites: start 10 ms before the growl's 20 ms level is within 8 dB of full voice
+            t20, r20 = D.frame_rms(y[on:on + int(0.6 * SR)], SR, 0.02, 0.002)
+            d20 = 20 * np.log10(r20 + 1e-9)
+            o2 = on + max(0, int(t20[int(np.argmax(d20 >= d20.max() - 8.0))] * SR) - int(0.02 * SR))
+            add(f'mango.growl.on.{k}', y[o2:o2 + int(0.42 * SR)], 'mango.growl.on', fout=0.06)
+        body = y[on + int(0.25 * SR):]
+        body = body[:min(len(body), int(1.9 * SR))]
+        if len(body) > int(1.2 * SR):
+            loop = crossfade_loop(body, 0.22)
+            add(f'mango.growl.loop.{k}', loop, 'mango.growl.loop', fin=0, fout=0, loop=True)
+    # short frustrated growls (bap blocked): a quick swell and cut-off, from the same growls
+    for k, (a, b) in enumerate(growls[:4]):
+        y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
+        on = onset_index(y, -24)
+        g = y[on:on + int(0.55 * SR)]
+        t = np.arange(len(g)) / SR
+        g = g * np.clip(t / 0.03, 0, 1) * np.clip((0.55 - t) / 0.18, 0, 1)
+        add(f'mango.grumble.{k}', g, 'mango.grumble')
+
+    # Cash's grumbles (guard up, the small "mrr" reaction): the big tom's low growl-moan (1887, 1886), lower.
+    for k, (sid, a, b) in enumerate([('bsb-1887', 0.25, 0.85), ('bsb-1887', 1.6, 2.2), ('bsb-1887', 3.0, 3.6), ('bsb-1886', 0.2, 0.8)]):
+        y = D.clean(seg(sid, a, b), SR, hp_hz=60, gate_db=8)
+        y = D.pitch_shift(y, -2)
+        t = np.arange(len(y)) / SR
+        L = len(y) / SR
+        y = y * np.clip(t / 0.025, 0, 1) * np.clip((L - t) / 0.2, 0, 1)
+        add(f'cash.grumble.{k}', y, 'cash.grumble')
+
+    # Hisses (1881-1883: the studio cat; "cat roar" on the site, a hiss by ear and by spectrum) and spits.
+    hisses = [('bsb-1881', 0.0, 1.0), ('bsb-1882', 0.0, 0.88), ('bsb-1883', 0.0, 0.86)]
+    for k, (sid, a, b) in enumerate(hisses):
+        h = D.clean(seg(sid, a, b), SR, hp_hz=300, gate_db=6)
+        on = onset_index(h, -30)
+        h = h[on:]
+        # a hiss is felt from its first instant: start inside the swell, not on its 60 ms ramp
+        st = int(0.05 * SR)
+        hh = h[st:]
+        t = np.arange(len(hh)) / SR
+        L = len(hh) / SR
+        hh = hh * np.clip(t / 0.012, 0, 1) * np.clip((L - t) / 0.12, 0, 1)
+        add(f'hiss.{k}', hh, 'hiss')
+        add(f'spit.{k}', spit_from(h, 400 + k), 'spit', target=-14.0)
+    zh = D.clean(seg('commons-zabuhailo-hiss', 1.25, 2.1), SR, hp_hz=300, gate_db=6)
+    add('spit.3', spit_from(zh, 404), 'spit', target=-14.0)
+
+    # Cash's small reactions: real chirps (1894, 1895) pitched down to Cash; 'mek' squeaks; 'mrr' trills.
+    chirps = [('bsb-1894', 0.02, 0.28), ('bsb-1894', 0.33, 0.55), ('bsb-1894', 1.15, 1.38), ('bsb-1894', 1.45, 1.76)]
+    for k, (sid, a, b) in enumerate(chirps):
+        y = D.clean(seg(sid, a, b), SR, hp_hz=140, gate_db=8)
+        add(f'cash.mrrp.{k}', D.pitch_shift(y, -5), 'cash.mrrp', fout=0.02)
+        add(f'mango.mrrp.{k}', D.pitch_shift(y, -2), 'mango.mrrp', fout=0.02)
+    for k, (sid, a, b, sh) in enumerate([('bsb-1902', 0.25, 0.44, -6), ('bsb-1894', 1.15, 1.3, -4), ('bsb-1901', 6.97, 7.13, -3)]):
+        y = D.clean(seg(sid, a, b), SR, hp_hz=140, gate_db=8)
+        add(f'cash.mek.{k}', D.pitch_shift(y, sh), 'cash.mek', fout=0.015)
+    for k, (sid, a, b) in enumerate([('bsb-1890', 0.02, 0.6), ('bsb-1893', 0.12, 0.75), ('bsb-1896', 0.05, 0.6), ('bsb-1901', 6.55, 7.15)]):
+        y = D.clean(seg(sid, a, b), SR, hp_hz=120, gate_db=8)
+        add(f'cash.mrr.{k}', D.pitch_shift(y, -5), 'cash.mrr', fout=0.05)
+
+    # Cash's big reaction (the finisher, the KO launch): the squall of the night fight (0817), a real
+    # yowl breaking into the fight scream.
+    noise_0817 = seg('bsb-0817', 6.0, 8.5)
+    for k, (a, b) in enumerate([(0.62, 1.22), (1.22, 1.8), (1.86, 2.44), (2.78, 3.38)]):
+        y = D.clean(seg('bsb-0817', a, b), SR, hp_hz=150, gate_db=6, noise_from=noise_0817)
+        add(f'cash.squall.{k}', y, 'cash.squall', fin=0.004, fout=0.06)
+
+    # The crowd: chirps, trills and mews of several cats (the studio cat's short calls, a Siamese, two
+    # pleading house cats), each spectator a different voice.
+    crowd = [('bsb-1902', 5.2, 5.5), ('bsb-1902', 6.8, 7.03), ('bsb-1902', 9.92, 10.18), ('bsb-1902', 8.12, 8.32),
+             ('bsb-1889', 0.0, 0.42), ('bsb-1895', 0.0, 0.86), ('commons-siamese-meow', 0.0, 1.05),
+             ('commons-pleading-meow', 0.25, 1.65), ('commons-notrip', 0.4, 1.45), ('commons-notrip', 2.55, 3.55)]
+    for k, (sid, a, b) in enumerate(crowd):
+        y = D.clean(seg(sid, a, b), SR, hp_hz=150, gate_db=8)
+        on, off = onset_index(y, -30), offset_index(y, -34)
+        y = y[on:off]
+        if len(y) / SR > 0.7:
+            y = D.wsola(y, SR, 0.62 / (len(y) / SR))
+        add(f'crowd.{k}', y, 'crowd', fout=0.04)
+
+    # Purrs (0436: an 8-month-old tom, studio, dry): a seamless loop for the sleeper, a swell for the gloat.
+    p = D.clean(seg('bsb-0436', 0.2, 10.0), SR, hp_hz=35, lp_hz=9000, gate_db=6)
+    add('purr.loop.0', crossfade_loop(p[int(0.3 * SR):int(4.1 * SR)], 0.3), 'purr.loop', fin=0, fout=0, loop=True, target=-18.0)
+    for k, (a, b) in enumerate([(4.4, 6.0), (6.2, 7.8)]):
+        y = p[int(a * SR):int(b * SR)]
+        t = np.arange(len(y)) / SR
+        L = len(y) / SR
+        y = y * np.clip(t / 0.25, 0, 1) * np.clip((L - t) / 0.5, 0, 1)
+        add(f'purr.{k}', y, 'purr', target=-18.0)
+    return clips
+
+
+# ── sprite + manifest ─────────────────────────────────────────────────────────
+
+def assemble(clips: list[dict]) -> tuple[np.ndarray, list[dict]]:
+    parts = [np.zeros(int(HEAD * SR), np.float32)]
+    m = D.marker(SR)
+    parts[0][int(MARKER_AT * SR):int(MARKER_AT * SR) + len(m)] = m
+    pos = len(parts[0])
+    out = []
+    for c in clips:
+        body = c['y']
+        y, lead = body, 0
+        if c.get('loop'):
+            # A loop body is written between guards: its own tail before it and its own head after it, so the
+            # codec's smearing at the edges falls in the guards, and a loop window a few samples off (decoder
+            # delay measured to a fraction of a sample, resampling) still joins seamlessly.
+            lead = int(LOOP_GUARD * SR)
+            y = D.fade(np.concatenate([body[-lead:], body, body[:lead]]), SR, 0.004, 0.004)
+        out.append({'id': c['id'], 'group': c['group'], 'start': (pos + lead) / SR, 'dur': len(body) / SR,
+                    'peakDb': float(20 * np.log10(np.abs(body).max() + 1e-9)), 'loudDb': D.loudest_rms_db(body, SR),
+                    **({'f0': c['f0']} if 'f0' in c else {}), **({'loop': True} if c.get('loop') else {}), 'src': c.get('src')})
+        g = np.zeros(int(GAP * SR), np.float32)
+        parts += [y, g]
+        pos += len(y) + len(g)
+    return np.concatenate(parts), out
+
+
+def encode(x: np.ndarray, path: str, kbps: int) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'libmp3lame',
+                    '-b:a', f'{kbps}k', '-ar', str(SR), '-ac', '1', '-map_metadata', '-1', '-id3v2_version', '0', '-write_xing', '1', path],
+                   input=x.astype('<f4').tobytes(), check=True)
+
+
+def write_manifest(entries: list[dict], file: str, total: float, kbps: int) -> None:
+    groups: dict[str, list[int]] = {}
+    for i, e in enumerate(entries):
+        groups.setdefault(e['group'], []).append(i)
+    lines = [
+        '// GENERATED by assets-src/audio/build.py from real recordings (see assets-src/audio/SOURCES.md). Do not edit.',
+        '// The voice bank: one MP3 sprite and where each clip sits in it. Times are seconds from the start of the sprite',
+        '// as encoded; the decoder\'s delay is measured from the sync pulse at `marker.at` (src/audio/samples.ts).',
+        'export interface BankClip {',
+        '  readonly id: string',
+        '  /** Start (s) in the sprite as encoded. */',
+        '  readonly start: number',
+        '  readonly dur: number',
+        '  /** Median pitch after processing (Hz), for pitched groups. */',
+        '  readonly f0?: number',
+        '  /** Seamless loop body: loop the whole clip. */',
+        '  readonly loop?: boolean',
+        '  readonly loudDb: number',
+        '}',
+        '',
+        'export const BANK = {',
+        f"  file: '{file}',",
+        f'  sampleRate: {SR},',
+        f'  kbps: {kbps},',
+        f'  seconds: {total:.3f},',
+        '  /** The sync pulse: a Hann-windowed 2.4 kHz tone, 1.6 ms long, peak 0.5, at `at` seconds. */',
+        f'  marker: {{ at: {MARKER_AT}, hz: 2400, ms: 1.6 }},',
+        '  clips: [',
+    ]
+    for e in entries:
+        extra = (f", f0: {e['f0']:.0f}" if 'f0' in e else '') + (', loop: true' if e.get('loop') else '')
+        lines.append(f"    {{ id: '{e['id']}', start: {e['start']:.5f}, dur: {e['dur']:.5f}, loudDb: {e['loudDb']:.1f}{extra} }},")
+    lines.append('  ] as readonly BankClip[],')
+    lines.append('  /** Clip indices by group. */')
+    lines.append('  groups: {')
+    for g, idx in groups.items():
+        lines.append(f"    '{g}': [{', '.join(str(i) for i in idx)}],")
+    lines.append('  } as Readonly<Record<string, readonly number[]>>,')
+    lines.append('} as const')
+    os.makedirs(os.path.dirname(OUT_TS), exist_ok=True)
+    with open(OUT_TS, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('\n'.join(lines) + '\n')
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--preview', action='store_true')
+    ap.add_argument('--kbps', type=int, default=80)
+    a = ap.parse_args()
+    clips = build_clips()
+    sprite, entries = assemble(clips)
+    encode(sprite, OUT_MP3, a.kbps)
+    total = len(sprite) / SR
+    write_manifest(entries, os.path.basename(OUT_MP3), total, a.kbps)
+    if a.preview:
+        os.makedirs(PREVIEW_DIR, exist_ok=True)
+        for c in clips:
+            D.write_wav(os.path.join(PREVIEW_DIR, c['id'] + '.wav'), c['y'])
+        D.write_wav(os.path.join(PREVIEW_DIR, '_sprite.wav'), sprite)
+        json.dump([{k: v for k, v in e.items()} for e in entries], open(os.path.join(PREVIEW_DIR, '_entries.json'), 'w'), indent=1)
+    size = os.path.getsize(OUT_MP3)
+    by = {}
+    for e in entries:
+        by.setdefault(e['group'], [0, 0.0])
+        by[e['group']][0] += 1
+        by[e['group']][1] += e['dur']
+    print(f'{len(entries)} clips, {total:.1f} s, {size / 1024:.0f} KiB at {a.kbps} kbps -> {os.path.relpath(OUT_MP3, ROOT)}')
+    for g, (n, s) in by.items():
+        print(f'  {g:20} {n:2d} clips {s:5.2f} s')
+
+
+if __name__ == '__main__':
+    main()

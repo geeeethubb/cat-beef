@@ -1,6 +1,7 @@
 // Shared DSP helpers for the Cat Beef synths. Every function takes a BaseAudioContext, so a cue renders
 // the same way into the live AudioContext and into an OfflineAudioContext (tests, WAV export).
-// No samples anywhere: noise, curves and transients are computed here from seeded generators.
+// Noise, curves and transients are computed here from seeded generators; the recorded cat voices come
+// from the sample bank (samples.ts) and play through Graph.region / Graph.loopRegion.
 
 export type Rng = () => number
 /** Keyframes `[time (s, relative to the voice start), value]`. */
@@ -281,6 +282,32 @@ export class Graph {
     s.buffer = buf
     s.playbackRate.value = rate
     s.start(t0)
+    this.sources.push(s)
+    return s
+  }
+
+  /**
+   * Part of a buffer (a clip of the sample sprite): `len` seconds of buffer content from `offset`,
+   * started at `t0`. `len` counts content, not time: at rate 2 it plays in half as long.
+   */
+  region(buf: AudioBuffer, t0: number, offset: number, len: number, rate = 1): AudioBufferSourceNode {
+    const s = this.ctx.createBufferSource()
+    s.buffer = buf
+    s.playbackRate.value = rate
+    s.start(t0, Math.max(0, offset), Math.max(0, len))
+    this.sources.push(s)
+    return s
+  }
+
+  /** A seamless loop over [loopStart, loopStart + loopLen) of a buffer, from `t0` until stopped. */
+  loopRegion(buf: AudioBuffer, t0: number, loopStart: number, loopLen: number, rate = 1, startAt = loopStart): AudioBufferSourceNode {
+    const s = this.ctx.createBufferSource()
+    s.buffer = buf
+    s.loop = true
+    s.loopStart = loopStart
+    s.loopEnd = loopStart + loopLen
+    s.playbackRate.value = rate
+    s.start(t0, Math.max(0, startAt))
     this.sources.push(s)
     return s
   }

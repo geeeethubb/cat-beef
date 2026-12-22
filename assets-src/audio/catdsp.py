@@ -1,0 +1,287 @@
+"""DSP helpers for the Cat Beef voice bank (numpy only; no scipy).
+
+Everything here runs offline in the asset build (build.py): reading the licensed recordings, light
+clean-up, pitch tracking, time stretching (WSOLA), band-limited pitch shifting, loudness measurement and
+the sprite with its sync marker. The game never runs this code; it plays the encoded sprite.
+"""
+from __future__ import annotations
+
+import struct
+import wave
+
+import numpy as np
+
+SR = 44100
+
+
+# ── I/O ───────────────────────────────────────────────────────────────────────
+
+def read_wav(path: str) -> tuple[np.ndarray, int]:
+    """Mono float32 in [-1, 1] and the sample rate (16/24/32-bit PCM)."""
+    with wave.open(path, 'rb') as w:
+        sr, n, ch, sw = w.getframerate(), w.getnframes(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(n)
+    if sw == 2:
+        x = np.frombuffer(raw, dtype='<i2').astype(np.float32) / 32768.0
+    elif sw == 3:
+        b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3)
+        v = (b[:, 0].astype(np.int32) | (b[:, 1].astype(np.int32) << 8) | (b[:, 2].astype(np.int32) << 16))
+        v = np.where(v >= 1 << 23, v - (1 << 24), v)
+        x = v.astype(np.float32) / float(1 << 23)
+    elif sw == 4:
+        x = np.frombuffer(raw, dtype='<i4').astype(np.float32) / 2147483648.0
+    else:
+        raise ValueError(f'unsupported sample width {sw}')
+    return x.reshape(-1, ch).mean(axis=1).astype(np.float32), sr
+
+
+def write_wav(path: str, x: np.ndarray, sr: int = SR) -> None:
+    """16-bit mono PCM with TPDF dither."""
+    rng = np.random.default_rng(1)
+    d = (rng.random(len(x)) - rng.random(len(x))) / 32768.0
+    v = np.clip(np.round((np.asarray(x, dtype=np.float64) + d) * 32767.0), -32768, 32767).astype('<i2')
+    with wave.open(path, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(v.tobytes())
+
+
+# ── resampling ────────────────────────────────────────────────────────────────
+
+def resample_fft(x: np.ndarray, n_out: int) -> np.ndarray:
+    """Band-limited resampling of a whole clip to `n_out` samples (zero-padded FFT, edges padded)."""
+    n = len(x)
+    if n_out == n:
+        return x.astype(np.float32).copy()
+    pad = 2048
+    xp = np.concatenate([np.zeros(pad, np.float32), x.astype(np.float32), np.zeros(pad, np.float32)])
+    N = len(xp)
+    M = int(round(N * n_out / n))
+    X = np.fft.rfft(xp)
+    Y = np.zeros(M // 2 + 1, dtype=np.complex128)
+    k = min(len(X), len(Y))
+    Y[:k] = X[:k]
+    # gentle roll-off over the top 6 % of the kept band (no brick-wall ringing)
+    ro = max(8, k // 16)
+    Y[k - ro:k] *= 0.5 * (1 + np.cos(np.linspace(0, np.pi, ro)))
+    y = np.fft.irfft(Y, M) * (M / N)
+    p2 = int(round(pad * n_out / n))
+    return y[p2:p2 + n_out].astype(np.float32)
+
+
+def to_rate(x: np.ndarray, sr_in: int, sr_out: int = SR) -> np.ndarray:
+    if sr_in == sr_out:
+        return x.astype(np.float32)
+    return resample_fft(x, int(round(len(x) * sr_out / sr_in)))
+
+
+def pitch_shift(x: np.ndarray, semis: float) -> np.ndarray:
+    """Varispeed pitch shift (pitch and formants move together, length changes by 1/ratio)."""
+    r = 2 ** (semis / 12)
+    return resample_fft(x, max(1, int(round(len(x) / r))))
+
+
+# ── STFT helpers ──────────────────────────────────────────────────────────────
+
+def stft(x: np.ndarray, n: int = 1024, hop: int = 256) -> np.ndarray:
+    w = np.hanning(n).astype(np.float32)
+    xp = np.concatenate([np.zeros(n, np.float32), x, np.zeros(n, np.float32)])
+    frames = 1 + (len(xp) - n) // hop
+    idx = np.arange(n)[None, :] + hop * np.arange(frames)[:, None]
+    return np.fft.rfft(xp[idx] * w, axis=1)
+
+
+def istft(S: np.ndarray, length: int, n: int = 1024, hop: int = 256) -> np.ndarray:
+    w = np.hanning(n).astype(np.float32)
+    frames = S.shape[0]
+    out = np.zeros(n + hop * (frames - 1), np.float64)
+    norm = np.zeros_like(out)
+    y = np.fft.irfft(S, n, axis=1)
+    for i in range(frames):
+        out[i * hop:i * hop + n] += y[i] * w
+        norm[i * hop:i * hop + n] += w * w
+    out /= np.maximum(norm, 1e-6)
+    return out[n:n + length].astype(np.float32)
+
+
+def clean(x: np.ndarray, sr: int, hp_hz: float = 90.0, lp_hz: float = 14000.0, gate_db: float = 10.0,
+          floor_db: float = -14.0, noise_from: np.ndarray | None = None) -> np.ndarray:
+    """Light clean-up: high-pass, low-pass and a soft spectral gate.
+
+    The noise profile is the 20th-percentile magnitude per bin over the clip (or over `noise_from`, a
+    stretch of room tone). Bins under the profile + `gate_db` are attenuated towards `floor_db` with a
+    smooth mask, so breath and hiss in the voice survive (no musical noise from a hard gate).
+    """
+    n, hop = 1024, 256
+    S = stft(x, n, hop)
+    f = np.fft.rfftfreq(n, 1 / sr)
+    band = np.ones_like(f)
+    band[f < hp_hz] = (f[f < hp_hz] / hp_hz) ** 4
+    band[f > lp_hz] = np.exp(-((f[f > lp_hz] - lp_hz) / 2000.0) ** 2)
+    mag = np.abs(S)
+    ref = np.abs(stft(noise_from, n, hop)) if noise_from is not None and len(noise_from) > n * 4 else mag
+    prof = np.percentile(ref, 20, axis=0)
+    thr = prof * 10 ** (gate_db / 20)
+    floor = 10 ** (floor_db / 20)
+    m = np.clip((mag - prof) / np.maximum(thr - prof, 1e-9), 0, 1)
+    # smooth the mask over time and frequency (3x3) to avoid warbling
+    mp = np.pad(m, 1, mode='edge')
+    m = sum(mp[1 + dy:mp.shape[0] - 1 + dy, 1 + dx:mp.shape[1] - 1 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)) / 9
+    gain = floor + (1 - floor) * m
+    return istft(S * gain * band[None, :], len(x), n, hop)
+
+
+# ── analysis ──────────────────────────────────────────────────────────────────
+
+def frame_rms(x: np.ndarray, sr: int, win: float = 0.02, hop: float = 0.005) -> tuple[np.ndarray, np.ndarray]:
+    w, h = int(sr * win), int(sr * hop)
+    frames = max(1, 1 + (len(x) - w) // h)
+    idx = np.arange(w)[None, :] + h * np.arange(frames)[:, None]
+    xx = np.pad(x, (0, max(0, idx.max() + 1 - len(x))))
+    r = np.sqrt(np.mean(xx[idx] ** 2, axis=1) + 1e-12)
+    t = (np.arange(frames) * h + w / 2) / sr
+    return t, r
+
+
+def yin(x: np.ndarray, sr: int, fmin: float = 90.0, fmax: float = 1400.0, win: float = 0.04, hop: float = 0.005,
+        thresh: float = 0.15) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """YIN pitch track. Returns times, f0 (Hz, NaN when unvoiced) and the aperiodicity (0 = periodic)."""
+    w, h = int(sr * win), int(sr * hop)
+    tmin, tmax = int(sr / fmax), min(w - 2, int(sr / fmin))
+    frames = max(1, 1 + (len(x) - 2 * w) // h)
+    ts, f0, ap = np.zeros(frames), np.full(frames, np.nan), np.ones(frames)
+    nfft = 1
+    while nfft < 2 * w:
+        nfft *= 2
+    for i in range(frames):
+        a = x[i * h:i * h + 2 * w].astype(np.float64)
+        if len(a) < 2 * w:
+            break
+        seg = a[:w]
+        # difference function via autocorrelation (FFT)
+        A = np.fft.rfft(a, nfft)
+        Bf = np.fft.rfft(seg[::-1], nfft)
+        corr = np.fft.irfft(A * Bf, nfft)[w - 1:w - 1 + w]
+        e0 = np.sum(seg ** 2)
+        cs = np.concatenate([[0], np.cumsum(a ** 2)])
+        etau = cs[np.arange(w) + w] - cs[np.arange(w)]
+        d = e0 + etau - 2 * corr
+        d[0] = 0
+        cm = np.cumsum(d[1:])
+        dn = np.ones(w)
+        dn[1:] = d[1:] * np.arange(1, w) / np.maximum(cm, 1e-12)
+        ts[i] = (i * h + w / 2) / sr
+        seg_d = dn[tmin:tmax]
+        below = np.where(seg_d < thresh)[0]
+        if len(below):
+            k = below[0]
+            while k + 1 < len(seg_d) and seg_d[k + 1] < seg_d[k]:
+                k += 1
+        else:
+            k = int(np.argmin(seg_d))
+        tau = k + tmin
+        ap[i] = dn[tau]
+        if ap[i] < 0.35 and 1 <= tau < w - 1:
+            # parabolic interpolation
+            y0, y1, y2 = dn[tau - 1], dn[tau], dn[tau + 1]
+            den = y0 - 2 * y1 + y2
+            frac = 0.5 * (y0 - y2) / den if abs(den) > 1e-12 else 0
+            f0[i] = sr / (tau + frac)
+    return ts, f0, ap
+
+
+def loudest_rms_db(x: np.ndarray, sr: int, win: float = 0.1) -> float:
+    w = max(1, int(sr * win))
+    if len(x) <= w:
+        return 20 * np.log10(np.sqrt(np.mean(x ** 2)) + 1e-12)
+    c = np.concatenate([[0], np.cumsum(x.astype(np.float64) ** 2)])
+    ms = (c[w:] - c[:-w]) / w
+    return float(10 * np.log10(ms.max() + 1e-12))
+
+
+def phone_weight(x: np.ndarray, sr: int, hz: float = 350.0) -> np.ndarray:
+    """The game's phone figure: 2nd-order high-pass (FFT magnitude response of an RBJ HP at Q 0.707)."""
+    X = np.fft.rfft(x)
+    f = np.fft.rfftfreq(len(x), 1 / sr)
+    r = (f / hz) ** 2
+    H = r / np.sqrt((1 - r) ** 2 + 2 * r)  # |H| of a Butterworth 2nd-order HP
+    return np.fft.irfft(X * H, len(x)).astype(np.float32)
+
+
+# ── editing ───────────────────────────────────────────────────────────────────
+
+def fade(x: np.ndarray, sr: int, fin: float = 0.004, fout: float = 0.012) -> np.ndarray:
+    y = x.astype(np.float32).copy()
+    a, b = int(sr * fin), int(sr * fout)
+    if a:
+        y[:a] *= np.sin(np.linspace(0, np.pi / 2, a)) ** 2
+    if b:
+        y[-b:] *= np.cos(np.linspace(0, np.pi / 2, b)) ** 2
+    return y
+
+
+def wsola(x: np.ndarray, sr: int, ratio: float, win: float = 0.03, tol: float = 0.012) -> np.ndarray:
+    """Waveform-similarity overlap-add time stretch: output length ~ len(x) * ratio, pitch kept."""
+    if abs(ratio - 1) < 1e-3:
+        return x.astype(np.float32).copy()
+    n = int(sr * win)
+    n -= n % 2
+    hs = n // 2
+    ha = hs / ratio
+    dt = int(sr * tol)
+    w = np.hanning(n).astype(np.float64)
+    out_len = int(len(x) * ratio) + n
+    y = np.zeros(out_len + n)
+    norm = np.zeros_like(y)
+    xp = np.concatenate([np.zeros(n + dt), x.astype(np.float64), np.zeros(n + dt + n)])
+    off = n + dt
+    prev = 0  # input position (in xp) of the previous frame
+    k = 0
+    while True:
+        pos_out = k * hs
+        if pos_out >= out_len:
+            break
+        nominal = int(round(off + k * ha))
+        if k == 0:
+            best = nominal
+        else:
+            # natural continuation of the previous frame
+            ref = xp[prev + hs:prev + hs + n]
+            lo, hi = max(0, nominal - dt), nominal + dt
+            seg = xp[lo:hi + n]
+            if len(seg) < n + 1 or np.dot(ref, ref) < 1e-12:
+                best = nominal
+            else:
+                c = np.correlate(seg, ref, mode='valid')
+                best = lo + int(np.argmax(c))
+        frame = xp[best:best + n]
+        if len(frame) < n:
+            break
+        y[pos_out:pos_out + n] += frame * w
+        norm[pos_out:pos_out + n] += w
+        prev = best
+        k += 1
+    y = y / np.maximum(norm, 1e-3)
+    return y[:int(len(x) * ratio)].astype(np.float32)
+
+
+def normalize_loud(x: np.ndarray, sr: int, target_db: float, peak_db: float = -1.0, win: float = 0.1) -> np.ndarray:
+    """Scale so the loudest `win` RMS sits at `target_db`, capped so the peak stays under `peak_db`."""
+    cur = loudest_rms_db(x, sr, win)
+    g = 10 ** ((target_db - cur) / 20)
+    pk = np.abs(x).max() * g
+    lim = 10 ** (peak_db / 20)
+    if pk > lim:
+        g *= lim / pk
+    return (x * g).astype(np.float32)
+
+
+# ── sprite ────────────────────────────────────────────────────────────────────
+
+def marker(sr: int = SR) -> np.ndarray:
+    """The sync pulse at the head of every sprite: 1.6 ms of a Hann-windowed 2.4 kHz tone. The game finds it
+    by cross-correlation after decoding, which cancels any encoder or decoder delay (MP3 priming)."""
+    n = int(sr * 0.0016)
+    t = np.arange(n) / sr
+    return (0.5 * np.hanning(n) * np.sin(2 * np.pi * 2400 * t)).astype(np.float32)

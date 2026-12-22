@@ -1,6 +1,9 @@
 // LAWULAWU — Cash's yowl-chew, the signature sound of the game, plus Mango's rounder taunt.
 //
-// One call = one syllable. "la" opens from a lateral onset (F1 low, F2 mid, quiet) into a wide /a/
+// One call = one syllable. With the sample bank decoded (../samples.ts) the syllable is a real yowl
+// (synth/sampled.ts: the la is a yowl's rising onset, the wu its falling end, pitched per cat); this
+// file adds the gum smack and is the synthesized fallback while the bank loads or if it cannot.
+// The synthesized voice: "la" opens from a lateral onset (F1 low, F2 mid, quiet) into a wide /a/
 // with a rising pitch; "wu" starts lip-rounded (F1/F2 low, lowpassed) and opens a little into /u/
 // while the pitch falls, like the tail of a meow. As the jaw closes, a wet gum smack lands: a light
 // tongue "tk" after "la", a fuller lip "pop" after "wu". Intensity raises level, pitch, brightness,
@@ -8,6 +11,7 @@
 // `cut` is the tell: the syllable holds its vowel and is chopped (5 ms) with no smack — silence.
 import { clamp, dbToGain, rand, st, type Pts } from '../dsp.ts'
 import { SMACK_VARIANTS, smackBuffer, type SmackKind } from './procedural.ts'
+import { sampledSyllable } from './sampled.ts'
 import type { CommonParams, Synth, SynthCtx } from './types.ts'
 import { semisToHz, voice, type VoiceSpec } from './voice.ts'
 
@@ -145,6 +149,8 @@ export function playSmack(s: SynthCtx, at: number, kind: SmackKind, gain: number
 }
 
 interface Who {
+  /** Whose recorded voice (synth/sampled.ts LAWU_VOICES). */
+  name: 'cash' | 'mango'
   base: number
   pitchPerIntensity: number
   natural: (syl: Syllable, i: number) => number
@@ -164,6 +170,7 @@ interface Who {
 }
 
 const CASH: Who = {
+  name: 'cash',
   base: 468,
   pitchPerIntensity: 2.6,
   natural: (syl, i) => (syl === 'la' ? 0.175 : 0.165) + 0.03 * i,
@@ -182,6 +189,7 @@ const CASH: Who = {
 }
 
 const MANGO: Who = {
+  name: 'mango',
   base: 335,
   pitchPerIntensity: 1.5,
   natural: (syl, i) => (syl === 'la' ? 0.19 : 0.2) + 0.03 * i,
@@ -205,6 +213,14 @@ function syllable(who: Who, s: SynthCtx, p: Readonly<LawuParams>): ReturnType<Sy
   const natural = who.natural(syl, i)
   const d = clamp((p.durMs ?? natural * 1000) / 1000, 0.06, 0.45)
   const cut = p.cut ?? false
+  const smackOf = (at: number, end: number, pan: number): number => {
+    if (cut || !(p.smack ?? who.smack)) return end
+    const kind: SmackKind = syl === 'la' ? 'tk' : 'pop'
+    const gain = (0.22 + 0.4 * i) * (kind === 'pop' ? 1 : 0.72)
+    return Math.max(end, playSmack(s, at - 0.002, kind, gain, pan))
+  }
+  const rec = sampledSyllable(who.name, s, p, natural)
+  if (rec) return { end: smackOf(rec.close, rec.end, p.pan ?? who.pan), cut: 0.008 }
   // Cut syllables keep their natural opening and hold the vowel until the chop.
   const L = cut ? Math.min(d, natural) : d
   const fv1 = 1 + (s.rng() * 2 - 1) * 0.04
@@ -240,13 +256,7 @@ function syllable(who: Who, s: SynthCtx, p: Readonly<LawuParams>): ReturnType<Sy
     nasal: who.nasal,
     pan,
   }
-  let end = voice(s.g, s.out, s.t, spec, s.rng)
-  if (!cut && (p.smack ?? who.smack)) {
-    const kind: SmackKind = syl === 'la' ? 'tk' : 'pop'
-    const gain = (0.22 + 0.4 * i) * (kind === 'pop' ? 1 : 0.72)
-    end = Math.max(end, playSmack(s, s.t + d - 0.002, kind, gain, pan))
-  }
-  return { end, cut: 0.008 }
+  return { end: smackOf(s.t + d, voice(s.g, s.out, s.t, spec, s.rng), pan), cut: 0.008 }
 }
 
 /** Cash's la-wu syllable (one call per syllable; see pattern.ts for the chew rhythm). */

@@ -4,9 +4,13 @@ import { createAudio } from '../src/audio/engine.ts'
 import { CUES, CUE_NAMES, type CueName, type CueParamMap } from '../src/audio/cues.ts'
 import { scheduleChewDemo, scheduleExchangeDemo, scheduleTauntDemo, type DemoTimeline } from '../src/audio/demo.ts'
 import { bytesToBase64, encodeWav, renderCue as renderCueOffline, renderScript, type Rendered } from '../src/audio/offline.ts'
+import { loadSamples, samplesInfo, setSamplesBase, setSamplesEnabled } from '../src/audio/samples.ts'
 import type { AudioEngine, VoiceHandle } from '../src/audio/engine.ts'
 
+// the lab page sits in lab/: the sprite is one level up (public/assets/audio, served at /assets/audio/)
+setSamplesBase(new URL('../assets/audio/', location.href).href)
 const engine = createAudio()
+engine.prewarm()
 const simNow = (): number => performance.now()
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id)
@@ -80,6 +84,14 @@ const JOBS: Job[] = [
   { file: 'uiTap', cue: 'uiTap' },
   { file: 'rematchWhoosh', cue: 'rematchWhoosh' },
   { file: 'ringOpen', cue: 'ringOpen' },
+  { file: 'catHiss', cue: 'catHiss', params: { who: 'cash' } },
+  { file: 'catSpit', cue: 'catSpit', params: { who: 'cash' } },
+  { file: 'catSpit-mango', cue: 'catSpit', params: { who: 'mango' } },
+  { file: 'catGrumble', cue: 'catGrumble', params: { who: 'mango' } },
+  { file: 'catGrumble-cash', cue: 'catGrumble', params: { who: 'cash' } },
+  { file: 'catPurr', cue: 'catPurr', params: { who: 'mango' } },
+  { file: 'catStartle', cue: 'catStartle', params: { who: 'mango' } },
+  { file: 'catStartle-cash', cue: 'catStartle', params: { who: 'cash' } },
 ]
 
 export interface RenderResult {
@@ -209,6 +221,8 @@ $('demoWav').addEventListener('click', async () => {
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 5000)
 })
+const realEl = document.getElementById('real') as HTMLInputElement | null
+realEl?.addEventListener('change', () => setSamplesEnabled(realEl.checked))
 muteEl.addEventListener('change', () => {
   ensure()
   engine.setMuted(muteEl.checked)
@@ -303,7 +317,9 @@ function drawSpectrogram(): void {
 function frame(): void {
   engine.syncClock(simNow())
   const i = engine.info()
-  stateEl.textContent = `${i.state} · ${i.sampleRate || '—'} Hz · voices ${i.voices}${i.muted ? ' · muted' : ''}`
+  const b = i.samples
+  const bank = b.state === 'ready' ? `cats ${Math.round(b.totalMs)} ms` : `cats ${b.state}`
+  stateEl.textContent = `${i.state} · ${i.sampleRate || '—'} Hz · voices ${i.voices}${i.muted ? ' · muted' : ''} · ${bank}`
   stateEl.classList.toggle('on', i.state === 'running')
   if (i.state === 'running') drawSpectrogram()
   refreshHeld()
@@ -321,5 +337,7 @@ const lab = {
   renderJob,
   engine,
   info: () => engine.info(),
+  /** The recorded voices: wait for them, read their state, or switch them off for an A/B render. */
+  samples: { load: () => loadSamples().then(() => samplesInfo()), info: samplesInfo, enable: setSamplesEnabled },
 }
 Object.assign(window, { __lab: lab })

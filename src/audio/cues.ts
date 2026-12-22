@@ -2,7 +2,7 @@
 // This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
 import type { Bus } from './mix.ts'
 import { charged, boxCrash, collarTick, duckSwish, finisherSlap, finisherWhiff, finisherWindup, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
-import { cashReact, growl, mangoHurt, sleeperSnore, spectatorOoh, type GrowlParams, type ReactParams } from './synth/creatures.ts'
+import { cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
 import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
 import { loseSting, winSting } from './synth/music.ts'
 import type { CommonParams, Synth } from './synth/types.ts'
@@ -35,6 +35,12 @@ export interface CueParamMap {
   uiTap: CommonParams
   rematchWhoosh: CommonParams
   ringOpen: CommonParams
+  // real cat sounds layered on contacts and on the combat cues (layers.ts)
+  catHiss: CatParams
+  catSpit: CatParams
+  catGrumble: CatParams
+  catPurr: CatParams
+  catStartle: CatParams
   // Hold to growl, release to bap (GAME.md rule 1): new cue names on existing synths (mapping below).
   growlHold: CommonParams
   bapSwing: PanParams
@@ -113,6 +119,15 @@ export const CUES: Registry = {
   uiTap: { synth: uiTap, bus: 'ui', gainDb: -10, cooldownMs: 30, maxVoices: 2, pitchVar: 0.5, held: false, renderMs: 100 },
   rematchWhoosh: { synth: rematchWhoosh, bus: 'ui', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 580 },
   ringOpen: { synth: ringOpen, bus: 'sfx', gainDb: -6, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 520 },
+  // Real cat sounds (sample bank; synth/creatures.ts has the fallbacks). layers.ts puts them on the contacts:
+  // Cash spits as his strike lands or whiffs and hisses on his cheap shot, Mango spits on his bap and the
+  // finisher and grumbles when the bap is blocked, Cash grumbles behind his guard, both startle at the
+  // car alarm, Mango purrs over the win.
+  catHiss: { synth: catHiss, bus: 'voice', gainDb: 0, cooldownMs: 250, maxVoices: 1, pitchVar: 0.6, held: false, renderMs: 900 },
+  catSpit: { synth: catSpit, bus: 'voice', gainDb: 0, cooldownMs: 120, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 260 },
+  catGrumble: { synth: catGrumble, bus: 'voice', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.4, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 700 },
+  catPurr: { synth: catPurr, bus: 'voice', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1700 },
+  catStartle: { synth: catStartle, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 450 },
   // The bap. growlHold is the windup's rise, ping and shimmer under the open RELEASE TO BAP bar: the ping lands
   // 300 ms after the bar opens, inside the gold zone (280-460 ms), and the director stops it at the zone's end, so
   // silence means too late. The tell chokes it with the growl. Levels are first guesses, not yet rendered or heard.

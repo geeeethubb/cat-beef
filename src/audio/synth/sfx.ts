@@ -61,10 +61,12 @@ function band(
 }
 
 /** Cash's paw whiffing past Mango's head (right to left). */
-export const swipeWhoosh: Synth<PanParams> = (s) => {
+export const swipeWhoosh: Synth<PanParams> = (s, p) => {
   const k = st(s.semis)
   const d = 0.3
-  const out = panSweep(s, [[0, 0.45], [d, -0.45]])
+  // `pan` is the side the paw swings from (default Cash's, on the right); it sweeps to the other side
+  const from = p.pan ?? 0.45
+  const out = panSweep(s, [[0, from], [d, -from]])
   band(s, out, 'pink', 'bandpass', 1.4, [[0, 380 * k], [0.14, 1500 * k], [d, 520 * k]], [[0, 0], [0.13, 0.9], [0.2, 0.35], [d, 0]])
   band(s, out, 'brown', 'lowpass', 0.7, [[0, 420], [d, 380]], [[0, 0], [0.12, 0.6], [0.22, 0.2], [d, 0]])
   return { end: s.t + d + 0.06 }

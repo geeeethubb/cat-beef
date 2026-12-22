@@ -1,5 +1,8 @@
 // Cat Beef audio engine: one AudioContext, sim-time scheduling, voices with cooldowns and limits,
-// a duckable world bus and a master limiter. All sounds are synthesized (see synth/); no samples.
+// a duckable world bus and a master limiter. The cats' voices are real recordings (samples.ts: one
+// sprite fetched and decoded in the background from the title screen); everything else, and every
+// voice until the recordings are decoded, is synthesized (synth/). Cue names resolve through
+// layers.ts: companion cat sounds on contacts, aliases for names without a registry entry.
 //
 // Clock: the sim timeline excludes pause. `syncClock(simNow)` is called every frame and keeps
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
@@ -7,7 +10,9 @@
 import { audio as tuning } from '../tuning.ts'
 import { CUES, lateAllowanceMs, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
+import { resolveCue } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
+import { loadSamples, samplesInfo, type SamplesInfo } from './samples.ts'
 import { warmTasks, type WarmTask } from './synth/procedural.ts'
 import type { CommonParams, SynthOut } from './synth/types.ts'
 
@@ -41,6 +46,8 @@ export interface AudioInfo {
   warmLeft: number
   /** Buffers the live context took over from the title prewarm at unlock. */
   prewarmed: number
+  /** The recorded voices: loading state and timings (samples.ts). */
+  samples: SamplesInfo
 }
 
 export interface AudioEngine {
@@ -50,6 +57,7 @@ export interface AudioEngine {
    * Call once on the title screen: builds the procedural buffers in short slices before any tap, on an
    * offline context at `tuning.audio.prewarmRate`. Unlock adopts them whatever the live rate (they are
    * resampled as they play), so the fight builds nothing. No AudioContext is created and nothing sounds.
+   * Also starts the background fetch and decode of the recorded voices (once per page).
    */
   prewarm(): void
   readonly muted: boolean
@@ -68,8 +76,9 @@ export interface AudioEngine {
   /**
    * Schedule a cue at a sim time. A time in the past plays now if within the cue's late allowance
    * (`lateAllowanceMs`: 60 ms for the chew and tell-choked cues, 400 ms otherwise); older is dropped.
-   * Returns null when nothing plays (locked, muted one-shot, cooldown, too late). Held cues sound until
-   * `stop`.
+   * Returns null when nothing plays (locked, muted one-shot, cooldown, too late, a name nothing is
+   * defined for). Held cues sound until `stop`. Layers (layers.ts) start with the cue; an alias plays
+   * its target cue.
    */
   play<C extends CueName>(cue: C, atSimMs: number, params?: CueParamMap[C]): VoiceHandle | null
   /** Stop (held: release) a voice at a sim time (default now). Null-safe. */
@@ -311,8 +320,11 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     p.setTargetAtTime(1, at, 0.05)
   }
 
+  const unknown = new Set<string>()
+
   const engine: AudioEngine = {
     prewarm() {
+      if (!offline && !unsupported) void loadSamples()
       if (offline || live || pre || unsupported) return
       const w = globalThis as unknown as WindowAudio
       const Off = w.OfflineAudioContext ?? w.webkitOfflineAudioContext
@@ -350,6 +362,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         mix.mute.gain.value = muted ? 0 : 1
         live.onstatechange = onState
         warm(live)
+        void loadSamples(live)
       }
       if (live.state !== 'running') live.resume().catch(() => undefined)
       try {
@@ -428,9 +441,26 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
     play(cue, atSimMs, params) {
       if (!canSchedule()) return null
-      if (muted && !CUES[cue].held) return null
-      const v = start(cue, atSimMs, params)
-      return v ? { id: v.id, cue } : null
+      const r = resolveCue(cue, params as Record<string, unknown> | undefined)
+      if (!r) {
+        if (!unknown.has(cue)) console.warn(`[audio] no cue ${cue}`)
+        unknown.add(cue)
+        return null
+      }
+      let v: Voice | null = null
+      if (r.cue) {
+        if (muted && !CUES[r.cue].held) return null
+        v = start(r.cue, atSimMs, r.params as never)
+        if (!v) return null
+      }
+      let first: Voice | null = null
+      for (const l of r.layers) {
+        if (muted && !CUES[l.cue].held) continue
+        const lv = start(l.cue, atSimMs + Math.max(0, l.dt), l.params as never)
+        first ??= lv
+      }
+      const h = v ?? first
+      return h ? { id: h.id, cue: h.cue } : null
     },
 
     stop(handle, atSimMs) {
@@ -516,6 +546,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         outputLatencyMs: (lc?.outputLatency ?? 0) * 1000,
         warmLeft,
         prewarmed,
+        samples: samplesInfo(),
       }
     },
   }

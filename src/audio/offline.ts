@@ -2,6 +2,7 @@
 // plus analysis and WAV encoding. Used by lab/audio.ts and the render self-test.
 import { CUES, type CueName, type CueParamMap } from './cues.ts'
 import { createAudio, type AudioEngine } from './engine.ts'
+import { loadSamples } from './samples.ts'
 
 export interface RenderOptions {
   sampleRate?: number
@@ -11,6 +12,8 @@ export interface RenderOptions {
   holdMs?: number
   /** Silence kept after the cue (ms). */
   tailMs?: number
+  /** Wait for the recorded voices first (default true; they play only if they loaded). */
+  samples?: boolean
 }
 
 export interface Analysis {
@@ -99,8 +102,15 @@ export function analyze(buf: AudioBuffer): Analysis {
   }
 }
 
-/** Render a scripted sequence: `script` receives an offline engine (sim ms 0 = start of the file). */
+/** How long a render waits for the recorded voices before it renders the synthesized ones (ms). */
+const BANK_WAIT_MS = 10000
+
+/**
+ * Render a scripted sequence: `script` receives an offline engine (sim ms 0 = start of the file). The
+ * recorded voices are loaded first (the same decoded bank the live game plays), unless `samples` is false.
+ */
 export async function renderScript(durationMs: number, script: (e: AudioEngine) => void, o: RenderOptions = {}): Promise<Rendered> {
+  if (o.samples !== false) await Promise.race([loadSamples(), new Promise((r) => setTimeout(r, BANK_WAIT_MS))])
   const sr = o.sampleRate ?? 48000
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil((sr * durationMs) / 1000)), sr)
   const e = createAudio({ context: ctx, storageKey: null, limiter: o.limiter ?? true })

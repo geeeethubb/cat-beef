@@ -5,7 +5,7 @@
 //
 //   node src/audio/tools/render-wavs.mjs                       # everything
 //   node src/audio/tools/render-wavs.mjs --only lawu-chew,slap # a subset
-//   options: --url http://localhost:5173/lab/audio.html --out captures/audio --no-spec --zoom 8000
+//   options: --url http://localhost:5173/lab/audio.html --out captures/audio --no-spec --zoom 8000 --synth
 //
 // Fails (exit 1) when any render peaks above −1 dBFS or the page logs errors.
 import { chromium } from '@playwright/test'
@@ -24,7 +24,7 @@ const outDir = resolve(args.out ?? 'captures/audio')
 const only = args.only ? new Set(String(args.only).split(',')) : null
 const spec = args['no-spec'] !== 'true'
 const zoomHz = Number(args.zoom ?? 8000)
-const ZOOM = new Set(['lawu-chew', 'lawu-chew-street', 'lawu-chew-short', 'lawu-chew-long', 'lawu', 'lawu-la-soft', 'lawu-la-hot', 'lawu-wu-soft', 'lawu-wu-hot', 'lawuMango', 'cashReact', 'cashReact-mek', 'cashReact-mrr', 'cashReact-mrrow', 'mangoHurt', 'growl', 'spectatorOoh', 'exchange-demo'])
+const ZOOM = new Set(['lawu-chew', 'lawu-chew-street', 'lawu-chew-short', 'lawu-chew-long', 'lawu', 'lawu-la-soft', 'lawu-la-hot', 'lawu-wu-soft', 'lawu-wu-hot', 'lawuMango', 'cashReact', 'cashReact-mek', 'cashReact-mrr', 'cashReact-mrrow', 'mangoHurt', 'growl', 'spectatorOoh', 'exchange-demo', 'catHiss', 'catSpit', 'catSpit-mango', 'catGrumble', 'catGrumble-cash', 'catPurr', 'catStartle', 'catStartle-cash'])
 mkdirSync(outDir, { recursive: true })
 
 const browser = await chromium.launch({ channel: args.browser ?? 'msedge', headless: true, args: ['--autoplay-policy=no-user-gesture-required'] })
@@ -36,6 +36,12 @@ page.on('console', (m) => {
 page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`))
 await page.goto(url, { waitUntil: 'load', timeout: 60000 })
 await page.waitForFunction(() => window.__lab && window.__lab.ready && Array.isArray(window.__lab.jobs), null, { timeout: 60000 })
+// the recorded voices (renders wait for them anyway); --synth renders the synthesized fallback voices instead
+const bank = await page.evaluate((synth) => {
+  if (synth) window.__lab.samples.enable(false)
+  return window.__lab.samples.load()
+}, args.synth === 'true')
+console.log(`voice bank: ${bank.state}${bank.state === 'ready' ? ` (${Math.round(bank.totalMs)} ms, ${bank.bytes} bytes, codec delay ${bank.delayMs.toFixed(2)} ms)` : ''}${args.synth === 'true' ? ', switched off (--synth)' : ''}`)
 const jobs = (await page.evaluate(() => window.__lab.jobs)).filter((f) => !only || only.has(f))
 if (!only || only.has('exchange-demo')) jobs.push('exchange-demo')
 
