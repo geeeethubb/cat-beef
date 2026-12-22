@@ -1,0 +1,1001 @@
+// Cat Beef HUD: a lightweight HTML/CSS overlay styled after concept stills 02-07.
+// update() runs every frame and only writes to the DOM when a value changes. Animation is transform/opacity
+// only (CSS transitions, CSS keyframes and the Web Animations API); nothing here reads layout.
+import './hud.css'
+import type { FlashKind, FlashOpts, Hud, HudHandlers, HudOptions, HudPrompt, HudScreen, HudView } from './types.ts'
+import { CX, arc, arcPath, button, clamp01, div, place, svg, textB, textT, txt, u } from './dom.ts'
+import type { Arc } from './dom.ts'
+import { ICONS, SPARKLE_SVG, WAVE, WAVE_BADGE, arrowSvg, pawSvg } from './art.ts'
+import type { WaveBar } from './art.ts'
+
+export type {
+  FlashKind,
+  FlashOpts,
+  Hud,
+  HudFinisher,
+  HudHandlers,
+  HudOptions,
+  HudOutcome,
+  HudPrompt,
+  HudResult,
+  HudScreen,
+  HudSettings,
+  HudView,
+} from './types.ts'
+
+/** A neutral view (title screen, full nerve, 20 s on the clock). */
+export function defaultHudView(): HudView {
+  return {
+    screen: 'title',
+    mango: 4,
+    cash: 4,
+    maxNerve: 4,
+    timeLeftMs: 20000,
+    prompt: 'none',
+    growlProgress: 0,
+    charged: false,
+    swipeHint: 1,
+    mirrored: false,
+    counterTaps: 0,
+    finisher: null,
+    result: null,
+    settings: { muted: false, reducedMotion: false, leftHanded: false },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Geometry in art units (u). Top bar: art y measured on concept 03/05 (941 px wide).
+// Bottom elements: B = distance above the bottom edge of the art (1672 - art y).
+
+type Pt = readonly [number, number]
+interface Box {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+interface SideGeo {
+  box: Box
+  plate: readonly Pt[]
+  track: Box
+  /** Name: anchor x (left edge for Mango, right edge for Cash), cap top, font size. */
+  name: { x: number; capTop: number; font: number }
+}
+
+const MANGO_GEO: SideGeo = {
+  box: { x: 6, y: 27, w: 404, h: 78 },
+  plate: [[33, 33], [155, 33], [169, 61], [403, 61], [383, 98], [13, 98]],
+  track: { x: 28, y: 69, w: 355, h: 21 },
+  name: { x: 47, capTop: 42.5, font: 32 },
+}
+const CASH_GEO: SideGeo = {
+  box: { x: 531, y: 27, w: 406, h: 78 },
+  plate: [[558, 61], [814, 61], [828, 33], [931, 33], [911, 98], [538, 98]],
+  track: { x: 554, y: 69, w: 355, h: 21 },
+  name: { x: 904, capTop: 42.5, font: 32 },
+}
+const TIMER_GEO = {
+  box: { x: 402, y: 36, w: 137, h: 61 },
+  plate: [[425, 42], [531, 42], [516, 91], [410, 91]] as readonly Pt[],
+  cy: 66.5,
+  font: 43,
+}
+/** Track skew so both ends lean like the plates (8u over 21u). */
+const TRACK_SKEW_DEG = -20.9
+
+/** Fight prompt ring (concept 03): centre B = 177, outer diameter 233. */
+const GROWL_RING = { cx: CX, cB: 177, d: 233 }
+/** Finisher ring: main ring diameter, centre height. */
+const FIN_RING = { cx: CX, cB: 215, d: 300, t: 24 }
+
+/** Nerve bar animation (fractions of max nerve per ms, ms). */
+const BAR = { holdMs: 70, rate: 0.0024, ghostHoldMs: 340, ghostRate: 0.0009, flashGapMs: 260 }
+
+const nf = (x: number): number => (Number.isFinite(x) ? x : 0)
+
+let instances = 0
+
+interface Bar {
+  group: HTMLDivElement
+  track: HTMLDivElement
+  fill: HTMLDivElement
+  ghost: HTMLDivElement
+  flash: HTMLDivElement
+  target: number
+  shown: number
+  ghostV: number
+  hitT: number
+  dropT: number
+  flashT: number
+  wFill: number
+  wGhost: number
+  low: boolean
+}
+
+interface Tap {
+  el: HTMLDivElement
+  lit: HTMLDivElement
+  burst: HTMLDivElement
+}
+
+interface Toggle {
+  el: HTMLButtonElement
+  icon: SVGSVGElement
+  cap: HTMLSpanElement
+  on: boolean | null
+}
+
+export function createHud(root: HTMLElement, handlers: HudHandlers, options: HudOptions = {}): Hud {
+  const id = `cbh${++instances}`
+  const now = options.now ?? ((): number => performance.now())
+  const sleeperDelayMs = options.sleeperDelayMs ?? 1800
+
+  root.classList.add('cbh-host')
+  const hud = div('cbh')
+  const ds = hud.dataset
+  ds.screen = ''
+  ds.prompt = 'none'
+  ds.bar = '0'
+  ds.rm = '0'
+  ds.mirror = '0'
+  ds.charged = '0'
+  ds.outcome = ''
+  ds.phase = 'main'
+  ds.btns = '0'
+
+  const anims = new Map<Element, Animation>()
+  let rm = false
+
+  // ---------------------------------------------------------------- layers
+  const scrim = div('cbh-scrim')
+  const vignette = div('cbh-vignette')
+  const top = div('cbh-top')
+  const bot = div('cbh-b cbh-fightb')
+  top.setAttribute('aria-hidden', 'true')
+  bot.setAttribute('aria-hidden', 'true')
+
+  // ---------------------------------------------------------------- top bar
+  const barWrap = div('cbh-bar')
+  top.append(barWrap)
+
+  function plate(box: Box, pts: readonly Pt[], extra = ''): SVGSVGElement {
+    const d = `M${pts.map((p) => `${p[0]} ${p[1]}`).join(' L')} Z`
+    return svg(
+      `${box.x} ${box.y} ${box.w} ${box.h}`,
+      'cbh-plate',
+      `<path class="cbh-plate__shadow" d="${d}"/><path class="cbh-plate__fill" d="${d}"/>${extra}`,
+    )
+  }
+
+  function side(key: 'mango' | 'cash', name: string, g: SideGeo): Bar {
+    const group = div(`cbh-side cbh-side--${key}`)
+    place(group, { left: g.box.x, top: g.box.y, width: g.box.w, height: g.box.h })
+    const track = div('cbh-track')
+    place(track, { left: g.track.x - g.box.x, top: g.track.y - g.box.y, width: g.track.w, height: g.track.h })
+    track.style.transform = `skewX(${TRACK_SKEW_DEG}deg)`
+    const ghost = div('cbh-track__ghost')
+    const fill = div('cbh-track__fill')
+    const flashEl = div('cbh-track__flash')
+    track.append(
+      ghost,
+      fill,
+      div('cbh-track__div cbh-track__div--1'),
+      div('cbh-track__div cbh-track__div--2'),
+      div('cbh-track__div cbh-track__div--3'),
+      div('cbh-track__shine'),
+      flashEl,
+    )
+    const label = txt('cbh-name', name)
+    const F = g.name.font
+    const top0 = g.name.capTop - 0.2 * F - g.box.y
+    if (key === 'mango') place(label, { left: g.name.x - g.box.x, top: top0, height: F, font: F })
+    else place(label, { right: g.box.x + g.box.w - g.name.x, top: top0, height: F, font: F })
+    group.append(plate(g.box, g.plate), track, label)
+    barWrap.append(group)
+    return {
+      group,
+      track,
+      fill,
+      ghost,
+      flash: flashEl,
+      target: Number.NaN,
+      shown: 1,
+      ghostV: 1,
+      hitT: -1e9,
+      dropT: -1e9,
+      flashT: -1e9,
+      wFill: -1,
+      wGhost: -1,
+      low: false,
+    }
+  }
+
+  const bars = { mango: side('mango', 'Mango', MANGO_GEO), cash: side('cash', 'Cash', CASH_GEO) }
+
+  const timer = div('cbh-timer')
+  const tb = TIMER_GEO.box
+  place(timer, { left: tb.x, top: tb.y, width: tb.w, height: tb.h })
+  const timerPlate = plate(tb, TIMER_GEO.plate)
+  const timerFlash = plate(tb, TIMER_GEO.plate)
+  timerFlash.setAttribute('class', 'cbh-plate cbh-timer__flash')
+  const timerText = div('cbh-timer__t', '0:20')
+  place(timerText, { left: 0, width: tb.w, top: TIMER_GEO.cy - 0.55 * TIMER_GEO.font - tb.y, height: TIMER_GEO.font, font: TIMER_GEO.font })
+  timer.append(timerPlate, timerFlash, timerText)
+  barWrap.append(timer)
+
+  // Banked charge badge under Mango's plate.
+  const badge = div('cbh-badge')
+  place(badge, { left: 20, top: 110, width: 220, height: 48 })
+  const badgeRing = div('cbh-badge__ring')
+  place(badgeRing, { left: 0, top: 1, size: 46 })
+  badgeRing.append(waveIcon('cbh-badge__wave', WAVE_BADGE))
+  const badgeTxt = div('cbh-badge__t', 'Charged')
+  place(badgeTxt, { left: 56, top: 24 - 0.55 * 26, height: 26, font: 26 })
+  badge.append(badgeRing, badgeTxt)
+  barWrap.append(badge)
+
+  // TIME UP banner below the timer (kept out of the faces band).
+  const timeCall = div('cbh-call cbh-call--time')
+  const timeTxt = textT('cbh-call__t', 'Time up', 134, 100)
+  timeCall.append(timeTxt)
+  timeCall.style.transformOrigin = `50% ${u(169)}`
+  top.append(timeCall)
+
+  // ---------------------------------------------------------------- growl prompt
+  // Bars are centred on the box; three groups pulse out of phase while growling.
+  function waveIcon(cls: string, bars: readonly WaveBar[]): HTMLDivElement {
+    const w = div(`cbh-wave ${cls}`)
+    const groups = [div('cbh-wave__g cbh-wave__g--a'), div('cbh-wave__g cbh-wave__g--b'), div('cbh-wave__g cbh-wave__g--c')]
+    bars.forEach(([dx, h, bw], i) => {
+      const b = div('cbh-wave__bar')
+      const hh = Math.max(bw, h)
+      b.style.left = `calc(50% + ${u(dx - bw / 2)})`
+      b.style.top = `calc(50% - ${u(hh / 2)})`
+      b.style.width = u(bw)
+      b.style.height = u(hh)
+      groups[i % 3]?.append(b)
+    })
+    w.append(...groups)
+    return w
+  }
+
+  const growl = div('cbh-prompt cbh-growl')
+  const growlIn = div('cbh-in')
+  const growlLabel = textB('cbh-growl__label', 'Hold to growl', 320, 72)
+  const growlCharged = textB('cbh-growl__charged cbh-goldtxt', 'Charged', 320, 72)
+  const ring = div('cbh-ring')
+  place(ring, { left: GROWL_RING.cx - GROWL_RING.d / 2, bottom: GROWL_RING.cB - GROWL_RING.d / 2, size: GROWL_RING.d })
+  const growlArc: Arc = arc('cbh-ring__arc')
+  const ringWave = waveIcon('cbh-ring__wave', WAVE)
+  place(ringWave, { left: GROWL_RING.d / 2 - 4.5 - 90, top: GROWL_RING.d / 2 - 56, width: 180, height: 112 })
+  const ringBurst = div('cbh-ring__burst')
+  ring.append(div('cbh-ring__disc'), div('cbh-ring__track'), growlArc.el, ringWave, ringBurst)
+  growlIn.append(growlLabel, growlCharged, ring)
+  growl.append(growlIn)
+
+  // ---------------------------------------------------------------- swipe prompt
+  const ARROW = { left: CX - 245, bottom: 254, width: 520, height: 96 }
+  function arrow(cls: string, aid: string): HTMLDivElement {
+    const a = div(`cbh-arrow ${cls}`)
+    place(a, ARROW)
+    a.append(svg('0 0 520 96', 'cbh-arrow__svg', arrowSvg(aid)))
+    return a
+  }
+  const swipe = div('cbh-prompt cbh-swipe')
+  const swipeIn = div('cbh-in')
+  const swipeLabel = textB('cbh-swipe__label', 'Swipe', 352, 96)
+  swipeIn.append(swipeLabel, arrow('cbh-swipe__arrow', `${id}a1`))
+  swipe.append(swipeIn)
+
+  // ---------------------------------------------------------------- counter prompt
+  const counter = div('cbh-prompt cbh-counter')
+  const counterIn = div('cbh-in')
+  const counterLabel = textB('cbh-counter__label', '2× counter', 185, 107)
+  counterLabel.style.transformOrigin = `50% 60%`
+  const taps: Tap[] = [CX - 100, CX + 100].map((cx) => {
+    const el = div('cbh-tap')
+    place(el, { left: cx - 60, bottom: 36, size: 120 })
+    const lit = div('cbh-tap__lit')
+    const burst = div('cbh-tap__burst')
+    el.append(div('cbh-tap__core'), lit, burst)
+    return { el, lit, burst }
+  })
+  counterIn.append(counterLabel, ...taps.map((t) => t.el))
+  counter.append(counterIn)
+
+  // ---------------------------------------------------------------- finisher prompt
+  const fin = div('cbh-prompt cbh-fin')
+  const finIn = div('cbh-in')
+  const finLabel = div('cbh-txt cbh-fin__label')
+  place(finLabel, { left: CX - 470, width: 940, bottom: 405 - 6, height: 60, font: 60 })
+  const finHold = document.createElement('span')
+  finHold.className = 'cbh-fin__w cbh-fin__w--hold'
+  finHold.textContent = 'Hold'
+  const finDot = document.createElement('span')
+  finDot.className = 'cbh-fin__w cbh-fin__dot'
+  finDot.textContent = '·'
+  const finRelease = document.createElement('span')
+  finRelease.className = 'cbh-fin__w cbh-fin__w--release'
+  finRelease.textContent = 'Release'
+  finLabel.append(finHold, finDot, finRelease)
+  const finRing = div('cbh-fin__ring')
+  place(finRing, { left: FIN_RING.cx - FIN_RING.d / 2, bottom: FIN_RING.cB - FIN_RING.d / 2, size: FIN_RING.d })
+  const finWindowBox = div('cbh-fin__winbox')
+  const finWindow: Arc = arc('cbh-fin__window')
+  finWindowBox.append(finWindow.el)
+  const finHeld: Arc = arc('cbh-fin__held')
+  const R = FIN_RING.d / 2
+  const zr = R - FIN_RING.t / 2
+  const finZone = svg(
+    `${-R} ${-R} ${FIN_RING.d} ${FIN_RING.d}`,
+    'cbh-fin__zone',
+    `<path class="cbh-fin__halo" d=""/><path class="cbh-fin__arc" d=""/><path class="cbh-fin__ticks" d=""/>`,
+  )
+  const [zoneHalo, zoneArc, zoneTicks] = Array.from(finZone.querySelectorAll('path'))
+  const finNeedle = div('cbh-fin__needle')
+  finNeedle.append(div('cbh-fin__tick'))
+  const finPaw = div('cbh-fin__paw')
+  finPaw.append(svg('0 0 100 100', 'cbh-fin__pawsvg', pawSvg(`${id}p`)))
+  const finBurst = div('cbh-fin__burst')
+  finRing.append(div('cbh-fin__disc'), finWindowBox, div('cbh-fin__track'), finHeld.el, finZone, finPaw, finNeedle, finBurst)
+  finIn.append(finLabel, finRing)
+  fin.append(finIn)
+
+  // ---------------------------------------------------------------- fight callouts
+  const calls = div('cbh-calls')
+  function callBox(cls: string, centreB: number): HTMLDivElement {
+    const c = div(`cbh-call ${cls}`)
+    c.style.transformOrigin = `50% calc(100% - ${u(centreB)})`
+    return c
+  }
+  const dodgeCall = callBox('cbh-call--dodge', 330)
+  const dodgeTxt = textB('cbh-call__t', 'Perfect dodge', 352, 96)
+  const dodgeArrow = arrow('cbh-call__arrow', `${id}a2`)
+  dodgeCall.append(dodgeTxt, dodgeArrow)
+  const lateCall = callBox('cbh-call--late', 382)
+  const lateTxt = textB('cbh-call__t', 'Too late', 352, 88)
+  lateCall.append(lateTxt)
+  const slapCall = callBox('cbh-call--slap', 215)
+  const slapTxt = goldText('cbh-call__gold', 'Big slap', 172, 132, CX, 1400)
+  slapCall.append(slapTxt)
+  const whiffCall = callBox('cbh-call--whiff', 215)
+  const whiffTxt = textB('cbh-call__t', 'Whiff', 172, 132)
+  whiffCall.append(whiffTxt)
+  calls.append(dodgeCall, lateCall, slapCall, whiffCall)
+
+  bot.append(growl, swipe, counter, fin, calls)
+
+  // ---------------------------------------------------------------- gold text helper
+  function goldText(cls: string, text: string, B: number, F: number, cx = CX, w = 940): HTMLDivElement {
+    const g = div(`cbh-gold ${cls}`)
+    place(g, { left: cx - w / 2, width: w, bottom: B - 0.1 * F, height: F, font: F })
+    g.append(txt('cbh-gold__shadow', text), txt('cbh-gold__fill', text))
+    return g
+  }
+
+  // ---------------------------------------------------------------- result screen
+  const res = div('cbh-screen cbh-res')
+  const resArt = div('cbh-b cbh-res__art')
+  resArt.setAttribute('aria-hidden', 'true')
+
+  // BEEF SETTLED sits where concept 06 has it (baseline B 92) and lifts by SETTLED_LIFT when the buttons arrive.
+  const settled = div('cbh-head cbh-head--settled')
+  const settledLift = div('cbh-lift')
+  const settledTilt = div('cbh-tilt')
+  const settledTxt = goldText('cbh-settled__t', 'Beef settled', 92, 200, CX, 1400)
+  const uline = div('cbh-uline')
+  place(uline, { left: 30, width: 881, bottom: 72, height: 7 })
+  const ulineGlow = div('cbh-uline__glow')
+  place(ulineGlow, { left: 250, width: 440, bottom: 54, height: 44 })
+  const spark1 = div('cbh-spark cbh-spark--1')
+  place(spark1, { left: CX - 34, bottom: 42, size: 68 })
+  spark1.append(svg('-50 -50 100 100', 'cbh-spark__svg', SPARKLE_SVG))
+  const spark2 = div('cbh-spark cbh-spark--2')
+  place(spark2, { left: 836, bottom: 214, size: 56 })
+  spark2.append(svg('-50 -50 100 100', 'cbh-spark__svg', SPARKLE_SVG))
+  settledTilt.append(ulineGlow, uline, settledTxt, spark1, spark2)
+  settledLift.append(settledTilt)
+  settled.append(settledLift)
+
+  const stolen = div('cbh-head cbh-head--stolen')
+  stolen.append(textB('cbh-stolen__t', 'Hood stolen', 262, 136))
+
+  const chewed = div('cbh-head cbh-head--chewed')
+  const chewedRule = div('cbh-rule cbh-rule--cash')
+  place(chewedRule, { left: CX - 230, width: 460, bottom: 240, height: 6 })
+  chewed.append(textB('cbh-chewed__t', 'Chewed out', 262, 148), chewedRule)
+
+  const alarm = div('cbh-head cbh-head--alarm')
+  const alarmGlow = textB('cbh-alarm__glow', 'Car alarm', 262, 148)
+  const drawPlate = darkPlate('cbh-draw', 'Draw')
+  place(drawPlate, { left: CX - 85, bottom: 394, width: 170, height: 52 })
+  alarm.append(alarmGlow, textB('cbh-alarm__t', 'Car alarm', 262, 148), drawPlate)
+
+  const hint = textB('cbh-res__hint', 'Tap anywhere to rematch', 30, 30)
+  resArt.append(settled, stolen, chewed, alarm, hint)
+
+  function darkPlate(cls: string, label: string): HTMLDivElement {
+    const p = div(`cbh-dplate ${cls}`)
+    p.append(div('cbh-dplate__edge'), div('cbh-dplate__face'), txt('cbh-dplate__t', label))
+    return p
+  }
+
+  const btnBox = div('cbh-b cbh-res__btns')
+  const rematchBtn = button('cbh-rematch', 'Rematch', () => handlers.onRematch())
+  place(rematchBtn, { left: CX - 199, bottom: 136, width: 398, height: 86 })
+  const rematchBody = div('cbh-btn__body cbh-yplate')
+  rematchBody.append(div('cbh-yplate__edge'), div('cbh-yplate__face'))
+  // Three rivets like the concept plate (top-left one missing).
+  for (const [x, y] of [[367.5, 10], [11.5, 61.5], [353.5, 62.5]] as const) {
+    const r = div('cbh-rivet')
+    place(r, { left: x, top: y, size: 15 })
+    rematchBody.append(r)
+  }
+  const rematchTxt = txt('cbh-yplate__t', 'Rematch')
+  place(rematchTxt, { left: 0, width: 398, top: 43 - 0.55 * 62, height: 62, font: 62 })
+  rematchBody.append(rematchTxt)
+  rematchBtn.append(rematchBody)
+
+  const replayBtn = button('cbh-replay', 'Replay', () => handlers.onReplay())
+  place(replayBtn, { left: CX - 115, bottom: 66, width: 230, height: 54 })
+  const replayBody = div('cbh-btn__body')
+  const replayPlate = darkPlate('cbh-replay__plate', 'Replay')
+  replayBody.append(replayPlate)
+  replayBtn.append(replayBody)
+  btnBox.append(rematchBtn, replayBtn)
+  res.append(resArt, btnBox)
+
+  // ---------------------------------------------------------------- title screen
+  const title = div('cbh-screen cbh-title')
+  const startHit = button('cbh-hit', 'Tap to fight', () => handlers.onStart())
+  const titleArt = div('cbh-b cbh-title__art')
+  titleArt.setAttribute('aria-hidden', 'true')
+  const tMango = textB('cbh-title__name cbh-title__name--mango', 'Mango', 262, 103, 378 - 300, 600)
+  const tCash = textB('cbh-title__name cbh-title__name--cash', 'Cash', 262, 103, 616 + 300, 600)
+  const vs = div('cbh-vs')
+  place(vs, { left: 397, bottom: 246, width: 184, height: 99 })
+  const vsTxt = txt('cbh-vs__t', 'vs')
+  place(vsTxt, { left: 0, width: 184, top: 49.5 - 0.55 * 94, height: 94, font: 94 })
+  vs.append(div('cbh-vs__face'), vsTxt)
+  const ruleL = div('cbh-rule cbh-rule--gold')
+  place(ruleL, { left: 72, width: 231, bottom: 218, height: 5.5 })
+  const ruleR = div('cbh-rule cbh-rule--gold')
+  place(ruleR, { left: 641, width: 221, bottom: 218, height: 5.5 })
+  const tDeli = textB('cbh-title__deli', 'Marlin Deli', 187, 48.6)
+  const tTap = textB('cbh-title__tap', 'Tap to fight', 121, 45.7)
+  const thinL = div('cbh-thin')
+  place(thinL, { left: 253, width: 72, bottom: 135.5, height: 2.6 })
+  const thinR = div('cbh-thin')
+  place(thinR, { left: 622, width: 68, bottom: 135.5, height: 2.6 })
+  const tapRow = div('cbh-taprow')
+  tapRow.append(tTap, thinL, thinR)
+  titleArt.append(tMango, vs, tCash, ruleL, ruleR, tDeli, tapRow)
+  title.append(startHit, titleArt)
+
+  // ---------------------------------------------------------------- pause screen
+  const pause = div('cbh-screen cbh-pause')
+  const pauseDim = div('cbh-pause__dim')
+  const resumeHit = button('cbh-hit', 'Paused. Tap to resume', () => handlers.onResume())
+  const pauseArt = div('cbh-b cbh-pause__art')
+  pauseArt.setAttribute('aria-hidden', 'true')
+  const pThinL = div('cbh-thin')
+  place(pThinL, { left: 228, width: 80, bottom: 244.5, height: 2.6 })
+  const pThinR = div('cbh-thin')
+  place(pThinR, { left: 634, width: 80, bottom: 244.5, height: 2.6 })
+  pauseArt.append(textB('cbh-pause__t', 'Paused', 330, 150), textB('cbh-pause__tap', 'Tap to resume', 230, 46), pThinL, pThinR)
+  pause.append(pauseDim, resumeHit, pauseArt)
+
+  // ---------------------------------------------------------------- settings toggles
+  const toggles = div('cbh-toggles')
+  function toggle(cls: string, label: string, onClick: () => void): Toggle {
+    const el = button(`cbh-toggle ${cls}`, label, onClick)
+    el.setAttribute('aria-pressed', 'false')
+    const disc = document.createElement('span')
+    disc.className = 'cbh-toggle__disc'
+    const icon = svg('0 0 24 24', 'cbh-toggle__icon', '')
+    disc.append(icon)
+    const cap = document.createElement('span')
+    cap.className = 'cbh-toggle__cap'
+    el.append(disc, cap)
+    toggles.append(el)
+    return { el, icon, cap, on: null }
+  }
+  const tgMute = toggle('cbh-toggle--sound', 'Mute', () => handlers.onToggleMute())
+  const tgMotion = toggle('cbh-toggle--motion', 'Reduce motion', () => handlers.onToggleReducedMotion())
+  const tgHand = toggle('cbh-toggle--hand', 'Left-handed', () => handlers.onToggleLeftHanded())
+
+  function setToggle(t: Toggle, on: boolean, icon: string, cap: string): void {
+    if (t.on === on) return
+    t.on = on
+    t.el.setAttribute('aria-pressed', on ? 'true' : 'false')
+    t.icon.innerHTML = icon
+    t.cap.textContent = cap
+  }
+
+  // ---------------------------------------------------------------- live region
+  const sr = div('cbh-sr')
+  sr.setAttribute('role', 'status')
+  let srLast = ''
+  function announce(msg: string): void {
+    // Toggle a trailing zero-width space so a repeated message is still announced.
+    const next = msg === srLast.replace(/\u200b$/, '') && !srLast.endsWith('\u200b') ? `${msg}\u200b` : msg
+    srLast = next
+    sr.textContent = next
+  }
+
+  hud.append(scrim, vignette, top, bot, res, title, pause, toggles, sr)
+  root.append(hud)
+
+  // ---------------------------------------------------------------- animation helpers
+  function play(el: Element, frames: Keyframe[], timing: KeyframeAnimationOptions): void {
+    anims.get(el)?.cancel()
+    if (typeof el.animate !== 'function') return
+    const a = el.animate(frames, timing)
+    anims.set(el, a)
+    a.addEventListener('finish', () => {
+      if (anims.get(el) === a && timing.fill !== 'forwards') anims.delete(el)
+    })
+  }
+  function stop(el: Element): void {
+    const a = anims.get(el)
+    if (a) {
+      a.cancel()
+      anims.delete(el)
+    }
+  }
+  const fade = (dur: number, from = 0, to = 1): [Keyframe[], KeyframeAnimationOptions] => [
+    [{ opacity: from }, { opacity: to }],
+    { duration: dur, easing: 'ease-out' },
+  ]
+
+  function setSpanText(box: HTMLElement, text: string): void {
+    for (const s of Array.from(box.querySelectorAll('span'))) if (s.textContent !== text) s.textContent = text
+  }
+
+  /** Pop-in, hold, fade-out callout. `hold` freezes it at the peak. */
+  function callout(el: HTMLElement, opts: FlashOpts, dur: number): void {
+    if (opts.hold) {
+      play(
+        el,
+        rm
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [
+              { opacity: 0, transform: 'scale(1.42)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+              { opacity: 1, transform: 'scale(.97)', offset: 0.65 },
+              { opacity: 1, transform: 'scale(1)' },
+            ],
+        { duration: rm ? 160 : 220, fill: 'forwards' },
+      )
+      return
+    }
+    play(
+      el,
+      rm
+        ? [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.74 }, { opacity: 0 }]
+        : [
+            { opacity: 0, transform: 'scale(1.42)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+            { opacity: 1, transform: 'scale(.97)', offset: 0.12 },
+            { opacity: 1, transform: 'scale(1)', offset: 0.2 },
+            { opacity: 1, transform: 'scale(1)', offset: 0.76, easing: 'ease-in' },
+            { opacity: 0, transform: 'scale(1.03)' },
+          ],
+      { duration: dur },
+    )
+  }
+
+  function burst(el: HTMLElement, scaleTo: number, dur: number): void {
+    play(
+      el,
+      rm
+        ? [{ opacity: 0.85 }, { opacity: 0 }]
+        : [
+            { opacity: 0.95, transform: 'scale(1)' },
+            { opacity: 0, transform: `scale(${scaleTo})` },
+          ],
+      { duration: dur, easing: 'cubic-bezier(.15,.7,.3,1)' },
+    )
+  }
+
+  function punch(el: HTMLElement, s = 1.12, dur = 200): void {
+    if (rm) play(el, [{ opacity: 0.55 }, { opacity: 1 }], { duration: dur, easing: 'ease-out' })
+    else play(el, [{ transform: `scale(${s})` }, { transform: 'scale(1)' }], { duration: dur, easing: 'cubic-bezier(.2,.9,.3,1.2)' })
+  }
+
+  function hitBar(b: Bar, t: number): void {
+    b.flashT = t
+    play(b.flash, [{ opacity: 0.95 }, { opacity: 0 }], { duration: 260, easing: 'ease-out' })
+    if (!rm) {
+      play(
+        b.group,
+        [
+          { transform: 'translate(0, 0)' },
+          { transform: 'translate(-1.3%, 2.4%)' },
+          { transform: 'translate(1.1%, -1.6%)' },
+          { transform: 'translate(-0.6%, 0.8%)' },
+          { transform: 'translate(0, 0)' },
+        ],
+        { duration: 240, easing: 'linear' },
+      )
+    }
+  }
+
+  // ---------------------------------------------------------------- per-frame state
+  let screen: HudScreen | '' = ''
+  let lastPlay: HudScreen = 'title'
+  let prompt: HudPrompt = 'none'
+  let lastT = now()
+  let timerSecs = Number.NaN
+  let timerLow = false
+  let growlP = -1
+  let growlState = ''
+  let swipeOp = -1
+  let tapsLit = -1
+  let zoneKey = ''
+  let finP = -1
+  let heldKey = ''
+  let resultOn = false
+  let resultT0 = 0
+  let phase: 'main' | 'sleeper' = 'main'
+  let outcome = ''
+  let canRematch: boolean | null = null
+  let canReplay: boolean | null = null
+
+  function stepBar(b: Bar, value: number, max: number, t: number, dt: number): void {
+    const v = max > 0 ? clamp01(nf(value) / max) : 0
+    // The first value snaps (NaN target); refills (rematch) snap too.
+    if (!(v <= b.target + 1e-6)) {
+      b.shown = v
+      b.ghostV = v
+    } else if (v < b.target - 1e-6) {
+      if (t - b.dropT > 150) b.hitT = t
+      b.dropT = t
+      if (t - b.flashT > BAR.flashGapMs) hitBar(b, t)
+    }
+    b.target = v
+    if (b.shown > v && t - b.hitT >= BAR.holdMs) b.shown = Math.max(v, b.shown - dt * BAR.rate)
+    if (b.shown < v) b.shown = v
+    if (b.ghostV < b.shown) b.ghostV = b.shown
+    if (b.ghostV > b.shown && t - b.dropT >= BAR.ghostHoldMs) b.ghostV = Math.max(b.shown, b.ghostV - dt * BAR.ghostRate)
+    const f = Math.round(b.shown * 10000) / 10000
+    const g = Math.round(b.ghostV * 10000) / 10000
+    if (f !== b.wFill) {
+      b.wFill = f
+      b.fill.style.transform = `scaleX(${f})`
+    }
+    if (g !== b.wGhost) {
+      b.wGhost = g
+      b.ghost.style.transform = `scaleX(${g})`
+    }
+    const low = v > 0 && v <= 0.25 + 1e-6
+    if (low !== b.low) {
+      b.low = low
+      b.track.classList.toggle('is-low', low)
+    }
+  }
+
+  function enterHead(el: HTMLElement, kind: 'slam' | 'rise' | 'drop'): void {
+    if (rm) {
+      play(el, ...fade(320))
+      return
+    }
+    if (kind === 'slam')
+      play(
+        el,
+        [
+          { opacity: 0, transform: 'scale(1.6)', easing: 'cubic-bezier(.3,.6,.4,1)' },
+          { opacity: 1, transform: 'scale(.94)', offset: 0.55, easing: 'ease-out' },
+          { opacity: 1, transform: 'scale(1)' },
+        ],
+        { duration: 340 },
+      )
+    else if (kind === 'drop')
+      play(
+        el,
+        [
+          { opacity: 0, transform: 'translateY(-6%)', easing: 'cubic-bezier(.3,.7,.4,1)' },
+          { opacity: 1, transform: 'translateY(0.6%)', offset: 0.7 },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 380 },
+      )
+    else
+      play(
+        el,
+        [
+          { opacity: 0, transform: 'translateY(3%)' },
+          { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration: 360, easing: 'cubic-bezier(.2,.8,.3,1)' },
+      )
+  }
+
+  function onScreen(next: HudScreen, t: number): void {
+    const prev = screen
+    screen = next
+    ds.screen = next
+    if (next !== 'paused') lastPlay = next
+    if (prev === 'fight' && next !== 'paused') {
+      // Clear fight callouts so they never overlap result text.
+      for (const c of [dodgeCall, lateCall, slapCall, whiffCall]) stop(c)
+    }
+    if (next === 'title') {
+      if (rm) play(titleArt, ...fade(360))
+      else {
+        play(tMango, [{ opacity: 0, transform: 'translateX(-12%)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.3,1)' })
+        play(tCash, [{ opacity: 0, transform: 'translateX(12%)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.3,1)' })
+        play(vs, [{ opacity: 0, transform: 'scale(1.8)' }, { opacity: 1, transform: 'scale(.94)', offset: 0.7 }, { opacity: 1, transform: 'none' }], { duration: 360, delay: 160, easing: 'ease-out', fill: 'backwards' })
+      }
+      announce('Mango versus Cash. Marlin Deli. Tap to fight.')
+    } else if (next === 'fight') {
+      if (prev !== 'paused') {
+        if (rm) play(barWrap, ...fade(260))
+        else play(barWrap, [{ opacity: 0, transform: 'translateY(-60%)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.3,1)' })
+        announce('Fight')
+      }
+    } else if (next === 'paused') {
+      announce('Paused. Tap to resume.')
+    }
+    lastT = t
+  }
+
+  function barVisible(): boolean {
+    if (screen === 'fight') return true
+    if (screen === 'result') return phase !== 'sleeper'
+    if (screen === 'paused') return lastPlay === 'fight' || (lastPlay === 'result' && phase !== 'sleeper')
+    return false
+  }
+
+  function updateResult(v: HudView, t: number): void {
+    const r = v.result
+    if (v.screen === 'result' && r) {
+      if (!resultOn || r.outcome !== outcome) {
+        resultOn = true
+        resultT0 = t
+        phase = 'main'
+        outcome = r.outcome
+        ds.outcome = r.outcome
+        ds.phase = 'main'
+        if (r.outcome === 'win') {
+          enterHead(settled, 'slam')
+          if (!rm) {
+            play(uline, [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], { duration: 420, delay: 180, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' })
+            play(spark1, [{ opacity: 0, transform: 'scale(.2) rotate(-40deg)' }, { opacity: 1, transform: 'scale(1.25) rotate(0deg)', offset: 0.5 }, { opacity: 0.95, transform: 'scale(1) rotate(10deg)' }], { duration: 520, delay: 380, fill: 'backwards' })
+          }
+          announce('Beef settled. You win.')
+        } else if (r.outcome === 'loss') {
+          enterHead(chewed, 'drop')
+          announce('Chewed out. Cash wins.')
+        } else {
+          enterHead(alarm, 'drop')
+          announce('Car alarm. Draw.')
+        }
+      }
+      if (phase === 'main' && r.outcome === 'win' && r.sleeper && t - resultT0 >= sleeperDelayMs) {
+        phase = 'sleeper'
+        ds.phase = 'sleeper'
+        enterHead(stolen, 'rise')
+        announce('Hood stolen.')
+      }
+      // While a sleeper reveal is pending the KO keeps the screen to itself.
+      const gate = r.outcome !== 'win' || !r.sleeper || phase === 'sleeper'
+      const rem = r.canRematch && gate
+      const rep = r.canReplay && gate
+      if (rem !== canRematch || rep !== canReplay) {
+        canRematch = rem
+        canReplay = rep
+        rematchBtn.classList.toggle('is-on', rem)
+        hint.classList.toggle('is-on', rem)
+        replayBtn.classList.toggle('is-on', rep)
+        ds.btns = rem || rep ? '1' : '0'
+      }
+    } else if (v.screen !== 'paused' && resultOn) {
+      resultOn = false
+      outcome = ''
+      phase = 'main'
+      ds.phase = 'main'
+      ds.outcome = ''
+      ds.btns = '0'
+      canRematch = null
+      canReplay = null
+      rematchBtn.classList.remove('is-on')
+      replayBtn.classList.remove('is-on')
+      hint.classList.remove('is-on')
+    }
+  }
+
+  function updateFinisher(v: HudView): void {
+    const f = v.finisher
+    if (!f) return
+    const win = Math.max(1, nf(f.windowMs))
+    const z0 = Math.max(0, Math.min(win, nf(f.zoneStartMs)))
+    const z1 = Math.max(z0, Math.min(win, nf(f.zoneEndMs)))
+    const key = `${win}|${z0}|${z1}`
+    if (key !== zoneKey) {
+      zoneKey = key
+      const a0 = (z0 / win) * 360
+      const a1 = (z1 / win) * 360
+      const d = arcPath(zr, a0, a1)
+      zoneArc?.setAttribute('d', d)
+      zoneHalo?.setAttribute('d', d)
+      const tick = (a: number): string => {
+        const rad = (a * Math.PI) / 180
+        const r0 = R - FIN_RING.t - 3
+        const r1 = R + 3
+        const s = Math.sin(rad)
+        const c = -Math.cos(rad)
+        return `M ${(r0 * s).toFixed(2)} ${(r0 * c).toFixed(2)} L ${(r1 * s).toFixed(2)} ${(r1 * c).toFixed(2)}`
+      }
+      zoneTicks?.setAttribute('d', `${tick(a0)} ${tick(a1)}`)
+    }
+    const p = Math.round(clamp01(1 - nf(f.openElapsedMs) / win) * 500) / 500
+    if (p !== finP) {
+      finP = p
+      finWindow.set(p)
+    }
+    const held = f.heldMs
+    let hk: string
+    if (held === null || !Number.isFinite(held)) {
+      hk = 'idle'
+      finHeld.set(0)
+    } else {
+      const hp = clamp01(held / win)
+      finHeld.set(hp)
+      const deg = Math.round(hp * 3600) / 10
+      finNeedle.style.transform = `rotate(${deg}deg)`
+      hk = held < z0 ? 'early' : held <= z1 ? 'zone' : 'over'
+    }
+    if (hk !== heldKey) {
+      heldKey = hk
+      fin.dataset.hold = hk
+    }
+  }
+
+  function update(v: HudView): void {
+    const t = nf(now())
+    const dt = Math.min(100, Math.max(0, t - lastT))
+    lastT = t
+
+    const nextRm = !!v.settings.reducedMotion
+    if (nextRm !== rm) {
+      rm = nextRm
+      ds.rm = rm ? '1' : '0'
+    }
+    const mirror = v.mirrored ? '1' : '0'
+    if (ds.mirror !== mirror) ds.mirror = mirror
+    setToggle(tgMute, v.settings.muted, v.settings.muted ? ICONS.muted : ICONS.sound, v.settings.muted ? 'Muted' : 'Sound')
+    setToggle(tgMotion, v.settings.reducedMotion, v.settings.reducedMotion ? ICONS.calm : ICONS.motion, v.settings.reducedMotion ? 'Reduced' : 'Motion')
+    setToggle(tgHand, v.settings.leftHanded, ICONS.swipe, v.settings.leftHanded ? 'Lefty' : 'Righty')
+
+    if (v.screen !== screen) onScreen(v.screen, t)
+    updateResult(v, t)
+    const bv = barVisible() ? '1' : '0'
+    if (ds.bar !== bv) ds.bar = bv
+
+    // Nerve bars and clock.
+    const max = nf(v.maxNerve) || 4
+    stepBar(bars.mango, v.mango, max, t, dt)
+    stepBar(bars.cash, v.cash, max, t, dt)
+    const secs = Number.isFinite(v.timeLeftMs) ? Math.max(0, Math.ceil(v.timeLeftMs / 1000)) : 0
+    if (secs !== timerSecs) {
+      timerSecs = secs
+      timerText.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
+    }
+    const low = v.screen === 'fight' && secs > 0 && secs <= 5
+    if (low !== timerLow) {
+      timerLow = low
+      timer.classList.toggle('is-low', low)
+    }
+    const ch = v.charged && (v.screen === 'fight' || v.screen === 'paused') ? '1' : '0'
+    if (ds.charged !== ch) ds.charged = ch
+
+    // Prompts (fight only).
+    const pr: HudPrompt = v.screen === 'fight' ? v.prompt : 'none'
+    if (pr !== prompt) {
+      prompt = pr
+      ds.prompt = pr
+      const inner = pr === 'growl' ? growlIn : pr === 'swipe' ? swipeIn : pr === 'counter' ? counterIn : pr === 'finisher' ? finIn : null
+      if (inner && !rm) play(inner, [{ transform: 'translateY(3.5%)' }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' })
+    }
+    if (pr === 'growl' || growlP < 0) {
+      const p = v.charged ? 1 : clamp01(v.growlProgress)
+      if (p !== growlP) {
+        growlP = p
+        growlArc.set(p)
+      }
+      const gs = v.charged ? 'charged' : p > 0 ? 'growling' : 'idle'
+      if (gs !== growlState) {
+        growlState = gs
+        growl.dataset.state = gs
+      }
+    }
+    if (pr === 'swipe' || swipeOp < 0) {
+      const op = Math.round(clamp01(v.swipeHint) * 50) / 50
+      if (op !== swipeOp) {
+        swipeOp = op
+        swipeIn.style.opacity = String(op)
+      }
+    }
+    const n = v.counterTaps
+    if (n !== tapsLit) {
+      tapsLit = n
+      taps.forEach((tp, i) => tp.el.classList.toggle('is-lit', i < n))
+    }
+    if (pr === 'finisher') updateFinisher(v)
+  }
+
+  function flash(kind: FlashKind, opts: FlashOpts = {}): void {
+    const t = nf(now())
+    switch (kind) {
+      case 'charged':
+        burst(ringBurst, 1.5, 560)
+        punch(growlCharged, 1.18, 260)
+        if (!rm) play(badgeRing, [{ transform: 'scale(1.6)' }, { transform: 'scale(1)' }], { duration: 300, easing: 'cubic-bezier(.2,.9,.3,1.3)' })
+        announce('Charged')
+        break
+      case 'perfectDodge':
+        if (typeof opts.text === 'string') setSpanText(dodgeTxt, opts.text)
+        callout(dodgeCall, opts, 900)
+        if (!rm) {
+          play(
+            dodgeArrow.firstElementChild ?? dodgeArrow,
+            opts.hold
+              ? [{ transform: 'translateX(26%)' }, { transform: 'translateX(0)' }]
+              : [{ transform: 'translateX(26%)', easing: 'cubic-bezier(.1,.8,.3,1)' }, { transform: 'translateX(0)', offset: 0.2 }, { transform: 'translateX(-4%)' }],
+            { duration: opts.hold ? 220 : 900, fill: opts.hold ? 'forwards' : 'none' },
+          )
+        }
+        announce('Perfect dodge')
+        break
+      case 'counter1':
+      case 'counter2': {
+        const tp = taps[kind === 'counter1' ? 0 : 1]
+        if (tp) {
+          burst(tp.burst, 1.7, 420)
+          if (!rm) play(tp.lit, [{ transform: 'scale(.6)' }, { transform: 'scale(1.1)', offset: 0.55 }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' })
+        }
+        punch(counterLabel, kind === 'counter2' ? 1.16 : 1.1)
+        break
+      }
+      case 'struck':
+        play(vignette, [{ opacity: 0 }, { opacity: 1, offset: 0.14 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
+        if (opts.late || typeof opts.text === 'string') {
+          setSpanText(lateTxt, typeof opts.text === 'string' ? opts.text : 'Too late')
+          callout(lateCall, opts, 820)
+        }
+        if (t - bars.mango.flashT > BAR.flashGapMs) hitBar(bars.mango, t)
+        break
+      case 'mangoHit':
+      case 'cashHit': {
+        const b = kind === 'mangoHit' ? bars.mango : bars.cash
+        if (t - b.flashT > BAR.flashGapMs) hitBar(b, t)
+        break
+      }
+      case 'finisherSuccess':
+        if (typeof opts.text === 'string') setSpanText(slapTxt, opts.text)
+        callout(slapCall, opts, 1100)
+        burst(finBurst, 1.45, 520)
+        announce('Big slap')
+        break
+      case 'finisherMiss':
+        if (typeof opts.text === 'string') setSpanText(whiffTxt, opts.text)
+        callout(whiffCall, opts, 900)
+        if (!rm) play(finRing, [{ transform: 'translateX(0)' }, { transform: 'translateX(-4%)' }, { transform: 'translateX(3%)' }, { transform: 'translateX(-1.5%)' }, { transform: 'translateX(0)' }], { duration: 260 })
+        break
+      case 'timeUp':
+        if (typeof opts.text === 'string') setSpanText(timeTxt, opts.text)
+        callout(timeCall, opts, 1300)
+        play(timerFlash, [{ opacity: 0.9 }, { opacity: 0 }], { duration: 420, easing: 'ease-out' })
+        announce('Time up')
+        break
+    }
+  }
+
+  function destroy(): void {
+    for (const a of anims.values()) a.cancel()
+    anims.clear()
+    hud.remove()
+    root.classList.remove('cbh-host')
+  }
+
+  return { update, flash, destroy }
+}

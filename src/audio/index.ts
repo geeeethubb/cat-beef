@@ -1,0 +1,10 @@
+// Public surface of the audio module. See docs/CUES.md for the cue sheet and event mapping.
+export { createAudio } from './engine.ts'
+export type { AudioEngine, AudioEngineOptions, AudioInfo, EngineState, VoiceHandle } from './engine.ts'
+export { CUES, CUE_NAMES, isHeld } from './cues.ts'
+export type { CueDef, CueName, CueParamMap } from './cues.ts'
+export { chewPattern, mangoTaunt } from './pattern.ts'
+export type { ChewBeat, ChewOptions, TauntBeat } from './pattern.ts'
+export { scheduleChew, scheduleTaunt } from './demo.ts'
+export type { LawuParams, Syllable } from './synth/lawu.ts'
+export type { ReactVariant } from './synth/creatures.ts'

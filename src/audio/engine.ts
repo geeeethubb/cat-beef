@@ -1,0 +1,461 @@
+// Cat Beef audio engine: one AudioContext, sim-time scheduling, voices with cooldowns and limits,
+// a duckable world bus and a master limiter. All sounds are synthesized (see synth/); no samples.
+//
+// Clock: the sim timeline excludes pause. `syncClock(simNow)` is called every frame and keeps
+// `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
+// game is paused so both clocks freeze together; resume inside the tap that resumes the game.
+import { audio as tuning } from '../tuning.ts'
+import { CUES, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { Graph, dbToGain, hash32, mulberry32 } from './dsp.ts'
+import { createMix, type Mix } from './mix.ts'
+import { warmTasks } from './synth/procedural.ts'
+import type { CommonParams, SynthOut } from './synth/types.ts'
+
+export interface VoiceHandle {
+  readonly id: number
+  readonly cue: CueName
+}
+
+export type EngineState = 'locked' | 'running' | 'suspended' | 'interrupted' | 'closed' | 'unsupported' | 'offline'
+
+export interface AudioEngineOptions {
+  /** Render into an existing context (e.g. an OfflineAudioContext). No unlock needed; sim ms 0 = ctx 0 s. */
+  context?: BaseAudioContext
+  /** localStorage key for the mute flag; null disables persistence. Default 'catbeef.muted'. */
+  storageKey?: string | null
+  /** Master limiter + soft clip (default true). */
+  limiter?: boolean
+  /** Master gain (default tuning.audio.master). */
+  master?: number
+}
+
+export interface AudioInfo {
+  state: EngineState
+  muted: boolean
+  voices: number
+  offsetMs: number
+  sampleRate: number
+  baseLatencyMs: number
+  outputLatencyMs: number
+}
+
+export interface AudioEngine {
+  /** Call inside a user gesture: creates (webkit fallback) or resumes the AudioContext. Safe to repeat. */
+  unlock(): void
+  readonly muted: boolean
+  /** Persisted in localStorage 'catbeef.muted'; ramps the master mute gain. */
+  setMuted(muted: boolean): void
+  readonly state: EngineState
+  readonly context: BaseAudioContext | null
+  /** Suspend the context (pause). */
+  suspend(): void
+  /** Resume the context (outside a gesture this may be refused on iOS; prefer unlock()). */
+  resume(): void
+  /** Call every frame with the current sim time (ms). */
+  syncClock(simNowMs: number): void
+  /** Context time (s) for a sim time (ms). */
+  ctxTime(simMs: number): number
+  /**
+   * Schedule a cue at a sim time. Up to 60 ms in the past plays now; older is dropped. Returns null when
+   * nothing plays (locked, muted one-shot, cooldown, too late). Held cues sound until `stop`.
+   */
+  play<C extends CueName>(cue: C, atSimMs: number, params?: CueParamMap[C]): VoiceHandle | null
+  /** Stop (held: release) a voice at a sim time (default now). Null-safe. */
+  stop(handle: VoiceHandle | null | undefined, atSimMs?: number): void
+  /** Stop every voice of one cue. */
+  stopCue(cue: CueName, atSimMs?: number): void
+  /** Stop every voice except the ambience bed, reset cooldowns and the duck (rematch, replay). */
+  stopAll(atSimMs?: number): void
+  /** Duck the world bus (ambience, train) by `depthDb` from `atSimMs` for `ms`, then recover. */
+  duckAmbience(atSimMs: number, depthDb: number, ms: number): void
+  /**
+   * The tell in one call: chop the la-wu (8 ms), fade any tail flagged chokeOnTell, duck the world bus.
+   * Equivalent to stopCue('lawu') + duckAmbience().
+   */
+  tell(atSimMs: number, holdMs?: number, depthDb?: number): void
+  startAmbience(): void
+  stopAmbience(): void
+  isPlaying(handle: VoiceHandle | null | undefined): boolean
+  /** Analyser on the master output (created on demand), for meters and the lab. */
+  tap(): AnalyserNode | null
+  info(): AudioInfo
+}
+
+interface Voice {
+  readonly id: number
+  readonly cue: CueName
+  readonly start: number
+  end: number
+  readonly out: GainNode
+  readonly g: Graph
+  readonly res: SynthOut
+  readonly level: number
+  readonly held: boolean
+  readonly maxHoldEnd: number
+  stopped: boolean
+}
+
+/** Events this late still play (now). */
+const LATE_S = 0.06
+/** Clock offset error that forces a re-snap. */
+const SNAP_S = 0.075
+
+type WindowAudio = { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }
+
+export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
+  const storageKey = opts.storageKey === undefined ? 'catbeef.muted' : opts.storageKey
+  let ctx: BaseAudioContext | null = opts.context ?? null
+  const offline = ctx !== null && 'startRendering' in ctx
+  let live: AudioContext | null = null
+  const mixOpts = { limiter: opts.limiter ?? true, master: opts.master ?? tuning.master }
+  let mix: Mix | null = ctx ? createMix(ctx, mixOpts) : null
+  let unsupported = false
+  let muted = offline ? false : readMuted(storageKey)
+  let offset = 0
+  let synced = offline
+  let lastSim = 0
+  let nextId = 1
+  const voices: Voice[] = []
+  const lastStart = new Map<CueName, number>()
+  let amb: Voice | null = null
+  let ambWanted = false
+  let analyser: AnalyserNode | null = null
+
+  const canSchedule = (): boolean => offline || (live !== null && live.state === 'running')
+  const now = (): number => ctx?.currentTime ?? 0
+  const offlineEnd = (): number => {
+    const c = ctx as OfflineAudioContext
+    return c.length / c.sampleRate
+  }
+
+  /** Sim ms → ctx s, anchoring the clock on first use. */
+  function toCtx(simMs: number): number {
+    if (!synced && ctx) {
+      offset = ctx.currentTime - simMs / 1000
+      synced = true
+    }
+    return simMs / 1000 + offset
+  }
+
+  function warm(c: BaseAudioContext): void {
+    const tasks = warmTasks(c)
+    const step = (): void => {
+      const t0 = performance.now()
+      while (tasks.length && performance.now() - t0 < 4) tasks.shift()!()
+      if (tasks.length) setTimeout(step, 16)
+    }
+    setTimeout(step, 0)
+  }
+
+  function onState(): void {
+    synced = false
+    if (live?.state === 'running' && ambWanted && !amb) startAmb()
+  }
+
+  function stopVoice(v: Voice, at: number, fade?: number): void {
+    if (v.stopped) return
+    v.stopped = true
+    if (at <= v.start + 1e-4) {
+      // Never started: silence it entirely.
+      v.out.gain.setValueAtTime(0, v.start)
+      v.g.stop(v.start)
+      v.end = v.start + 0.01
+      return
+    }
+    if (v.res.release && fade === undefined) {
+      const silent = v.res.release(at)
+      v.g.stop(silent + 0.02)
+      v.end = Math.min(v.end, silent + 0.02)
+      return
+    }
+    const f = fade ?? v.res.cut ?? 0.012
+    v.out.gain.setValueAtTime(v.level, at)
+    v.out.gain.linearRampToValueAtTime(0, at + f)
+    v.g.stop(at + f + 0.005)
+    v.end = Math.min(v.end, at + f + 0.005)
+  }
+
+  function sweep(t: number): void {
+    for (let k = voices.length - 1; k >= 0; k--) {
+      const v = voices[k]!
+      if (v.held && !v.stopped && t >= v.maxHoldEnd - 0.05) stopVoice(v, Math.max(t, v.maxHoldEnd))
+      if (v.end + 0.25 < t) {
+        try {
+          v.out.disconnect()
+        } catch {
+          // already disconnected
+        }
+        voices.splice(k, 1)
+        if (v === amb) amb = null
+      }
+    }
+  }
+
+  function start<C extends CueName>(cue: C, atSimMs: number, params: CueParamMap[C] | undefined): Voice | null {
+    const c = ctx
+    const m = mix
+    if (!c || !m) return null
+    const def = CUES[cue] as CueDef<CueParamMap[C]>
+    const t = c.currentTime
+    let when = toCtx(atSimMs)
+    if (when < t - LATE_S) return null
+    if (when < t) when = t
+    const last = lastStart.get(cue)
+    if (last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return null
+    const overlapping = voices.filter((v) => v.cue === cue && !v.stopped && v.start <= when + 1e-4 && v.end > when)
+    if (overlapping.length >= def.maxVoices) {
+      const oldest = overlapping.reduce((a, b) => (a.start <= b.start ? a : b))
+      stopVoice(oldest, Math.max(when, oldest.start + 1e-3), 0.015)
+    }
+    const p = (params ?? {}) as CueParamMap[C]
+    const common = p as CommonParams
+    const rng = mulberry32(common.seed ?? hash32(cue, Math.round(atSimMs * 4)))
+    const semis = def.pitchVar > 0 ? (rng() * 2 - 1) * def.pitchVar : 0
+    const level = dbToGain(def.gainDb + (common.gainDb ?? 0))
+    const out = c.createGain()
+    out.gain.value = level
+    out.connect(m.bus[def.bus])
+    const g = new Graph(c)
+    let res: SynthOut
+    try {
+      res = def.synth({ g, ctx: c, out, t: when, rng, semis }, p)
+    } catch (e) {
+      out.disconnect()
+      console.warn(`[audio] cue ${cue} failed`, e)
+      return null
+    }
+    const v: Voice = {
+      id: nextId++,
+      cue,
+      start: when,
+      end: res.end,
+      out,
+      g,
+      res,
+      level,
+      held: def.held,
+      maxHoldEnd: def.held && def.maxHoldMs ? when + def.maxHoldMs / 1000 : Infinity,
+      stopped: false,
+    }
+    voices.push(v)
+    lastStart.set(cue, when)
+    if (offline && res.tick) res.tick(offlineEnd())
+    return v
+  }
+
+  function startAmb(): void {
+    if (amb || !ctx || !canSchedule()) return
+    const simNow = synced ? (ctx.currentTime - offset) * 1000 : lastSim
+    amb = start('ambience', simNow, {})
+  }
+
+  function resetDuck(at: number): void {
+    if (!mix) return
+    const p = mix.duck.gain
+    p.cancelScheduledValues(at)
+    p.setTargetAtTime(1, at, 0.05)
+  }
+
+  const engine: AudioEngine = {
+    unlock() {
+      if (offline || unsupported) return
+      if (!live) {
+        const w = globalThis as unknown as WindowAudio
+        const Ctor = w.AudioContext ?? w.webkitAudioContext
+        if (!Ctor) {
+          unsupported = true
+          return
+        }
+        try {
+          live = new Ctor({ latencyHint: 'interactive' })
+        } catch {
+          try {
+            live = new Ctor()
+          } catch {
+            unsupported = true
+            return
+          }
+        }
+        ctx = live
+        mix = createMix(live, mixOpts)
+        mix.mute.gain.value = muted ? 0 : 1
+        live.onstatechange = onState
+        warm(live)
+      }
+      if (live.state !== 'running') live.resume().catch(() => undefined)
+      try {
+        // iOS: a one-sample silent buffer started inside the gesture unlocks the output.
+        const b = live.createBuffer(1, 1, live.sampleRate)
+        const src = live.createBufferSource()
+        src.buffer = b
+        src.connect(live.destination)
+        src.start(0)
+      } catch {
+        // ignore
+      }
+      if (ambWanted) startAmb()
+    },
+
+    get muted() {
+      return muted
+    },
+
+    setMuted(b) {
+      muted = b
+      if (storageKey !== null) {
+        try {
+          localStorage.setItem(storageKey, b ? '1' : '0')
+        } catch {
+          // private mode / no storage
+        }
+      }
+      if (mix && ctx) {
+        const p = mix.mute.gain
+        const t = ctx.currentTime
+        p.cancelScheduledValues(t)
+        p.setTargetAtTime(b ? 0 : 1, t, 0.015)
+      }
+    },
+
+    get state(): EngineState {
+      if (unsupported) return 'unsupported'
+      if (offline) return 'offline'
+      if (!live) return 'locked'
+      return live.state as EngineState
+    },
+
+    get context() {
+      return ctx
+    },
+
+    suspend() {
+      live?.suspend().catch(() => undefined)
+    },
+
+    resume() {
+      live?.resume().catch(() => undefined)
+    },
+
+    syncClock(simNowMs) {
+      lastSim = simNowMs
+      if (!live || offline) return
+      if (live.state !== 'running') {
+        synced = false
+        return
+      }
+      const t = live.currentTime
+      const target = t - simNowMs / 1000
+      if (!synced || Math.abs(target - offset) > SNAP_S) {
+        offset = target
+        synced = true
+      } else offset += (target - offset) * 0.1
+      sweep(t)
+      amb?.res.tick?.(t + 3)
+    },
+
+    ctxTime(simMs) {
+      return toCtx(simMs)
+    },
+
+    play(cue, atSimMs, params) {
+      if (!canSchedule()) return null
+      if (muted && !CUES[cue].held) return null
+      const v = start(cue, atSimMs, params)
+      return v ? { id: v.id, cue } : null
+    },
+
+    stop(handle, atSimMs) {
+      if (!handle || !ctx) return
+      const v = voices.find((x) => x.id === handle.id)
+      if (!v) return
+      const t = ctx.currentTime
+      stopVoice(v, atSimMs === undefined ? t : Math.max(t, toCtx(atSimMs)))
+    },
+
+    stopCue(cue, atSimMs) {
+      if (!ctx) return
+      const t = ctx.currentTime
+      const at = atSimMs === undefined ? t : Math.max(t, toCtx(atSimMs))
+      for (const v of voices) if (v.cue === cue) stopVoice(v, at)
+    },
+
+    stopAll(atSimMs) {
+      if (!ctx) return
+      const t = ctx.currentTime
+      const at = atSimMs === undefined ? t : Math.max(t, toCtx(atSimMs))
+      for (const v of voices) if (v !== amb) stopVoice(v, at, 0.03)
+      lastStart.clear()
+      resetDuck(at)
+    },
+
+    duckAmbience(atSimMs, depthDb, ms) {
+      if (!ctx || !mix) return
+      const at = Math.max(ctx.currentTime, toCtx(atSimMs))
+      const p = mix.duck.gain
+      p.cancelScheduledValues(at)
+      p.setTargetAtTime(dbToGain(-Math.abs(depthDb)), at, 0.012)
+      p.setTargetAtTime(1, at + Math.max(0, ms) / 1000, 0.14)
+    },
+
+    tell(atSimMs, holdMs = 480, depthDb = 12) {
+      if (!ctx) return
+      const at = Math.max(ctx.currentTime, toCtx(atSimMs))
+      for (const v of voices) {
+        if (v.cue === 'lawu' || v.cue === 'smack') stopVoice(v, at, 0.008)
+        else if (CUES[v.cue].chokeOnTell) stopVoice(v, at, 0.06)
+      }
+      engine.duckAmbience(atSimMs, depthDb, holdMs)
+    },
+
+    startAmbience() {
+      ambWanted = true
+      startAmb()
+    },
+
+    stopAmbience() {
+      ambWanted = false
+      if (amb && ctx) stopVoice(amb, ctx.currentTime)
+      amb = null
+    },
+
+    isPlaying(handle) {
+      if (!handle) return false
+      const v = voices.find((x) => x.id === handle.id)
+      return !!v && !v.stopped && v.end > now()
+    },
+
+    tap() {
+      if (!ctx || !mix) return null
+      if (!analyser) {
+        analyser = ctx.createAnalyser()
+        analyser.fftSize = 2048
+        analyser.smoothingTimeConstant = 0
+        mix.output.connect(analyser)
+      }
+      return analyser
+    },
+
+    info() {
+      const lc = live as (AudioContext & { outputLatency?: number }) | null
+      return {
+        state: engine.state,
+        muted,
+        voices: voices.length,
+        offsetMs: offset * 1000,
+        sampleRate: ctx?.sampleRate ?? 0,
+        baseLatencyMs: (lc?.baseLatency ?? 0) * 1000,
+        outputLatencyMs: (lc?.outputLatency ?? 0) * 1000,
+      }
+    },
+  }
+  return engine
+}
+
+function readMuted(key: string | null): boolean {
+  if (key === null) return false
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}

@@ -1,0 +1,96 @@
+// Cue registry: every game sound, its synth, bus, level, cooldown, voice limit and pitch variation.
+// This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
+import type { Bus } from './mix.ts'
+import { charged, boxCrash, collarTick, duckSwish, finisherSlap, finisherWhiff, finisherWindup, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
+import { cashReact, growl, mangoHurt, sleeperSnore, spectatorOoh, type GrowlParams, type ReactParams } from './synth/creatures.ts'
+import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
+import { loseSting, winSting } from './synth/music.ts'
+import type { CommonParams, Synth } from './synth/types.ts'
+import { ambience, carAlarm, trainPass, type AmbienceParams, type TrainParams } from './synth/world.ts'
+
+export interface CueParamMap {
+  lawu: LawuParams
+  lawuMango: LawuParams
+  smack: SmackParams
+  ambience: AmbienceParams
+  trainPass: TrainParams
+  growl: GrowlParams
+  charged: PanParams
+  swipeWhoosh: PanParams
+  duckSwish: PanParams
+  slap: SlapParams
+  collarTick: PanParams
+  cashReact: ReactParams
+  mangoHurt: PanParams
+  struck: PanParams
+  finisherWindup: CommonParams
+  finisherSlap: PanParams
+  finisherWhiff: CommonParams
+  boxCrash: PanParams
+  carAlarm: PanParams
+  winSting: CommonParams
+  loseSting: CommonParams
+  sleeperSnore: PanParams
+  spectatorOoh: CommonParams
+  uiTap: CommonParams
+  rematchWhoosh: CommonParams
+  ringOpen: CommonParams
+}
+
+export type CueName = keyof CueParamMap
+
+export interface CueDef<P> {
+  readonly synth: Synth<P>
+  readonly bus: Bus
+  /** Cue trim (dB). */
+  readonly gainDb: number
+  /** Plays closer than this to the previous play of the same cue are dropped (ms). */
+  readonly cooldownMs: number
+  /** Overlapping voices allowed; the oldest is stolen (15 ms fade) beyond this. */
+  readonly maxVoices: number
+  /** Random pitch variation per play (± semitones). */
+  readonly pitchVar: number
+  /** Held sounds loop until `stop(handle)`. */
+  readonly held: boolean
+  /** Safety: held voices are released after this long (ms). */
+  readonly maxHoldMs?: number
+  /** Faded out by `tell()` so nothing rings over the silent tell. */
+  readonly chokeOnTell?: boolean
+  /** Nominal length (ms) for offline renders; for held cues, the hold length rendered. */
+  readonly renderMs: number
+}
+
+type Registry = { readonly [C in CueName]: CueDef<CueParamMap[C]> }
+
+export const CUES: Registry = {
+  lawu: { synth: lawu, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 3, pitchVar: 0.15, held: false, chokeOnTell: true, renderMs: 260 },
+  lawuMango: { synth: lawuMango, bus: 'voice', gainDb: 1, cooldownMs: 80, maxVoices: 2, pitchVar: 0.2, held: false, chokeOnTell: true, renderMs: 300 },
+  smack: { synth: smack, bus: 'voice', gainDb: 0, cooldownMs: 40, maxVoices: 3, pitchVar: 1, held: false, chokeOnTell: true, renderMs: 80 },
+  ambience: { synth: ambience, bus: 'world', gainDb: 5, cooldownMs: 0, maxVoices: 1, pitchVar: 0, held: true, renderMs: 8000 },
+  trainPass: { synth: trainPass, bus: 'world', gainDb: -1, cooldownMs: 8000, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 6500 },
+  growl: { synth: growl, bus: 'voice', gainDb: -2, cooldownMs: 120, maxVoices: 1, pitchVar: 0.3, held: true, maxHoldMs: 8000, chokeOnTell: true, renderMs: 1400 },
+  charged: { synth: charged, bus: 'sfx', gainDb: -5, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 600 },
+  swipeWhoosh: { synth: swipeWhoosh, bus: 'sfx', gainDb: 4, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 360 },
+  duckSwish: { synth: duckSwish, bus: 'sfx', gainDb: -2, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
+  slap: { synth: slap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 100 },
+  collarTick: { synth: collarTick, bus: 'sfx', gainDb: -9, cooldownMs: 60, maxVoices: 2, pitchVar: 1.5, held: false, renderMs: 160 },
+  cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420 },
+  mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460 },
+  struck: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 150, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 320 },
+  finisherWindup: { synth: finisherWindup, bus: 'sfx', gainDb: -1, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 2500, renderMs: 900 },
+  finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: -2.5, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000 },
+  finisherWhiff: { synth: finisherWhiff, bus: 'sfx', gainDb: 1, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 780 },
+  boxCrash: { synth: boxCrash, bus: 'sfx', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 2000 },
+  carAlarm: { synth: carAlarm, bus: 'sfx', gainDb: -9, cooldownMs: 3000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 3700 },
+  winSting: { synth: winSting, bus: 'music', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 1800 },
+  loseSting: { synth: loseSting, bus: 'music', gainDb: -2, cooldownMs: 1000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 2600 },
+  sleeperSnore: { synth: sleeperSnore, bus: 'voice', gainDb: 0, cooldownMs: 500, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 60000, renderMs: 7000 },
+  spectatorOoh: { synth: spectatorOoh, bus: 'sfx', gainDb: 2, cooldownMs: 800, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, renderMs: 1100 },
+  uiTap: { synth: uiTap, bus: 'ui', gainDb: -10, cooldownMs: 30, maxVoices: 2, pitchVar: 0.5, held: false, renderMs: 100 },
+  rematchWhoosh: { synth: rematchWhoosh, bus: 'ui', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 580 },
+  ringOpen: { synth: ringOpen, bus: 'sfx', gainDb: -6, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 520 },
+}
+
+export const CUE_NAMES = Object.keys(CUES) as CueName[]
+
+export const isHeld = (cue: CueName): boolean => CUES[cue].held

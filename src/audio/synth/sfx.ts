@@ -1,0 +1,347 @@
+// Combat and UI effects. Anticipation (windup), decision (duck swish), contact (slap, struck, finisher)
+// and recovery (collar ticks, reactions) each get a distinct timbre so they read with eyes closed.
+import { automate, perc, st, tanhCurve, type Pts } from '../dsp.ts'
+import { boxCrashBuffer, collarBuffer, crackBuffer, jingleBuffer, slapBuffer, struckBuffer } from './procedural.ts'
+import type { CommonParams, Synth, SynthCtx } from './types.ts'
+
+export interface PanParams extends CommonParams {
+  /** Stereo position −1..1 (default per cue: Mango left, Cash right). */
+  pan?: number
+}
+
+export interface SlapParams extends PanParams {
+  /** Counter tap number: the second slap is a touch higher and harder. */
+  n?: 1 | 2
+}
+
+function toOut(s: SynthCtx, node: AudioNode, pan = 0): void {
+  if (pan) {
+    const p = s.g.pan(pan)
+    node.connect(p.node)
+    p.node.connect(s.out)
+  } else node.connect(s.out)
+}
+
+/** Panner whose position follows keyframes (static on the old-WebKit fallback). Returns its input. */
+function panSweep(s: SynthCtx, pts: Pts): AudioNode {
+  const p = s.g.pan(pts[0]?.[1] ?? 0)
+  if (p.pan) automate(p.pan, s.t, pts)
+  p.node.connect(s.out)
+  return p.node
+}
+
+function oneShot(s: SynthCtx, buf: AudioBuffer, at: number, rate: number, gain: number, dest: AudioNode): number {
+  const src = s.g.buffer(buf, at, rate)
+  const g = s.g.gain(gain)
+  src.connect(g)
+  g.connect(dest)
+  return at + buf.duration / rate
+}
+
+/** Filtered noise band with frequency and gain keyframes. */
+function band(
+  s: SynthCtx,
+  dest: AudioNode,
+  kind: 'white' | 'pink' | 'brown',
+  type: BiquadFilterType,
+  q: number,
+  freq: Pts,
+  amp: Pts,
+  t0 = s.t,
+): void {
+  const end = t0 + (amp[amp.length - 1]?.[0] ?? 0.5) + 0.05
+  const n = s.g.noise(kind, t0, end, s.rng)
+  const f = s.g.filter(type, freq[0]?.[1] ?? 1000, q)
+  automate(f.frequency, t0, freq, 'exp')
+  const g = s.g.gain(0)
+  automate(g.gain, t0, amp)
+  n.connect(f)
+  f.connect(g)
+  g.connect(dest)
+}
+
+/** Cash's paw whiffing past Mango's head (right to left). */
+export const swipeWhoosh: Synth<PanParams> = (s) => {
+  const k = st(s.semis)
+  const d = 0.3
+  const out = panSweep(s, [[0, 0.45], [d, -0.45]])
+  band(s, out, 'pink', 'bandpass', 1.4, [[0, 380 * k], [0.14, 1500 * k], [d, 520 * k]], [[0, 0], [0.13, 0.9], [0.2, 0.35], [d, 0]])
+  band(s, out, 'brown', 'lowpass', 0.7, [[0, 420], [d, 380]], [[0, 0], [0.12, 0.6], [0.22, 0.2], [d, 0]])
+  return { end: s.t + d + 0.06 }
+}
+
+/** Mango ducks: a quick airy "zip" with a small falling chirp. */
+export const duckSwish: Synth<PanParams> = (s, p) => {
+  const k = st(s.semis)
+  const d = 0.16
+  const out = s.g.gain(1)
+  toOut(s, out, p.pan ?? -0.3)
+  const hp = s.g.filter('highpass', 1200)
+  hp.connect(out)
+  band(s, hp, 'white', 'bandpass', 1.1, [[0, 3400 * k], [0.12, 1300 * k]], [[0, 0], [0.018, 1], [0.05, 0.5], [d, 0]])
+  const zip = s.g.osc('sine', 1100 * k, s.t, s.t + d)
+  automate(zip.frequency, s.t, [[0, 1100 * k], [0.07, 520 * k]], 'exp')
+  const zg = s.g.gain(0)
+  perc(zg.gain, s.t, 0.12, 0.004, 0.025)
+  zip.connect(zg)
+  zg.connect(out)
+  return { end: s.t + d + 0.06 }
+}
+
+/** Counter slap on Cash's cheek: one dry tap. */
+export const slap: Synth<SlapParams> = (s, p) => {
+  const two = p.n === 2
+  const dest = s.g.gain(1)
+  toOut(s, dest, p.pan ?? 0.2)
+  const end = oneShot(s, slapBuffer(s.ctx, Math.floor(s.rng() * 4)), s.t, st(s.semis + (two ? 1.5 : 0)), two ? 1 : 0.85, dest)
+  return { end }
+}
+
+/** Mango's gold chain settling, 80–150 ms after a slap. */
+export const collarTick: Synth<PanParams> = (s, p) => {
+  const dest = s.g.gain(1)
+  toOut(s, dest, p.pan ?? -0.3)
+  return { end: oneShot(s, collarBuffer(s.ctx, Math.floor(s.rng() * 6)), s.t, st(s.semis), 1, dest) }
+}
+
+/** Cash's paw landing on Mango. */
+export const struck: Synth<PanParams> = (s, p) => {
+  const dest = s.g.gain(1)
+  toOut(s, dest, p.pan ?? -0.2)
+  const end = oneShot(s, struckBuffer(s.ctx, Math.floor(s.rng() * 3)), s.t, st(s.semis), 1, dest)
+  // A short fur rustle as Mango's head snaps back.
+  band(s, dest, 'pink', 'bandpass', 0.9, [[0, 2600], [0.12, 1400]], [[0, 0], [0.012, 0.12], [0.12, 0]], s.t + 0.01)
+  return { end }
+}
+
+/**
+ * The finisher hold. Rises for 300 ms, then a "ready" ping and an octave shimmer mark the 300–650 ms
+ * sweet spot; past 650 ms it sours and wobbles. Held: stops on release (30 ms fade).
+ */
+export const finisherWindup: Synth<CommonParams> = (s) => {
+  const { g, t } = s
+  const k = st(s.semis)
+  const fPts: Pts = [[0, 210 * k], [0.3, 420 * k], [0.65, 500 * k], [1.2, 540 * k]]
+  const a = g.osc('sawtooth', 210 * k, t, Infinity)
+  const b = g.osc('sawtooth', 210 * k, t, Infinity)
+  automate(a.frequency, t, fPts, 'exp')
+  automate(b.frequency, t, fPts, 'exp')
+  b.detune.setValueAtTime(12, t)
+  b.detune.setValueAtTime(12, t + 0.65)
+  b.detune.linearRampToValueAtTime(45, t + 0.9)
+  const lfo = g.osc('sine', 9, t, Infinity)
+  const wob = g.gain(0)
+  automate(wob.gain, t, [[0, 4], [0.3, 8], [0.65, 10], [0.85, 70]])
+  lfo.connect(wob)
+  wob.connect(a.detune)
+  wob.connect(b.detune)
+  const mix = g.gain(0.5)
+  a.connect(mix)
+  b.connect(mix)
+  const bp = g.filter('bandpass', 460 * k, 3)
+  automate(bp.frequency, t, [[0, 460 * k], [0.3, 920 * k], [0.65, 1100 * k], [1.2, 1200 * k]], 'exp')
+  const env = g.gain(0)
+  automate(env.gain, t, [[0, 0], [0.04, 0.35], [0.3, 0.6], [0.65, 0.75]])
+  mix.connect(bp)
+  bp.connect(env)
+  const sh = g.osc('sine', 840 * k, t, Infinity)
+  automate(sh.frequency, t, [[0, 840 * k], [0.3, 1680 * k], [0.65, 2000 * k], [1.2, 2160 * k]], 'exp')
+  const shg = g.gain(0)
+  automate(shg.gain, t, [[0, 0], [0.29, 0], [0.33, 0.16], [0.65, 0.14], [0.8, 0.04]])
+  sh.connect(shg)
+  const ping = g.osc('sine', 2637 * k, t + 0.3, t + 0.9)
+  const pg = g.gain(0)
+  perc(pg.gain, t + 0.3, 0.18, 0.002, 0.07)
+  ping.connect(pg)
+  const outG = g.gain(1)
+  env.connect(outG)
+  shg.connect(outG)
+  pg.connect(outG)
+  toOut(s, outG, -0.15)
+  return {
+    end: Infinity,
+    release: (at) => {
+      outG.gain.setValueAtTime(1, at)
+      outG.gain.linearRampToValueAtTime(0, at + 0.03)
+      return at + 0.035
+    },
+  }
+}
+
+/** Successful finisher: crack, slap, saturated low boom, sub punch, room tail and a chain sparkle. */
+export const finisherSlap: Synth<PanParams> = (s, p) => {
+  const { g, t, ctx } = s
+  const k = st(s.semis)
+  const bus = g.gain(1)
+  toOut(s, bus, p.pan ?? 0.15)
+  oneShot(s, crackBuffer(ctx), t, k, 0.75, bus)
+  oneShot(s, slapBuffer(ctx, Math.floor(s.rng() * 4)), t, 0.85 * k, 0.9, bus)
+  const boom = g.osc('sine', 115 * k, t, t + 0.95)
+  automate(boom.frequency, t, [[0, 115 * k], [0.35, 42 * k]], 'exp')
+  const bg = g.gain(0)
+  perc(bg.gain, t, 1, 0.004, 0.16)
+  const pre = g.gain(3 / 4)
+  const sh = g.shaper(tanhCurve(ctx, 4))
+  const post = g.gain(1 / Math.tanh(3))
+  const lp = g.filter('lowpass', 1200, 0)
+  const bl = g.gain(0.6)
+  boom.connect(bg)
+  bg.connect(pre)
+  pre.connect(sh)
+  sh.connect(post)
+  post.connect(lp)
+  lp.connect(bl)
+  bl.connect(bus)
+  const punch = g.osc('sine', 300 * k, t, t + 0.25)
+  automate(punch.frequency, t, [[0, 300 * k], [0.04, 70 * k]], 'exp')
+  const pg = g.gain(0)
+  perc(pg.gain, t, 0.5, 0.001, 0.025)
+  punch.connect(pg)
+  pg.connect(bus)
+  const room = g.noise('pink', t, t + 0.95, s.rng)
+  const rlp = g.filter('lowpass', 1800, 0)
+  const rg = g.gain(0)
+  perc(rg.gain, t, 0.28, 0.003, 0.12)
+  room.connect(rlp)
+  rlp.connect(rg)
+  rg.connect(bus)
+  const jd = g.gain(1)
+  toOut(s, jd, -0.3)
+  oneShot(s, jingleBuffer(ctx, Math.floor(s.rng() * 3)), t + 0.05, 1, 0.3, jd)
+  const ting = g.osc('sine', 3520 * k, t + 0.03, t + 1.2)
+  const tg = g.gain(0)
+  perc(tg.gain, t + 0.03, 0.1, 0.002, 0.2)
+  ting.connect(tg)
+  tg.connect(bus)
+  return { end: t + 1.22 }
+}
+
+/** Missed finisher: a big comic whoosh left to right and a sliding-down "fwooo". */
+export const finisherWhiff: Synth<CommonParams> = (s) => {
+  const { g, t } = s
+  const k = st(s.semis)
+  const out = panSweep(s, [[0, -0.5], [0.5, 0.6]])
+  band(s, out, 'pink', 'bandpass', 1.2, [[0, 260 * k], [0.2, 2200 * k], [0.5, 340 * k]], [[0, 0], [0.18, 1], [0.32, 0.4], [0.5, 0]])
+  band(s, out, 'brown', 'lowpass', 0.7, [[0, 320], [0.45, 300]], [[0, 0], [0.15, 0.8], [0.45, 0]])
+  const tone = g.osc('triangle', 900 * k, t + 0.2, t + 0.75)
+  automate(tone.frequency, t + 0.2, [[0, 900 * k], [0.5, 260 * k]], 'exp')
+  const vib = g.osc('sine', 7, t + 0.2, t + 0.75)
+  const vd = g.gain(30)
+  vib.connect(vd)
+  vd.connect(tone.detune)
+  const tg = g.gain(0)
+  automate(tg.gain, t, [[0, 0], [0.22, 0], [0.27, 0.22], [0.6, 0.16], [0.72, 0]])
+  tone.connect(tg)
+  tg.connect(out)
+  return { end: t + 0.78 }
+}
+
+/** Cash tumbling into the box pile (boxes are to the right of the hood). */
+export const boxCrash: Synth<PanParams> = (s, p) => {
+  const dest = s.g.gain(1)
+  toOut(s, dest, p.pan ?? 0.45)
+  return { end: oneShot(s, boxCrashBuffer(s.ctx, Math.floor(s.rng() * 2)), s.t, st(s.semis), 1, dest) }
+}
+
+/** Growl charge banked: bright gold "shing" plus the chain jingling. */
+export const charged: Synth<PanParams> = (s, p) => {
+  const { g, t, ctx } = s
+  const k = st(s.semis)
+  const bus = g.gain(1)
+  toOut(s, bus, p.pan ?? -0.25)
+  // A short gold "ting" (inharmonic bell partials, slightly detuned twins) that is gone well before
+  // the chew climax, so it never covers the tell.
+  const ratios = [1, 1.5, 2.01, 2.52, 3.17, 4.03]
+  const amps = [0.22, 0.17, 0.15, 0.1, 0.075, 0.05]
+  const taus = [0.13, 0.1, 0.085, 0.07, 0.055, 0.045]
+  for (let i = 0; i < ratios.length; i++) {
+    for (const twin of [1, 1.003]) {
+      const o = g.osc('sine', 2093 * ratios[i]! * twin * k, t, t + 0.85)
+      const og = g.gain(0)
+      perc(og.gain, t, amps[i]! * (twin === 1 ? 1 : 0.5), 0.003, taus[i]!)
+      o.connect(og)
+      og.connect(bus)
+    }
+  }
+  const hp = g.filter('highpass', 3000)
+  hp.connect(bus)
+  band(s, hp, 'white', 'bandpass', 0.9, [[0, 4000], [0.1, 9000]], [[0, 0], [0.01, 0.3], [0.1, 0]])
+  const glint = g.osc('sine', 1500 * k, t, t + 0.12)
+  automate(glint.frequency, t, [[0, 1500 * k], [0.06, 3200 * k]], 'exp')
+  const gg = g.gain(0)
+  automate(gg.gain, t, [[0, 0], [0.01, 0.12], [0.09, 0]])
+  glint.connect(gg)
+  gg.connect(bus)
+  oneShot(s, jingleBuffer(ctx, Math.floor(s.rng() * 3)), t + 0.02, 1, 0.3, bus)
+  return { end: t + 0.86 }
+}
+
+/** The finisher ring appears: a soft gold shimmer swell (extra cue). */
+export const ringOpen: Synth<CommonParams> = (s) => {
+  const { g, t } = s
+  const k = st(s.semis)
+  const env = g.gain(0)
+  env.gain.setValueAtTime(0, t)
+  env.gain.linearRampToValueAtTime(1, t + 0.07)
+  env.gain.setTargetAtTime(0, t + 0.07, 0.09)
+  const am = g.gain(0.85)
+  const trem = g.osc('sine', 11, t, t + 0.5)
+  const td = g.gain(0.15)
+  trem.connect(td)
+  td.connect(am.gain)
+  for (const [f, a] of [[1319, 0.5], [1976, 0.35], [2637, 0.2]] as const) {
+    const o = g.osc('sine', f * k, t, t + 0.5)
+    const og = g.gain(a)
+    o.connect(og)
+    og.connect(am)
+  }
+  am.connect(env)
+  toOut(s, env, -0.1)
+  return { end: t + 0.52 }
+}
+
+/** UI tap: a tiny soft tick. */
+export const uiTap: Synth<CommonParams> = (s) => {
+  const { g, t } = s
+  const k = st(s.semis)
+  for (const [type, f, a, tau] of [['sine', 1650, 0.6, 0.014], ['triangle', 2480, 0.3, 0.008]] as const) {
+    const o = g.osc(type, f * k, t, t + 0.09)
+    const og = g.gain(0)
+    perc(og.gain, t, a, 0.001, tau)
+    o.connect(og)
+    og.connect(s.out)
+  }
+  return { end: t + 0.1 }
+}
+
+/** Rematch transition: a rising reverse swell in two crossing layers, ending in a pop. */
+export const rematchWhoosh: Synth<CommonParams> = (s) => {
+  const { g, t } = s
+  const k = st(s.semis)
+  const amp: Pts = [[0, 0.001], [0.38, 0.9], [0.42, 1], [0.47, 0.001]]
+  const a = panSweep(s, [[0, -0.5], [0.45, 0.5]])
+  const b = panSweep(s, [[0, 0.5], [0.45, -0.5]])
+  const n1 = g.noise('white', t, t + 0.55, s.rng)
+  const f1 = g.filter('bandpass', 300 * k, 2)
+  automate(f1.frequency, t, [[0, 300 * k], [0.42, 3200 * k]], 'exp')
+  const g1 = g.gain(0)
+  automate(g1.gain, t, amp, 'exp')
+  n1.connect(f1)
+  f1.connect(g1)
+  g1.connect(a)
+  const n2 = g.noise('pink', t, t + 0.55, s.rng)
+  const f2 = g.filter('bandpass', 220 * k, 1.5)
+  automate(f2.frequency, t, [[0, 220 * k], [0.42, 2400 * k]], 'exp')
+  const g2 = g.gain(0)
+  automate(g2.gain, t, amp, 'exp')
+  n2.connect(f2)
+  f2.connect(g2)
+  g2.connect(b)
+  const pop = g.osc('sine', 600 * k, t + 0.42, t + 0.55)
+  automate(pop.frequency, t + 0.42, [[0, 600 * k], [0.03, 1200 * k]], 'exp')
+  const pg = g.gain(0)
+  perc(pg.gain, t + 0.42, 0.3, 0.002, 0.02)
+  pop.connect(pg)
+  pg.connect(s.out)
+  return { end: t + 0.58 }
+}

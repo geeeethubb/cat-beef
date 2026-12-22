@@ -5,3 +5,6 @@
 *.glb binary
 *.webp binary
 *.ktx2 binary
+*.ttf binary
+# upstream licence text, kept byte-identical (see public/fonts/PROVENANCE.md)
+public/fonts/OFL.txt -whitespace

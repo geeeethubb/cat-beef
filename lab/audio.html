@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Cat Beef — audio lab</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --bg: #140f0b;
+        --panel: #221911;
+        --line: #3a2a1d;
+        --text: #f3e6d4;
+        --dim: #a8927a;
+        --mango: #ffc21a;
+        --cash: #1ee6ff;
+        --hot: #ff6a3d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: radial-gradient(120% 70% at 50% 0%, #2c1d12 0%, var(--bg) 60%);
+        color: var(--text);
+        font: 14px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        min-height: 100vh;
+        padding: 12px max(12px, env(safe-area-inset-right)) 40px max(12px, env(safe-area-inset-left));
+      }
+      header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+      h1 { margin: 0; font-size: 20px; font-style: italic; font-weight: 900; letter-spacing: 0.5px; color: var(--mango); }
+      h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--dim); }
+      .pill { padding: 3px 10px; border-radius: 999px; background: #000; border: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+      .pill.on { color: #0b0b0b; background: var(--cash); border-color: var(--cash); }
+      section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      button {
+        appearance: none; border: 1px solid var(--line); background: #2e2217; color: var(--text);
+        padding: 9px 12px; border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer;
+        touch-action: manipulation; min-height: 40px;
+      }
+      button:hover { border-color: #6a4c33; }
+      button:active { transform: translateY(1px); }
+      button.big { background: linear-gradient(180deg, #ffcf3d, #e9a400); color: #1a1007; border: 0; font-weight: 900; font-style: italic; }
+      button.cash { border-color: #126f7c; }
+      button.held { border-style: dashed; }
+      button.active { background: var(--hot); color: #140700; border-color: var(--hot); }
+      label { color: var(--dim); display: inline-flex; gap: 6px; align-items: center; }
+      input[type='range'] { width: 140px; accent-color: var(--mango); }
+      output { min-width: 3.2em; color: var(--text); font-variant-numeric: tabular-nums; }
+      #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+      #grid button { text-align: left; }
+      #grid small { display: block; color: var(--dim); font-weight: 400; font-size: 11px; }
+      canvas { width: 100%; height: 180px; display: block; border-radius: 8px; background: #000; }
+      #log { font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--dim); white-space: pre-wrap; max-height: 160px; overflow: auto; margin: 8px 0 0; }
+      a { color: var(--cash); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>CAT BEEF · AUDIO LAB</h1>
+      <span id="state" class="pill">locked — tap any button</span>
+      <label><input id="mute" type="checkbox" /> mute (M)</label>
+    </header>
+
+    <section>
+      <h2>La-wu-la-wu (Cash)</h2>
+      <div class="row">
+        <button class="big" id="chew">Chew → tell</button>
+        <label>chew <input id="chewMs" type="range" min="1200" max="1900" step="10" value="1700" /><output id="chewMsV">1700</output>ms</label>
+        <label><input id="street" type="checkbox" checked /> street bed</label>
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <button class="cash" id="la">la</button>
+        <button class="cash" id="wu">wu</button>
+        <button class="cash" id="smackTk">smack tk</button>
+        <button class="cash" id="smackPop">smack pop</button>
+        <label>intensity <input id="int" type="range" min="0" max="1" step="0.01" value="0.6" /><output id="intV">0.60</output></label>
+        <label>pitch <input id="pitch" type="range" min="-5" max="5" step="0.1" value="0" /><output id="pitchV">0.0</output>st</label>
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <button id="taunt">Mango taunt (3 beats)</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>One exchange</h2>
+      <div class="row">
+        <button class="big" id="demo">Play one exchange</button>
+        <button id="demoWav">Render exchange WAV</button>
+        <button id="stopAll">Stop all</button>
+        <button id="duck">Duck world −12 dB</button>
+      </div>
+      <div id="log"></div>
+    </section>
+
+    <section>
+      <h2>Cues <span style="text-transform: none; letter-spacing: 0">(dashed = held: press again to stop)</span></h2>
+      <div id="grid"></div>
+    </section>
+
+    <section>
+      <h2>Master spectrogram</h2>
+      <canvas id="spec" width="900" height="180"></canvas>
+    </section>
+
+    <script type="module" src="./audio.ts"></script>
+  </body>
+</html>

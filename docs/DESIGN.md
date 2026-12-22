@@ -36,6 +36,7 @@ All timestamps are milliseconds on one monotonic timeline that **excludes pause*
 * Chew lasts `U[chewMinMs, chewMaxMs]` = 1200–1900 ms, drawn from the seeded RNG (integer ms).
 * A press that is held while the phase is `chew` is a growl. **Decision:** growl time is the overlap of the current continuous hold with this exchange's chew phase, so a hold that starts during `recover`/`intro` counts from chew start. A release or cancel discards partial growl.
 * When growl reaches `rules.charge` (400 ms) the charge banks immediately (`charged` event) and the gold ring completes. A charged player can skip further growls; growling again while charged is cosmetic.
+* **Decision (late release):** a banked charge is never taken back, so a release stamped just before the 400 ms mark but delivered after it keeps the charge; only window closes wait `graceMs`.
 * A swipe is allowed while held.
 
 ### 2. Tell and dodge
@@ -52,6 +53,7 @@ All timestamps are milliseconds on one monotonic timeline that **excludes pause*
 
 ### 4. Finisher (and Gold Rush, locked)
 * Offered only when the player is charged and landed two counter taps. **Decision:** the 1200 ms finisher window opens at the second tap.
+* **Decision (zero nerve):** no window opens when the two taps already take Cash to 0 ("End on zero"): the exchange resolves at the second tap and the round ends by KO.
 * The finisher press is the first new press after the window opens (the second tap's own press and release do not count). `press = t − open`, `release = t − open`.
 * Success (via `exchange()`): press and release inside 1200 ms and the hold lasts 300–650 ms: two more points. A press that misses spends the charge. No press at all keeps the charge (as `exchange()` does).
 * Resolves at the release, or at `open + 1200 + graceMs`.
@@ -68,6 +70,8 @@ All timestamps are milliseconds on one monotonic timeline that **excludes pause*
 * Only one pointer is tracked; extra fingers are ignored until it lifts. Pointer capture is set on down.
 * `pointercancel`, lost capture, pause and blur cancel the active gesture: the hold and any finisher press in progress are discarded.
 * Keyboard: Space/Enter = press/release (key repeat ignored), ArrowLeft or A = swipe (ArrowRight or D in left-handed mode), P/Escape = pause, M = mute.
+* **Decision (mixed input):** one gesture at a time (a pointer or a held Space/Enter) and any other press is ignored until it ends; a swipe key is the swipe of the active gesture whichever source holds it (mouse hold + ArrowLeft dodges), or a gesture of its own when none is active.
+* **Decision (malformed input):** a swipe whose distance is not a finite number is ignored, like an input with a non-finite time.
 * Pause on `visibilitychange` (hidden) and window `blur`. Resume requires a tap that is not passed to the game.
 
 ## 4. Architecture
