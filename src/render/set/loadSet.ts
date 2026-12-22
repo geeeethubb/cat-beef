@@ -32,6 +32,21 @@ function prop<T>(o: THREE.Object3D, key: string): T | undefined {
   return v as T | undefined
 }
 
+/** Every vertex on one plane with parallel normals (a single sheet). */
+function isFlatSheet(g: THREE.BufferGeometry): boolean {
+  const n = g.attributes.normal
+  const p = g.attributes.position
+  if (!n || !p || p.count < 3) return false
+  const n0 = new THREE.Vector3().fromBufferAttribute(n, 0)
+  const p0 = new THREE.Vector3().fromBufferAttribute(p, 0)
+  const v = new THREE.Vector3()
+  for (let i = 1; i < p.count; i++) {
+    if (Math.abs(n0.dot(v.fromBufferAttribute(n, i))) < 0.9999) return false
+    if (Math.abs(n0.dot(v.fromBufferAttribute(p, i).sub(p0))) > 1e-4) return false
+  }
+  return true
+}
+
 function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<string, THREE.Object3D>): void {
   obj.traverse((o) => {
     const name = prop<string>(o, 'cb_name')
@@ -96,6 +111,10 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
       out.push(mat)
     }
     mesh.material = Array.isArray(mesh.material) ? out : out[0]!
+    // one flat transparent double-sided sheet (the fence): three.js draws it twice a frame, back faces then front,
+    // rebuilding the program both times; no face of a single plane can lie behind another, so one pass is the same
+    const sheet = out.length === 1 ? out[0]! : null
+    if (sheet?.transparent && sheet.side === THREE.DoubleSide && isFlatSheet(mesh.geometry)) sheet.forceSinglePass = true
     if (isSky) {
       // drawn first behind everything; never culled (the camera sits inside it)
       mesh.renderOrder = -10

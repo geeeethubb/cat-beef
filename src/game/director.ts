@@ -971,9 +971,9 @@ export class Director {
     const glow = Math.max(0, 1 - (simNow - this.chargeGlowT) / 700)
     const chainMat = this.cast.mango.chain?.mesh.material as THREE.MeshStandardMaterial | undefined
     if (chainMat) chainMat.emissiveIntensity = 0.35 + 1.4 * glow
-    for (const a of this.cast.all) if (a.holder.visible) a.update(now)
+    for (const a of this.cast.all) if (a.holder.visible && !this.cast.culling?.skip(a, now)) a.update(now)
     // contacts and IK after every cat has posed, so paws read this frame's cheeks
-    for (const a of this.cast.all) if (a.holder.visible) a.solveContacts()
+    for (const a of this.cast.all) if (a.holder.visible && !this.cast.culling?.skip(a, now)) a.solveContacts()
     this.cam.update(now, aspect)
   }
 

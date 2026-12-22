@@ -158,6 +158,16 @@ export const render = {
   minRenderScale: 0.6,
   shadowMapSize: 1024,
   targetFrameMs: 16.7,
+  /**
+   * View culling: radius of each cat's hip sphere as a multiple of its rest reach (hips to farthest bone, 0.48 m).
+   * Measured farthest vertex over the seed-7 round: fighters 1.32x (finisher swing), sitters 1.06x (whiskers);
+   * the fighters' extra covers a lunge while they are culled.
+   */
+  cullSphere: { fighter: 1.9, sitter: 1.2 },
+  /** A culled cat is still posed this often (show ms) so its springs, blinks and cull test stay current. */
+  cullRefreshMs: 250,
+  /** Spectator contact shadow (metres, model frame: width across the cat, length along it). */
+  blobShadow: { opacity: 0.42, width: 0.3, length: 0.46, forward: 0.05, lift: 0.004 },
 } as const
 
 /** Audio levels. */

@@ -6,6 +6,8 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import layout from '../layout.json'
 import { CatRig, buildDebugCat } from './rig.ts'
 import { CatActor, type Style } from './actor.ts'
+import { depthMaterial, mergeSkinnedParts, shareSkeletons, splitSharedMaterials } from './batching.ts'
+import { CastCulling, blobShadow } from './culling.ts'
 import { acting } from '../../tuning.ts'
 
 export interface Cast {
@@ -16,6 +18,14 @@ export interface Cast {
   all: CatActor[]
   /** Which models came from GLBs (the rest are debug skeletons). */
   loaded: string[]
+  /** View culling: the director asks it before posing a cat (absent: pose and draw every cat). */
+  culling?: CastCulling
+}
+
+/** Download progress for the loading poster (bytes when the server sends a length, else 0/0 until done). */
+export interface LoadReporter {
+  progress(url: string, loaded: number, total: number): void
+  done(url: string): void
 }
 
 type V3 = [number, number, number]
@@ -31,23 +41,29 @@ const DEBUG_COLORS: Record<string, string> = {
   grey: '#7d8794',
 }
 
-async function tryLoad(loader: GLTFLoader, url: string): Promise<THREE.Group | null> {
+async function tryLoad(loader: GLTFLoader, url: string, report?: LoadReporter): Promise<THREE.Group | null> {
   try {
-    const g = await loader.loadAsync(url)
+    report?.progress(url, 0, 0)
+    const g = await loader.loadAsync(url, report && ((e) => report.progress(url, e.loaded, e.total)))
     return g.scene
   } catch {
     return null
+  } finally {
+    report?.done(url)
   }
 }
 
-async function tryTexture(url: string): Promise<THREE.Texture | null> {
+async function tryTexture(url: string, report?: LoadReporter): Promise<THREE.Texture | null> {
   try {
+    report?.progress(url, 0, 0)
     const t = await new THREE.TextureLoader().loadAsync(url)
     t.colorSpace = THREE.SRGBColorSpace
     t.flipY = false // glTF UV convention
     return t
   } catch {
     return null
+  } finally {
+    report?.done(url)
   }
 }
 
@@ -200,6 +216,9 @@ function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
     m.castShadow = m.name !== 'whiskers' && !m.name.startsWith('eye')
     m.receiveShadow = false
     m.frustumCulled = false // skinned + root motion: bounds are unreliable
+    // one depth material per shader config: the shadow pass otherwise shares one between morphing bodies,
+    // plain parts and static props and rebuilds its program on every switch
+    m.customDepthMaterial = depthMaterial(m)
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const mat of mats) {
       const std = mat as THREE.MeshStandardMaterial
@@ -228,18 +247,32 @@ export interface CastOptions {
   envMap: THREE.Texture | null
   /** Force debug skeletons (animation lab). */
   debug?: boolean
+  /** Loading poster: download progress of every GLB and coat texture. */
+  report?: LoadReporter
 }
 
 export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise<Cast> {
   const loader = new GLTFLoader()
   const loaded: string[] = []
+  // every coat texture downloads alongside the GLBs (they used to wait for the GLBs, then for each other)
+  const coats = new Map<string, Promise<THREE.Texture | null>>()
+  const coatTex = (coat: string): Promise<THREE.Texture | null> => {
+    let p = coats.get(coat)
+    if (!p) coats.set(coat, (p = tryTexture(`${opts.base}coat_${coat}.jpg`, opts.report)))
+    return p
+  }
+  if (!opts.debug) for (const coat of ['sleeper', ...layout.spectators.map((s) => s.coat)]) void coatTex(coat)
   const [mangoG, cashG, baseG] = opts.debug
     ? [null, null, null]
     : await Promise.all([
-        tryLoad(loader, opts.base + 'mango.glb'),
-        tryLoad(loader, opts.base + 'cash.glb'),
-        tryLoad(loader, opts.base + 'cat_base.glb'),
+        tryLoad(loader, opts.base + 'mango.glb', opts.report),
+        tryLoad(loader, opts.base + 'cash.glb', opts.report),
+        tryLoad(loader, opts.base + 'cat_base.glb', opts.report),
       ])
+  // fewer draw calls per cat; the base model before it is cloned, so every clone inherits the merge
+  if (mangoG) mergeSkinnedParts(mangoG, false)
+  if (cashG) mergeSkinnedParts(cashG, false)
+  if (baseG) mergeSkinnedParts(baseG, true)
 
   const make = async (name: string, style: Style, coat: string, pos: V3, yawDeg: number, seed: number, phase: number): Promise<CatActor> => {
     let model: THREE.Object3D
@@ -251,12 +284,14 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
       loaded.push('cash')
     } else if (baseG && name !== 'mango' && name !== 'cash') {
       model = cloneSkinned(baseG)
-      const tex = await tryTexture(`${opts.base}coat_${coat}.jpg`)
+      shareSkeletons(model)
+      const tex = await coatTex(coat)
       if (tex) applyCoat(model, tex)
       loaded.push(name)
     } else {
       model = buildDebugCat(DEBUG_COLORS[coat] ?? '#999')
     }
+    splitSharedMaterials(model)
     prepModel(model, opts.envMap)
     const holder = new THREE.Group()
     holder.name = `cat:${name}`
@@ -290,5 +325,17 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
     i++
   }
   if (mango.rig.has('neck')) mango.attachChain(opts.envMap)
-  return { mango, cash, sleeper, spectators, all: [mango, cash, sleeper, ...spectators], loaded }
+  const all = [mango, cash, sleeper, ...spectators]
+  const culling = new CastCulling()
+  for (const a of all) {
+    const spectator = spectators.includes(a)
+    // spectators: a contact blob instead of shadow-map draws
+    if (spectator)
+      a.rig.root.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) o.castShadow = false
+      })
+    culling.add(a, spectator ? blobShadow() : null)
+  }
+  culling.install(scene)
+  return { mango, cash, sleeper, spectators, all, loaded, culling }
 }
