@@ -51,6 +51,8 @@ export function blobShadow(): THREE.Mesh {
 
 /** Clips that carry a cat further than the padding (sim-driven root motion): never culled while they run. */
 const ROOT_MOTION = new Set<ClipName>(['launch', 'inBoxes', 'knockedOff', 'flee', 'startle'])
+/** 60 Hz steps of chain settling after a catch-up (100 ms): the loop hangs before the cat is drawn again. */
+const CHAIN_SETTLE_STEPS = 6
 
 interface CullState {
   actor: CatActor
@@ -161,7 +163,14 @@ export class CastCulling {
     }
     a.solveContacts()
     a.holder.updateMatrixWorld(true)
-    if (a.chain) a.chain.mesh.updateMatrixWorld()
+    if (a.chain) {
+      // The chain's verlet ring only moved in clamped 50 ms steps on the 250 ms refreshes while the cat was hidden,
+      // so it trails the neck (a teleport such as the victory placement leaves it tangled behind the chest).
+      // Re-seat it on the posed neck and let it settle into its hang for 100 ms before the first frame back.
+      a.chain.reset()
+      for (let k = 0; k < CHAIN_SETTLE_STEPS; k++) a.chain.update(1000 / 60)
+      a.chain.mesh.updateMatrixWorld()
+    }
   }
 
   private placeBlob(s: CullState): void {
