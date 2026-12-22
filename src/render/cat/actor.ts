@@ -51,9 +51,11 @@ export interface ChewPlan {
 
 const LID_CLOSED_DEG = 58
 const DEG = Math.PI / 180
-/** Body centre (model frame) the sleeper's side-roll pivots about, and how far the rolled body sinks to rest on the hood. */
-const CURL_PIVOT = new THREE.Vector3(0, 0.2, -0.04)
-const CURL_DROP = 0.115
+/** How far the sleeper's belly-down body sinks to rest on the hood (legs folded under it), m. */
+const CURL_DROP = 0.15
+/** Per-joint pitch that lays the rest tail (a vertical "?") flat behind the hips, and the wrap per joint (deg). */
+const CURL_TAIL_FLAT = [-52, -20, -21, -22, -23, -20]
+const CURL_TAIL_WRAP = -36
 const _v = new THREE.Vector3()
 const _v2 = new THREE.Vector3()
 const _v3 = new THREE.Vector3()
@@ -527,23 +529,25 @@ export class CatActor {
         break
       }
       case 'curl': {
-        // art 07: asleep in a tight curl on the warm hood, face tucked onto the paws, tail wrapped round, eyes
-        // shut, a contented little smile. Rolling onto the side turns spine flexion into the curl; the roll
-        // pivots about the middle of the body (not the feet), so the curl stays where it was placed and rests
-        // on the hood instead of swinging a body length sideways.
-        const roll = 78
-        _q.setFromAxisAngle(_v.set(0, 0, 1), roll * DEG)
-        const piv = _v2.copy(CURL_PIVOT)
-        const off = piv.clone().sub(piv.clone().applyQuaternion(_q))
-        p.root.roll += roll
-        p.root.x += off.x
-        p.root.y += off.y - CURL_DROP
-        p.root.z += off.z
-        p.rot('pelvis', -30).rot('spine', 30).rot('chest', 30).rot('neck', 46).rot('head', 30, -8, 0)
-        for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 36)
+        // art 07: asleep in a donut on the warm hood. Belly down and sunk onto the metal, the body bends round
+        // to its left in the ground plane (hips swung one way, shoulders and head the other) so the head comes
+        // back to face the lens, chin down on the forepaws; the tail wraps round the front of the donut. Eyes
+        // shut, a contented little smile, slow breathing (layerBreath).
+        p.root.yaw -= 25
+        p.root.y -= CURL_DROP
+        p.rot('pelvis', 0, -60, 0).rot('spine', 4, 40, 0).rot('chest', 6, 40, 0).rot('neck', 26, 45, 0).rot('head', 6, 35, -6)
+        // the "?" of the rest tail laid flat on the hood, then wrapped round the front of the donut: each joint
+        // curls about the world vertical, which in a joint's (pitched) frame mixes yaw and roll
+        let pitch = 0
+        for (let i = 0; i < 6; i++) {
+          const rx = CURL_TAIL_FLAT[i]!
+          const psi = (pitch + rx / 2) * DEG
+          pitch += rx
+          p.rot(`tail_${i + 1}`, rx, CURL_TAIL_WRAP * Math.cos(psi), -CURL_TAIL_WRAP * Math.sin(psi))
+        }
         for (const s of ['L', 'R'] as const) {
-          p.rot(`upperarm_${s}`, -36).rot(`forearm_${s}`, 70).rot(`paw_${s}`, 40)
-          p.rot(`thigh_${s}`, -62).rot(`shin_${s}`, 70).rot(`hock_${s}`, -30)
+          p.rot(`upperarm_${s}`, -50).rot(`forearm_${s}`, -40).rot(`paw_${s}`, 60)
+          p.rot(`thigh_${s}`, -40).rot(`shin_${s}`, 110).rot(`hock_${s}`, -60)
         }
         Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
         p.lids(1)
