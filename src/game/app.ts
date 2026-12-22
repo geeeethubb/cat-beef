@@ -14,6 +14,8 @@ import { Bot, ATTRACT, CLEAN_KO, LOSS, TIE, SPAM, type Plan } from '../sim/bot.t
 import type { GameEvent, Input, Outcome } from '../sim/types.ts'
 import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
+import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
+import { encodeWav, renderScript } from '../audio/offline.ts'
 import { rules, round as R, render as budget } from '../tuning.ts'
 
 type Mode = 'title' | 'fight' | 'replay'
@@ -79,13 +81,17 @@ export async function startApp(): Promise<void> {
     },
     { sleeperDelayMs: SHOW.sleeperDelayMs, now: () => showNow },
   )
-  const audioPort: AudioPort = {
+  const livePort: AudioPort = {
     play: (cue, at, params) => audio.play(cue as never, at, params as never),
     stop: (h, at) => audio.stop(h as never, at),
     duckAmbience: (at, db, ms) => audio.duckAmbience(at, db, ms),
     tell: (at, hold, db) => audio.tell(at, hold, db),
     stopAll: (at) => audio.stopAll(at),
   }
+  // Capture mode logs every director audio call (sim times) so __catbeef.renderAudio() can render the
+  // round's exact soundtrack offline (src/audio/record.ts); a headless capture plays nothing itself.
+  const audioLog: AudioCall[] = []
+  const audioPort: AudioPort = capture ? recordingPort(livePort, audioLog, () => (manual ? manualNow : clock())) : livePort
   const director = new Director(cast, cam, { audio: audioPort, hud, set, reducedMotion: settings.reducedMotion })
 
   // ── clock (pause-excluded) ──────────────────────────────────────────────
@@ -439,6 +445,25 @@ export async function startApp(): Promise<void> {
         }
         hud.update(buildView(manualNow))
         stage.render()
+      },
+      /**
+       * Capture mode: render the logged audio of sim [fromMs, toMs) offline through the real engine and
+       * mix (ambience bed included) and return a 16-bit stereo WAV as base64. Null outside capture mode.
+       */
+      async renderAudio(fromMs: number, toMs: number): Promise<string | null> {
+        if (!capture) return null
+        const r = await renderScript(
+          Math.max(1, toMs - fromMs),
+          (e) => {
+            e.startAmbience()
+            replayCalls(e, audioLog, fromMs)
+          },
+          { limiter: true },
+        )
+        const bytes = encodeWav(r.buffer)
+        let bin = ''
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+        return btoa(bin)
       },
       state: () => round.state,
       /** Recent game events (tests): each carries the app mode it happened in. */

@@ -924,6 +924,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   }
 
   function flash(kind: FlashKind, opts: FlashOpts = {}): void {
+    // The attract demo fights behind the title: its callouts would land on MANGO VS CASH.
+    if (screen === 'title') return
     const t = nf(now())
     switch (kind) {
       case 'charged':

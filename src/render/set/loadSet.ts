@@ -56,7 +56,9 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
           vertexColors: Boolean(mesh.geometry.getAttribute('color')),
           transparent: m.transparent,
           alphaTest: prop<number>(o, 'cb_alphaTest') ?? m.alphaTest,
-          side: prop<boolean>(o, 'cb_doubleSide') ? THREE.DoubleSide : m.side,
+          // a sky dome is seen from inside: draw both faces whatever its winding (an outward-wound dome
+          // was culled and the flat clear colour showed instead)
+          side: isSky || prop<boolean>(o, 'cb_doubleSide') ? THREE.DoubleSide : m.side,
           fog: fogOn,
           depthWrite: !isSky,
         })

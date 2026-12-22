@@ -2,7 +2,7 @@
 // Review pack: everything an independent reviewer needs to judge the ACTUAL build against the concept art.
 //
 //   node tools/review-pack.mjs --label cycle1 [--url http://localhost:5173/] [--seed 7] [--plan attract]
-//                              [--no-video] [--no-quarter] [--no-perf]
+//                              [--no-video] [--no-audio] [--no-quarter] [--no-perf]
 //
 // Writes captures/review/<label>/ (gitignored):
 //   events.json            round event log (deterministic: seeded bot plan, fixed 60 Hz sim steps)
@@ -10,7 +10,9 @@
 //   beats_sheet.png        all beats tiled
 //   compare/<art>.png      concept frame | game frame, same size, side by side
 //   compare_sheet.png      all comparisons tiled
-//   round.mp4              the whole round at 30 fps, 1x, real HUD (silent: headless)
+//   round.mp4              the whole round at 30 fps, 1x, real HUD, with its soundtrack (rendered offline
+//                          from the director's logged audio calls; --no-audio for a silent file)
+//   round.wav              that soundtrack (48 kHz stereo, master limiter on)
 //   counters_quarter.mp4   the dodge -> counters -> finisher exchange at 0.25x (60 fps)
 //   perf.json              real-time run: frame-time percentiles, draw calls, triangles, render scale
 //   README.md              index with times and what each file shows
@@ -147,7 +149,7 @@ for (const [art, beat] of pairs) {
 tile(join(out, 'compare'), join(out, 'compare_sheet.png'), 3, 2, 'scale=-2:900')
 
 // ── recordings ───────────────────────────────────────────────────────────
-async function record(file, from, to, fps, simHzPerFrame) {
+async function record(file, from, to, fps, simHzPerFrame, withAudio = false) {
   const dir = join(out, `_frames_${file}`)
   mkdirSync(dir, { recursive: true })
   const { ctx, page } = await open(capUrl, 1)
@@ -159,13 +161,28 @@ async function record(file, from, to, fps, simHzPerFrame) {
     await page.screenshot({ path: join(dir, `f_${String(i).padStart(5, '0')}.png`) })
     i++
   }
+  // Soundtrack: the director's audio calls were logged during the seeks; the page renders them
+  // offline through the real engine (src/audio/record.ts). Only meaningful at 1x.
+  let wav = null
+  if (withAudio) {
+    const b64 = await page.evaluate(
+      ([a, b]) => (typeof window.__catbeef.renderAudio === 'function' ? window.__catbeef.renderAudio(a, b) : null),
+      [from, from + i * step],
+    )
+    if (b64) {
+      wav = join(out, file.replace(/\.mp4$/, '.wav'))
+      writeFileSync(wav, Buffer.from(b64, 'base64'))
+    } else console.error('no soundtrack: this build has no __catbeef.renderAudio')
+  }
   await ctx.close()
-  ff(['-framerate', String(fps), '-i', join(dir, 'f_%05d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', join(out, file)])
+  const audioIn = wav ? ['-i', wav] : []
+  const audioOut = wav ? ['-c:a', 'aac', '-b:a', '160k', '-shortest'] : []
+  ff(['-framerate', String(fps), '-i', join(dir, 'f_%05d.png'), ...audioIn, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', ...audioOut, join(out, file)])
   rmSync(dir, { recursive: true, force: true })
   return i
 }
 const rec = {}
-if (!flag('no-video')) rec.round = await record('round.mp4', 0, endT + 7000, 30, 30)
+if (!flag('no-video')) rec.round = await record('round.mp4', 0, endT + 7000, 30, 30, !flag('no-audio'))
 if (!flag('no-quarter')) {
   const a = (first('dodge')?.t ?? 6300) - 150
   const b = (first('finisherRelease')?.t ?? a + 1100) + 450
@@ -220,7 +237,9 @@ const readme = [
   ...pairs.map(([a, b]) => `- ${a}.png vs beat "${b}"`),
   '',
   '## Recordings',
-  rec.round ? `- round.mp4: whole round, 30 fps 1x, ${rec.round} frames, silent` : '- round.mp4: skipped',
+  rec.round
+    ? `- round.mp4: whole round, 30 fps 1x, ${rec.round} frames, ${existsSync(join(out, 'round.wav')) ? 'with its soundtrack (round.wav: rendered offline from the logged audio calls)' : 'silent'}`
+    : '- round.mp4: skipped',
   rec.quarter ? `- counters_quarter.mp4: dodge to finisher at 0.25x, ${rec.quarter} frames` : '- counters_quarter.mp4: skipped',
   '',
   '## Performance (perf.json): headless Edge, desktop GPU (NOT a phone)',

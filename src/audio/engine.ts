@@ -155,6 +155,9 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   function stopVoice(v: Voice, at: number, fade?: number): void {
     if (v.stopped) return
     v.stopped = true
+    // Already over by `at`: nothing to stop. (A second stop() on its sources would move their end
+    // later on a context that has not rendered that far yet, as in an offline replay.)
+    if (at >= v.end) return
     if (at <= v.start + 1e-4) {
       // Never started: silence it entirely.
       v.out.gain.setValueAtTime(0, v.start)
