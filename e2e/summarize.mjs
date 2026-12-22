@@ -1,5 +1,5 @@
 // Summarise captures/playtest/report.json (written by `npm run e2e`): pass/fail per spec file per project,
-// expected failures (known-issues.spec.ts), flaky/unexpected results and the measurement annotations.
+// expected failures, flaky/unexpected results and the measurement annotations.
 // Usage: node e2e/summarize.mjs [path/to/report.json] [--notes]
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'

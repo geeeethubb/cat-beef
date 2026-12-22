@@ -1,6 +1,6 @@
 // (e) Whole-round flows driven by the deterministic Bot (?plan=), through the real title tap and the
 // real rematch inputs: KO win with the first-win sleeper, KO loss, timeout tie with the car alarm, then
-// ten game-area rematches plus one HUD Rematch, and the result lock to the millisecond.
+// ten game-area rematches plus one HUD Rematch, and the rematch gate (no rematch before the result shows).
 import type { Page } from '@playwright/test'
 import { round as R } from '../src/tuning.ts'
 import {
@@ -10,6 +10,7 @@ import {
   startFight,
   waitEvent,
   waitUntil,
+  untilRematchOpen,
   gameEvents,
   only,
   trace,
@@ -207,7 +208,7 @@ test.describe('round flows (Bot plans)', () => {
     expect(diag.errors, diag.errors.join('\n')).toEqual([])
   })
 
-  test('rematch: ten game-area taps and one HUD Rematch each give a fresh round and a result; the lock holds to the ms', async ({ page, clock, touch, diag }, testInfo) => {
+  test('rematch: ten game-area taps and one HUD Rematch each give a fresh round and a result; the gate holds until the result shows', async ({ page, clock, touch, diag }, testInfo) => {
     test.setTimeout(300_000)
     await boot(page, clock, '/?plan=clean&seed=5')
     let rs = await startFight(page, touch)
@@ -238,16 +239,17 @@ test.describe('round flows (Bot plans)', () => {
     /** One rematch from the round that just ended; then (by default) play the new round to its result screen. */
     const rematch = async (via: 'tap' | 'button', label: string, play = true): Promise<void> => {
       const end = shown.end
-      expect(await clock.now(), 'past the result lock').toBeGreaterThanOrEqual(end.t + R.resultLockMs)
+      const openT = await untilRematchOpen(page, clock, end, R.resultLockMs)
       if (via === 'tap') await tapGame(page, touch)
       else await tapRematchPlate(page, clock, touch)
       rs = await nextStart(page, end.t, `rematch via ${via}`)
       starts++
-      const rem = only(await gameEvents(page, { since: end.t }), 'rematch')
       if (via === 'tap') {
         gameRematches++
-        expect(rem.map((e) => e.t), 'a game-area tap emits one rematch, at the press').toEqual([rs.t])
-      } else expect(rem, 'the HUD plate restarts directly (no round rematch event)').toEqual([])
+        expect(rs.t, 'a game-area tap restarts at the press').toBe(openT)
+      }
+      // The driver restarts directly from the result screen: a tap after the round never feeds the Round.
+      expect(only(await gameEvents(page, { since: end.t }), 'rematch'), 'no round rematch event').toEqual([])
       expect(rs.introMs).toBe(R.rematchIntroMs)
       expect(await gameMode(page)).toBe('fight')
       await page.clock.runFor(16)
@@ -268,34 +270,33 @@ test.describe('round flows (Bot plans)', () => {
       await rematch(via, `rematch ${i} (${via})`)
     }
 
-    // Lock check on one more round: presses at +100, +400 and +699 ms after roundEnd do nothing; the
-    // press at exactly +resultLockMs rematches.
-    await rematch('tap', 'rematch 12 (tap, lock round)', false)
+    // Gate check on one more round: excited presses during the KO show (+100, +400 and +resultLockMs after
+    // roundEnd, and 1 ms before the Rematch plate comes on) do nothing; the press once it is on rematches.
+    await rematch('tap', 'rematch 12 (tap, gate round)', false)
     const lockFrom = rs
     const lockEnd = await waitEvent(page, clock, 'roundEnd', { since: lockFrom.t, step: 16, maxMs: 15_000 })
-    for (const dt of [100, 400, R.resultLockMs - 1]) {
+    for (const dt of [100, 400, R.resultLockMs]) {
       await clock.to(lockEnd.t + dt)
       await tapGame(page, touch)
     }
-    await clock.by(1)
-    expect(only(await gameEvents(page, { since: lockEnd.t }), 'rematch'), 'presses before the lock do not rematch').toEqual([])
-    expect(only(await gameEvents(page, { since: lockEnd.t }), 'roundStart')).toEqual([])
-    expect(await clock.now()).toBe(lockEnd.t + R.resultLockMs)
     const screenAtLock = await hudScreen(page)
     const phaseAtLock = (await hudData(page)).phase
+    await clock.by(1)
+    expect(only(await gameEvents(page, { since: lockEnd.t }), 'roundStart'), 'presses during the KO show do not rematch').toEqual([])
+    const openT = await untilRematchOpen(page, clock, lockEnd, R.resultLockMs)
     await tapGame(page, touch)
-    rs = await nextStart(page, lockEnd.t, 'the press at the lock rematches')
+    rs = await nextStart(page, lockEnd.t, 'the first press once the Rematch plate is on rematches')
     starts++
     gameRematches++
-    expect(rs.t, 'the lock press starts the rematch at the press').toBe(lockEnd.t + R.resultLockMs)
-    expect(only(await gameEvents(page, { since: lockEnd.t }), 'rematch').map((e) => e.t)).toEqual([lockEnd.t + R.resultLockMs])
+    expect(rs.t, 'the rematch starts at the press').toBe(openT)
+    expect(only(await gameEvents(page, { since: lockEnd.t }), 'rematch'), 'no round rematch event').toEqual([])
     testInfo.annotations.push({
-      type: 'lock',
-      description: `presses at roundEnd +100/+400/+${R.resultLockMs - 1} ms ignored; +${R.resultLockMs} ms rematches while the HUD shows "${screenAtLock}" (phase ${phaseAtLock ?? '-'}), i.e. before the KO result screen (+${rows[0]!.resultAfterMs} ms in round 1)`,
+      type: 'gate',
+      description: `presses at roundEnd +100/+400/+${R.resultLockMs} ms ignored (HUD "${screenAtLock}", phase ${phaseAtLock ?? '-'}); the Rematch plate came on at +${openT - lockEnd.t} ms and the press there rematched (result screen +${rows[0]!.resultAfterMs} ms in round 1)`,
     })
     shown = await toResult(page, clock, rs)
     expect([shown.end.outcome, shown.end.reason]).toEqual(['win', 'ko'])
-    await sample('rematch 13 (press at the lock)')
+    await sample('rematch 13 (press once the gate opens)')
 
     await testInfo.attach('rematch-rounds.json', { body: JSON.stringify(rows, null, 2), contentType: 'application/json' })
     testInfo.annotations.push({
@@ -303,7 +304,7 @@ test.describe('round flows (Bot plans)', () => {
       description: rows.map((r) => `${r.label}: ${r.outcome}${r.sleeper ? '+sleeper' : ''} result +${r.resultAfterMs} ms, geo ${r.geometries} tex ${r.textures} draws ${r.drawCalls} voices ${r.voices}`).join(' | '),
     })
     expect(starts, 'the first fight plus thirteen rematches').toBe(14)
-    expect(gameRematches, 'twelve game-area rematches (including the lock press), one via the HUD plate').toBe(12)
+    expect(gameRematches, 'twelve game-area rematches (including the gate press), one via the HUD plate').toBe(12)
     const later = rows.slice(1)
     expect(Math.max(...later.map((r) => r.geometries)), 'no geometry growth across rematches').toBeLessThanOrEqual(rows[0]!.geometries + 2)
     expect(Math.max(...later.map((r) => r.textures)), 'no texture growth across rematches').toBeLessThanOrEqual(rows[0]!.textures + 2)

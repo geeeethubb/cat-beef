@@ -21,6 +21,7 @@ import {
   type FakeClock,
   type Touch,
   type Ev,
+  untilRematchOpen,
 } from './helpers.ts'
 import { playExchange } from './inputs.ts'
 
@@ -43,7 +44,7 @@ function afterExchange(page: Page, clock: FakeClock, end: Ev<'exchangeEnd'>): Pr
 }
 
 async function rematchByTap(page: Page, clock: FakeClock, touch: Touch, end: Ev<'roundEnd'>): Promise<Ev<'roundStart'>> {
-  await clock.to(end.t + R.resultLockMs)
+  await untilRematchOpen(page, clock, end, R.resultLockMs)
   const p = gamePoint(page, 0.5, 0.33)
   await touch.tap(p.x, p.y)
   await expect.poll(async () => only(await gameEvents(page, { since: end.t }), 'roundStart').length, { message: 'the tap rematches', timeout: 10_000 }).toBe(1)
@@ -55,7 +56,7 @@ test.describe('window edges (real touch, paused page clock)', () => {
     await boot(page, clock)
   })
 
-  test('tell opening: a swipe at tell + 0 ms dodges; at tell - 1 ms it is a pre-swipe and the hit lands at the close', async ({ page, clock, touch }) => {
+  test('tell opening: a swipe at tell + 0 ms dodges; at tell - 1 ms it is a pre-swipe that Cash reads, and the hit lands at the moved close', async ({ page, clock, touch }) => {
     const chew0 = await firstChew(page, clock, await startFight(page, touch))
     const f = gamePoint(page, 0.7)
     await flick(clock, touch, f.x, f.y, chew0.tellStart, chew0.tellStart + 32)
@@ -67,12 +68,21 @@ test.describe('window edges (real touch, paused page clock)', () => {
 
     const chew1 = await afterExchange(page, clock, end)
     await flick(clock, touch, f.x, f.y, chew1.tellStart - 1, chew1.tellStart + 32)
-    end = await waitEvent(page, clock, 'exchangeEnd', { since: chew1.t, maxMs: 4000 })
+    end = await waitEvent(page, clock, 'exchangeEnd', { since: chew1.t, maxMs: 6000 }) // the read flinch moves the tell up to chewMaxMs later
     ev = await gameEvents(page, { since: chew1.t })
     const msg = `tell-1: ${trace(ev, chew1.tellStart)}`
     expect(only(ev, 'preSwipe').map((e) => e.t), msg).toEqual([chew1.tellStart - 1])
+    // Cash reads the flinch (GAME.md: the pre-swipe itself resolves nothing): the tell waits for a fresh
+    // irregular chew loop from the flinch, so it moves to flinch + loopMs.
+    const ext = only(ev, 'chewExtend')
+    expect(ext.map((e) => e.t), msg).toEqual([chew1.tellStart - 1])
+    const loopMs = ext[0]!.loopMs
+    expect(loopMs, msg).toBeGreaterThanOrEqual(R.chewMinMs)
+    expect(loopMs, msg).toBeLessThanOrEqual(R.chewMaxMs)
+    const tell = chew1.tellStart - 1 + loopMs
+    expect(only(ev, 'tellStart').map((e) => e.t), msg).toEqual([tell])
     expect(only(ev, 'dodge'), msg).toEqual([])
-    expect(only(ev, 'struck').map((e) => [e.t, e.late]), `${msg} (one swipe per gesture: the rest of the flick never dodges)`).toEqual([[chew1.tellStart + rules.dodge + R.graceMs, false]])
+    expect(only(ev, 'struck').map((e) => [e.t, e.late]), `${msg} (one swipe per gesture: the rest of the flick never dodges)`).toEqual([[tell + rules.dodge + R.graceMs, false]])
     expect(end.result.taken).toBe(1)
   })
 

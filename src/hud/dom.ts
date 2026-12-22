@@ -83,15 +83,28 @@ export function button(cls: string, label: string, onClick: () => void): HTMLBut
   const stopKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.stopPropagation()
   }
-  b.addEventListener('pointerdown', stop)
+  // A pointer click only counts when that pointer went down on this button. A thumb that was already
+  // down when the button appeared under it (the pause screen after a blur, the result plates after a
+  // KO) would otherwise press it on lift. Keyboard activation (detail 0) always counts.
+  let armed = false
+  b.addEventListener('pointerdown', (e) => {
+    armed = true
+    stop(e)
+  })
+  b.addEventListener('pointercancel', () => {
+    armed = false
+  })
   b.addEventListener('pointerup', stop)
   b.addEventListener('keydown', stopKey)
   b.addEventListener('keyup', stopKey)
   b.addEventListener('click', (e) => {
     e.stopPropagation()
+    const pointer = e.detail > 0
+    if (pointer && !armed) return
+    armed = false
     onClick()
     // Pointer clicks must not leave focus on the button, or Space (growl) would press it again.
-    if (e.detail > 0) b.blur()
+    if (pointer) b.blur()
   })
   return b
 }

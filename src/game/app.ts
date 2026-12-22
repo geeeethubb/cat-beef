@@ -105,7 +105,9 @@ export async function startApp(): Promise<void> {
   let pausedAt = NaN
   let manual = capture // capture mode: time only moves through __catbeef.seek()
   let manualNow = 0
-  const clock = (realT = performance.now()): number => (manual ? manualNow : realT - origin - pausedTotal)
+  // pause-excluded: the pause in progress counts too, so time stands still on the pause screen
+  const clock = (realT = performance.now()): number =>
+    manual ? manualNow : realT - origin - pausedTotal - (Number.isNaN(pausedAt) ? 0 : Math.max(0, realT - pausedAt))
   const paused = (): boolean => !Number.isNaN(pausedAt)
 
   // ── round state ─────────────────────────────────────────────────────────
@@ -359,6 +361,14 @@ export async function startApp(): Promise<void> {
 
   function feed(inputs: Input[]): void {
     if (mode !== 'fight' || paused()) return
+    // Judge every input at the time it is handled, not at the last frame: a window that closed (deadline +
+    // grace) before this handler ran is closed for it too, whatever the frame timing. Inputs keep their own
+    // timestamps; the delivery log records this handling time so the replay resolves them the same way.
+    if (inputs.length) {
+      const hn = clock()
+      round.advanceTo(hn)
+      roundAt = Math.max(roundAt, hn)
+    }
     for (const i of inputs) {
       round.input(i)
       recorded.push({ at: roundAt, input: i })

@@ -24,6 +24,7 @@ import {
   type Touch,
   type Ev,
   type LoggedEvent,
+  untilRematchOpen,
 } from './helpers.ts'
 import { synthKey, synthPointer } from './inputs.ts'
 
@@ -32,7 +33,7 @@ const FRAME_30 = Math.ceil(1000 / 30)
 /**
  * Delivered this long after a window closes, a frame has certainly run in between (Playwright's fake rAF
  * fires every 16 ms), so the close has been processed. Closer to the close the outcome depends on whether a
- * frame ran in between: see the known issue in known-issues.spec.ts.
+ * frame ran in between; known-issues.spec.ts holds the regression test that it is judged late anyway.
  */
 const AFTER_CLOSE = 20
 
@@ -133,7 +134,7 @@ test.describe('late delivery (synthetic events stamped before they are handled)'
     const ko = only(r1.ev, 'roundEnd')[0]!
     expect([ko.outcome, ko.reason]).toEqual(['win', 'ko'])
 
-    await clock.to(ko.t + R.resultLockMs)
+    await untilRematchOpen(page, clock, ko, R.resultLockMs)
     const g = gamePoint(page, 0.5, 0.33)
     await touch.tap(g.x, g.y)
     await expect.poll(async () => only(await gameEvents(page, { since: ko.t }), 'roundStart').length, { message: 'rematch', timeout: 10_000 }).toBe(1)

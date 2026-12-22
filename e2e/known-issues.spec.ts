@@ -1,8 +1,6 @@
-// Driver defects found by this suite, kept as minimal repros. Each test first runs and checks its setup
-// normally, then calls test.fail() and asserts the INTENDED behaviour: while the defect exists the test is
-// an expected failure; once src/ is fixed it becomes an "unexpected pass", the signal to drop the marker.
-// test.fail() comes after the setup on purpose, so a broken setup (the app not booting, a missing hook)
-// fails the test instead of reading as "bug still present". Repro steps are in each test.
+// Regression tests for driver defects this suite found (each was a minimal repro run as an expected failure
+// until src/ was fixed): a thumb held across a pause, the sim clock during a pause, and late-delivered input
+// judged at frame time. Each test checks its setup first, then asserts the intended behaviour.
 // (A render repro for Mango's head leaving the frame in the finisher wind-up was retired when src fixed it.)
 import { rules, round as R } from '../src/tuning.ts'
 import {
@@ -25,8 +23,8 @@ import {
 } from './helpers.ts'
 import { synthPointer } from './inputs.ts'
 
-test.describe('known driver issues (expected to fail until fixed in src/game/app.ts)', () => {
-  test('BUG: a thumb held across a pause resumes the game when it lifts', async ({ page, clock, touch }, testInfo) => {
+test.describe('fixed driver issues (regressions)', () => {
+  test('a thumb held across a pause does not resume the game when it lifts', async ({ page, clock, touch }, testInfo) => {
     // 1. thumb down on the game (growl)  2. the game pauses (blur)  3. the thumb lifts
     await boot(page, clock)
     const chew = await firstChew(page, clock, await startFight(page, touch))
@@ -43,11 +41,10 @@ test.describe('known driver issues (expected to fail until fixed in src/game/app
     await touch.up()
     const clicks = (await inputLog(page, from)).filter((r) => r.type === 'click').map((r) => r.target)
     testInfo.annotations.push({ type: 'observed', description: `click targets after lifting the thumb: [${clicks.join(', ')}]` })
-    test.fail(true, 'src/game/app.ts: the release of the pre-pause touch becomes a click on the full-screen resume button')
     expect(await isPaused(page), 'lifting the thumb that was down before the pause must not resume').toBe(true)
   })
 
-  test('BUG: window.__catbeef.now() keeps advancing while paused', async ({ page, clock, touch }, testInfo) => {
+  test('window.__catbeef.now() stands still while paused', async ({ page, clock, touch }, testInfo) => {
     await boot(page, clock)
     const chew = await firstChew(page, clock, await startFight(page, touch))
     await clock.to(chew.t + 100)
@@ -59,11 +56,10 @@ test.describe('known driver issues (expected to fail until fixed in src/game/app
     const after = await simNow(page)
     expect((await roundState(page)).now, 'setup: the round itself is frozen across the pause').toBe(frozen)
     testInfo.annotations.push({ type: 'observed', description: `now() ${before} -> ${after} across a 5000 ms pause; round state now ${(await roundState(page)).now}` })
-    test.fail(true, 'src/game/app.ts: clock() only subtracts pausedTotal after resume, so now() (and the HUD view built from it) include the ongoing pause')
     expect(after, 'the hook documents itself as pause-excluded sim time').toBe(before)
   })
 
-  test('BUG: an input delivered after the grace is accepted when no frame ran since the window closed (outcome depends on frame timing)', async ({ page, clock, touch }, testInfo) => {
+  test('an input delivered after the grace is late even when no frame ran since the window closed', async ({ page, clock, touch }, testInfo) => {
     // feed() hands inputs to Round.input() without first advancing the round to the delivery time, so the
     // round still thinks it is at the last frame. A swipe stamped at tell + 420 but delivered at
     // tell + 461 (1 ms after the close at tell + 420 + graceMs) dodges if the last frame ran before
@@ -107,7 +103,6 @@ test.describe('known driver issues (expected to fail until fixed in src/game/app
     await touch.up()
     const ev = await gameEvents(page, { since: chew.t })
     testInfo.annotations.push({ type: 'observed', description: trace(ev, chew.tellStart) })
-    test.fail(true, 'src/game/app.ts feed(): inputs are not preceded by round.advanceTo(handling time)')
     expect(only(ev, 'dodge'), 'delivered after the grace: no dodge').toEqual([])
     expect(only(ev, 'struck').map((e) => [e.t, e.late]), 'the hit lands at the close').toEqual([[close, false]])
   })

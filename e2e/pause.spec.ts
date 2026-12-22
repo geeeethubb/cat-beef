@@ -107,8 +107,7 @@ test.describe('pause and resume', () => {
   })
 
   test('a real window blur mid-growl pauses; game input does not resume; the HUD resume tap does', async ({ page, clock, touch }, testInfo) => {
-    // The growl is held on Space here: a thumb held across the pause resumes the game when it lifts
-    // (known driver bug, reproduced in known-issues.spec.ts).
+    // The growl is held on Space here; a thumb held across the pause is covered by known-issues.spec.ts.
     const chew = await firstChew(page, clock, await startFight(page, touch))
     const t1 = chew.t + 60
     await clock.to(t1)

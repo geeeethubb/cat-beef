@@ -361,7 +361,15 @@ export class FakeClock {
     if (landed !== target) throw new Error(`fake clock landed at ${landed} ms, wanted ${target} ms`)
   }
 
+  /**
+   * Advance sim time by `ms`. While the game is paused sim time stands still, so this advances the fake wall
+   * clock by `ms` instead and returns the unchanged sim time.
+   */
   async by(ms: number, chunkMs?: number): Promise<number> {
+    if (await isPaused(this.page)) {
+      await this.page.clock.runFor(ms)
+      return this.now()
+    }
     const target = (await this.now()) + ms
     await this.to(target, chunkMs)
     return target
@@ -579,6 +587,18 @@ export async function waitUntil<T>(page: Page, clock: FakeClock, read: () => Pro
     if ((await clock.now()) - start > maxMs) throw new Error(`timed out waiting for ${opts.what ?? 'condition'}; last value ${JSON.stringify(v)}`)
     await page.clock.runFor(step)
   }
+}
+
+/**
+ * Advance the fake clock until a tap may rematch (src/sim/flow.ts rematchOpen): the result card is up and,
+ * on a win with the sleeper planned, HOOD STOLEN has been on screen briefly. The HUD turns the Rematch plate
+ * on at that moment. Returns the sim time it opened at (never earlier than roundEnd + resultLockMs).
+ */
+export async function untilRematchOpen(page: Page, clock: FakeClock, end: { t: number }, lockMs: number): Promise<number> {
+  const now = await clock.now()
+  if (now < end.t + lockMs) await clock.to(end.t + lockMs)
+  await waitUntil(page, clock, () => page.locator('.cbh-rematch.is-on').count(), (n) => n === 1, { step: 16, maxMs: 9000, what: 'the Rematch plate (rematch open)' })
+  return clock.now()
 }
 
 // ------------------------------------------------------------------------------------------------ flows
