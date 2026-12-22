@@ -107,6 +107,13 @@ export const acting = {
     laDeg: 29,
     wuDeg: 19,
     maxDeg: 34,
+    /**
+     * Open-close per syllable: the jaw opens in openMs, the bite closes it fully by bitePart of the voiced length
+     * and it stays shut, clamped shutDeg past rest (the lips seal: no mouth interior shows), until the next onset.
+     */
+    openMs: 40,
+    bitePart: 0.85,
+    shutDeg: 4,
     grindM: 0.006,
     grindYawDeg: 9,
     attitudeInMs: 260,
@@ -117,6 +124,13 @@ export const acting = {
     /** Eye look-at limit while the head is turned away from the rival (side-eye). */
     sideEyeDeg: 44,
   },
+  /**
+   * Whiskers (art 01: a flat fan off each side of the muzzle). Per degree of jaw opening they twitch forward
+   * (jawFan) and up (jawLift); a full snarl pulls them back flat along the cheek (snarlBack, deg). Each set
+   * counters `level` of the roll its side of the head has in the world (at most levelMaxDeg), so a head tilted to
+   * open the face to the lens keeps them fanned sideways instead of standing the near set up. bias: extra lift.
+   */
+  whiskers: { jawFan: 0.55, jawLift: 0.12, snarlBack: 32, bias: 0, level: 0.85, levelMaxDeg: 50 },
   /** Fight stance (art 02/04): arched back, raised hackles, bottle-brush tail, ears back. */
   faceOff: { archM: 0.016, hackles: 1.035, tailPuff: 1.32, earsBack: 0.55, earsFlat: 0.35 },
   /**

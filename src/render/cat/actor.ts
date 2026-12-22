@@ -7,7 +7,7 @@ import { CatRig, MORPHS } from './rig.ts'
 import { Pose, type Side } from './pose.ts'
 import { Spring, Spring2 } from './springs.ts'
 import { solveTwoBone, setWorldQuaternion } from './ik.ts'
-import { noise1, ramp } from './curves.ts'
+import { envelope, handOffStart, handOffWeight, noise1, ramp } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
 import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
 import { acting } from '../../tuning.ts'
@@ -112,9 +112,13 @@ export class CatActor {
   private readonly curMorph = new Map<string, number>()
   private readonly morphOff = new Map<string, number>()
   private hasLast = false
+  /** Anim time of the pose held in `last` (the frame shown last): a hand-off decays from there. */
+  private lastAt = 0
   private blendReq = 0
+  private blendReqSnap = false
   private blendMs = 0
   private blendStart = 0
+  private blendSnap = false
   private readonly headJolt = new Spring2(7, 0.45)
   private readonly bodyJolt = new Spring(4.5, 0.38)
   private prevPelvis = new THREE.Vector3()
@@ -201,7 +205,7 @@ export class CatActor {
     this.clips.push({ name, start: this.animTime(simStart), data })
     // a clip that replaces a running one starts from the pose on screen (inertialized), never a teleport
     const ms = def.blendMs ?? (displaced > 0 ? acting.blendMs : 0)
-    if (ms > 0) this.blend(ms)
+    if (ms > 0) this.blend(ms, def.snap)
   }
   stop(name: ClipName): void {
     for (let i = this.clips.length - 1; i >= 0; i--) if (this.clips[i]!.name === name) this.clips.splice(i, 1)
@@ -216,9 +220,13 @@ export class CatActor {
       }
     return n
   }
-  /** Hand-off blend: from the next frame, the pose shown last decays into the new one over `ms` (anim time). */
-  blend(ms: number): void {
+  /**
+   * Hand-off blend: the pose shown last decays into the new one over `ms` (anim time, from the time that pose
+   * was shown). `snap` (input-driven, explosive): fast-out, so the very next frame already shows the new motion.
+   */
+  blend(ms: number, snap = false): void {
     this.blendReq = Math.max(this.blendReq, ms)
+    if (snap) this.blendReqSnap = true
   }
   has(name: ClipName): boolean {
     return this.clips.some((c) => c.name === name)
@@ -236,6 +244,7 @@ export class CatActor {
     this.clips.length = 0
     this.freezes.length = 0
     this.blendReq = 0
+    this.blendReqSnap = false
     this.blendMs = 0
     Object.assign(this.faceOff, { from: 1, to: 1, t0: 0, ms: 1 })
   }
@@ -276,6 +285,7 @@ export class CatActor {
     // a placement is a cut: nothing to blend from
     this.hasLast = false
     this.blendReq = 0
+    this.blendReqSnap = false
     this.blendMs = 0
   }
 
@@ -323,17 +333,19 @@ export class CatActor {
     this.holder.position.copy(this.home).add(this.ground)
     this.apply(p)
     this.blendPose(now)
-    this.storeLast()
+    this.storeLast(now)
     this.dtSim = dtSim
   }
 
   /**
    * Inertialized hand-off on the FK pose, before IK: on a requested blend, capture the offset from last frame's
-   * FK pose to this frame's and let it decay (smoothstep, anim time so a hit pause holds it). IK then solves
-   * planted paws and strike targets on the blended body, so contacts stay exact. Both sides of the offset are
-   * pre-IK: a partially weighted plant or target is never applied on top of last frame's IK result, and every
-   * actor is blended before any of them reads a rival's cheek in solveContacts. Target and plant weights blend
-   * through their own clip ramps. Returns true while an offset is being applied.
+   * FK pose to this frame's and let it decay (anim time, so a hit pause holds it) from the time last frame was
+   * shown, so the first frame of a new clip is already part way in (never a repeat of the previous pose):
+   * smoothstep for acting hand-offs, fast-out for snap clips. IK then solves planted paws and strike targets on
+   * the blended body, so contacts stay exact. Both sides of the offset are pre-IK: a partially weighted plant or
+   * target is never applied on top of last frame's IK result, and every actor is blended before any of them
+   * reads a rival's cheek in solveContacts. Target and plant weights blend through their own clip ramps.
+   * Returns true while an offset is being applied.
    */
   private blendPose(now: number): boolean {
     const rig = this.rig
@@ -354,10 +366,12 @@ export class CatActor {
           o.s.subVectors(l.s, b.scale)
         }
         for (const [m, v] of this.curMorph) this.morphOff.set(m, (this.lastMorph.get(m) ?? v) - v)
-        this.blendStart = now
+        this.blendStart = handOffStart(now, this.lastAt)
         this.blendMs = this.blendReq
+        this.blendSnap = this.blendReqSnap
       }
       this.blendReq = 0
+      this.blendReqSnap = false
     }
     if (this.blendMs <= 0) return false
     const u = (now - this.blendStart) / this.blendMs
@@ -365,7 +379,7 @@ export class CatActor {
       this.blendMs = 0
       return false
     }
-    const w = 1 - u * u * (3 - 2 * u)
+    const w = handOffWeight(u, this.blendSnap)
     for (const [b, o] of this.blendOff) {
       _qb.identity().slerp(o.q, w)
       b.quaternion.premultiply(_qb)
@@ -382,7 +396,8 @@ export class CatActor {
   }
 
   /** Remember this frame's FK pose (blended, before IK), the source of the next hand-off blend. */
-  private storeLast(): void {
+  private storeLast(now: number): void {
+    this.lastAt = now
     for (const r of this.rig.rest.values()) {
       const b = r.bone
       let l = this.last.get(b)
@@ -605,24 +620,25 @@ export class CatActor {
 
   /**
    * One chew syllable at time `tq`: jaw opening 0..1, grind 0..1 (the sideways mash into the bite) and the
-   * gum smack 0..1 just after the bite closes. Fast open (40 ms), a short hold, the bite closes through the
-   * voiced part and snaps shut on the smack (28 ms).
+   * gum smack 0..1 as the bite closes. Open-close, like real chewing: a fast open (acting.chew.openMs), a short
+   * hold on the vowel, then the bite closes all the way by bitePart of the voiced length and stays shut through
+   * the smack and the gap to the next syllable (a visible shut frame between beats at 30-120 Hz). The syllable
+   * the tell cuts is still open when the silence hits (layerChew snaps it shut).
    */
   private chewAt(c: ChewPlan, tq: number): { i: number; open: number; grind: number; smack: number } {
+    const C = acting.chew
     let i = 0
     while (i + 1 < c.beats.length && c.beats[i + 1]!.t <= tq) i++
     const b = c.beats[i]!
     if (tq < b.t) return { i, open: 0, grind: 0, smack: 0 }
     const e = tq - b.t
-    const close = b.durMs
-    if (e < close) {
-      const atk = 1 - (1 - Math.min(1, e / 40)) ** 3
-      const closing = ramp(e, Math.min(close * 0.45, 90), close, 'in')
-      return { i, open: atk * (1 - 0.6 * closing), grind: closing, smack: 0 }
-    }
-    if (b.cut) return { i, open: 0.4, grind: 1, smack: 0 }
-    const s = (e - close) / 28
-    return { i, open: s < 1 ? 0.4 * (1 - s) : 0, grind: Math.max(0, 1 - (e - close) / 110), smack: Math.max(0, 1 - (e - close) / 90) }
+    const voiced = b.durMs
+    const atk = 1 - (1 - Math.min(1, e / C.openMs)) ** 3
+    if (b.cut) return { i, open: atk * (1 - 0.35 * ramp(e, Math.min(voiced * 0.45, 90), voiced, 'in')), grind: ramp(e, 60, voiced, 'in'), smack: 0 }
+    const shutAt = voiced * C.bitePart
+    const bite = ramp(e, Math.min(voiced * 0.4, 80), shutAt, 'inOut')
+    const smack = envelope(e - shutAt, 12, 20, 70)
+    return { i, open: atk * (1 - bite), grind: Math.max(bite, 0) * (1 - ramp(e, voiced, voiced + 110, 'out')), smack }
   }
 
   private layerChew(p: Pose, now: number, c: ChewPlan): void {
@@ -652,7 +668,9 @@ export class CatActor {
     const side = j.i % 2 === 0 ? 1 : -1
     const prog = Math.min(1, (now - c.start) / Math.max(1, c.end - c.start))
     const amp = Math.min(C.maxDeg, (la ? C.laDeg : C.wuDeg) * (1 + 0.12 * prog + 0.05 * Math.min(3, c.ex)))
-    p.jawOpen += open * amp
+    // between syllables the bite clamps shut a few degrees past rest (lips sealed on the gum), so every beat
+    // reads as open-close; the clamp relaxes with the attitude after the tell
+    p.jawOpen += open * amp - C.shutDeg * (1 - open) * att
     // the lower jaw mashes the gum sideways into each bite, alternating sides
     p.jawSide += side * C.grindM * (0.3 + 0.7 * grind) * Math.max(open, 0.4 * grind)
     p.rot('jaw', 0, side * C.grindYawDeg * (0.25 * open + 0.75 * grind), side * 2.5 * open)
@@ -707,24 +725,45 @@ export class CatActor {
       e.step(clampV(hv.y) * 6 + clampV(hv.z) * 5, clampV(hv.x) * 7, dt)
       p.rot(`ear_${side}`, e.a.x, 0, e.b.x)
     }
-    // whiskers fan out of the pads: forward when alert and with every jaw opening (the chew twitches them),
-    // pulled back along the cheek by a snarl, lagging the head a little. Model-frame angles: the left set points
-    // +X, so forward is −ry and up is +rz; the right set mirrors it.
+    // whiskers fan out of the pads sideways (art 01: a flat fan off the muzzle): forward when alert and with every
+    // jaw opening (the chew twitches them), pulled back flat along the cheek by a snarl, lagging the head a little.
+    // They hold their fan near level in the world: a head rolled to open the face to the lens would otherwise
+    // stand the near set up like antennae, so each set counters most of the roll its side of the head has (last
+    // frame's head; a spring's worth of lag). Model-frame angles: the left set points +X, so forward is −ry and
+    // up is +rz; the right set mirrors it.
+    const W = acting.whiskers
     const snarl = Math.min(1, Math.max(0, p.m.get('snarl') ?? 0))
     const jaw = Math.max(0, Math.min(40, p.jawOpen))
-    const fanT = p.whisker.fan + 0.55 * jaw - 32 * snarl - clampV(hv.z) * 6
-    const liftT = p.whisker.lift + 0.25 * jaw + 7 * snarl - clampV(hv.y) * 8
+    const fanT = p.whisker.fan + W.jawFan * jaw - W.snarlBack * snarl - clampV(hv.z) * 6
+    const liftT = p.whisker.lift + W.jawLift * jaw + W.bias - clampV(hv.y) * 8
+    const roll = this.headRollDeg()
     for (const side of ['L', 'R'] as const) {
       const sgn = side === 'L' ? 1 : -1
       const w = this.whisk[side]
+      // elevation this side's outward axis has from the head's roll: + = this set points up
+      const level = Math.max(-W.levelMaxDeg, Math.min(W.levelMaxDeg, W.level * sgn * roll))
       // a sideways head move sweeps the leading set back and the trailing set forward
-      w.step(fanT - sgn * clampV(hv.x) * 5, liftT, dt)
+      w.step(fanT - sgn * clampV(hv.x) * 5, liftT - level, dt)
       p.rot(`whisker_${side}`, 0, -sgn * w.a.x, sgn * w.b.x)
     }
     this.headJolt.step(0, 0, dt)
     p.rot('head', this.headJolt.a.x, this.headJolt.b.x, 0)
     this.bodyJolt.step(0, dt)
     p.off('chest', 0, 0, this.bodyJolt.x * 0.02)
+  }
+
+  /**
+   * World elevation (deg) of the head's left axis (model +X) as the rig holds it now (last frame's pose): how far
+   * the head is rolled left side up. 0 before the rig has a head.
+   */
+  private headRollDeg(): number {
+    const head = this.rig.bone('head')
+    const child = this.rig.rest.get('whisker_L') ?? this.rig.rest.get('jaw')
+    if (!head || !child) return 0
+    // the head's model-frame rest rotation is its children's parentRest
+    head.getWorldQuaternion(_q).multiply(_qb.copy(child.parentRest).invert())
+    const y = _v4.set(1, 0, 0).applyQuaternion(_q).y
+    return Math.asin(Math.max(-1, Math.min(1, y))) / DEG
   }
 
   private layerHeadAim(p: Pose): void {
@@ -757,8 +796,9 @@ export class CatActor {
     p.off('jaw', p.jawSide, 0, 0)
     const lidL = Math.min(1, Math.max(0, p.lid.L))
     const lidR = Math.min(1, Math.max(0, p.lid.R))
-    p.rot('lid_L', lidL * LID_CLOSED_DEG, 0, p.lidTilt)
-    p.rot('lid_R', lidR * LID_CLOSED_DEG, 0, -p.lidTilt)
+    // the angry tilt fades as the lid comes down, so a blink (or a squeeze) closes flat
+    p.rot('lid_L', lidL * LID_CLOSED_DEG, 0, p.lidTilt * (1 - 0.8 * lidL * lidL))
+    p.rot('lid_R', lidR * LID_CLOSED_DEG, 0, -p.lidTilt * (1 - 0.8 * lidR * lidR))
     for (const s of ['L', 'R'] as const) {
       const e = p.ear[s]
       const out = s === 'L' ? 1 : -1

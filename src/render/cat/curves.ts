@@ -69,6 +69,26 @@ export function envelope(t: number, attack: number, hold: number, release: numbe
   return 0
 }
 
+/**
+ * Weight (1 → 0) of an inertialized hand-off offset at blend progress u (0..1). Smooth hand-offs ease the
+ * offset out with a smoothstep; a snap hand-off (input-driven or explosive clips: growl, dodge, slaps, the
+ * finisher, Cash's strike) drops it fast-out, so the first frame after the start already shows most of the new
+ * motion and the last frames still land without a jerk (zero slope at u = 1).
+ */
+export function handOffWeight(u: number, snap: boolean): number {
+  const x = clamp01(u)
+  return snap ? (1 - x) ** 3 : 1 - x * x * (3 - 2 * x)
+}
+
+/**
+ * Where a hand-off offset starts decaying (anim ms): at the time of the pose it was captured from (the frame
+ * shown last), so the first frame after a clip starts is already part way into the blend and never repeats the
+ * previous pose. A long gap since that frame (a hidden actor, a strided catch-up) counts as one frame of maxGapMs.
+ */
+export function handOffStart(now: number, lastShownAt: number, maxGapMs = 50): number {
+  return now - Math.max(0, Math.min(maxGapMs, now - lastShownAt))
+}
+
 /** Cheap deterministic value noise in [-1, 1] for organic jitter. */
 export function noise1(x: number, seed = 0): number {
   const i = Math.floor(x)

@@ -20,6 +20,11 @@ export interface ClipDef {
    * Default: acting.blendMs when it displaces a running clip of its group, none otherwise.
    */
   blendMs?: number
+  /**
+   * Input-driven or explosive start (AGENTS.md: input gets immediate feedback): its hand-off offset decays
+   * fast-out (curves.handOffWeight), so the first frame already moves most of the way into the new clip.
+   */
+  snap?: boolean
 }
 
 const S = acting.slap
@@ -239,6 +244,7 @@ const defs = {
     dur: 1400,
     group: 'arm',
     exclusive: true,
+    snap: true,
     fn(p, t, a, d) {
       // Cash's near (left) paw arcs to Mango's near cheek, contact at t = 110 ms.
       // d.whiffAt (local ms): Mango ducked; the swing blends over him and the paw hangs in empty space.
@@ -293,6 +299,7 @@ const defs = {
     dur: 1200,
     group: 'body',
     exclusive: true,
+    snap: true,
     fn(p, t, _a, d) {
       const until = (d.until as number | undefined) ?? 380
       const rel = (d.releaseMs as number | undefined) ?? 150
@@ -307,6 +314,7 @@ const defs = {
     dur: 60000,
     group: 'rear',
     exclusive: true,
+    snap: true,
     fn(p, t, _a, d) {
       // Art 05: up on the hind legs for the counters; d.until (local ms) brings him back down
       const until = (d.until as number | undefined) ?? 460
@@ -321,6 +329,7 @@ const defs = {
     dur: S.resumeMs + 60,
     group: 'armR',
     exclusive: false,
+    snap: true,
     fn(p, t, a, d) {
       // shoulder back 65 ms → paw arcs to the cheek by 110 ms → hold 45 ms → retract by 320 → resume by 650.
       // Both counters use the near paw on the near cheek (art 05): a second slap that starts while this one
@@ -385,6 +394,7 @@ const defs = {
     dur: 760,
     group: 'react',
     exclusive: true,
+    snap: true,
     // a second slap re-snaps the head from wherever the first left it (a long blend would swallow the hit)
     blendMs: 24,
     fn(p, t, _a, d) {
@@ -426,6 +436,7 @@ const defs = {
     dur: 820,
     group: 'react',
     exclusive: true,
+    snap: true,
     fn(p, t) {
       // Mango takes Cash's paw on his right (near) cheek: head snaps to his left, body recoils
       const head = curve(t, [[0, 0], [40, 1, 'snap'], [220, 0.7, 'out'], [700, 0, 'inOut']])
@@ -450,6 +461,7 @@ const defs = {
     dur: 60000,
     group: 'face',
     exclusive: true,
+    snap: true,
     fn(p, t, a, d) {
       // art 03: low over the front paws, the jaw dropped wide on the fangs, head turned three-quarters to the
       // lens with the eyes still on Cash, ears pinned, whiskers forward
@@ -486,6 +498,7 @@ const defs = {
     dur: 60000,
     group: 'arm',
     exclusive: true,
+    snap: true,
     // the press can land mid-slap: inertialize out of it
     blendMs: 90,
     fn(p, t, a, d) {
@@ -532,6 +545,7 @@ const defs = {
     dur: 1100,
     group: 'arm',
     exclusive: true,
+    snap: true,
     fn(p, t, a, d) {
       const s: Side = 'R'
       const rival = a.rival
@@ -570,6 +584,7 @@ const defs = {
     dur: 1100,
     group: 'arm',
     exclusive: true,
+    snap: true,
     fn(p, t, a, d) {
       const s: Side = 'R'
       const spin = curve(t, [[0, 0], [110, 1, 'out'], [520, 0.8], [1000, 0, 'inOut']])
@@ -594,6 +609,7 @@ const defs = {
     dur: 760,
     group: 'body',
     exclusive: true,
+    snap: true,
     blendMs: 30,
     fn(p, t, a, d) {
       // Art 06: ONE ballistic arc from the hood into the box pile. The body centre (not the feet) flies a
