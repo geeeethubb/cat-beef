@@ -75,6 +75,10 @@ export class Pose {
   puff = 1
   /** Tail bottle-brush multiplier. */
   tailPuff = 1
+  /** Whiskers (deg): fan + = forward (alert), − = pulled back along the cheek; lift + = up. Both sides. */
+  whisker = { fan: 0, lift: 0 }
+  /** Eye look-at limit (deg) for this frame. */
+  eyeLimit = 34
 
   clear(): void {
     this.j.clear()
@@ -95,6 +99,9 @@ export class Pose {
     this.headAim = 0.35
     this.puff = 1
     this.tailPuff = 1
+    this.whisker.fan = 0
+    this.whisker.lift = 0
+    this.eyeLimit = 34
     this.rear = 0
     this.reach.length = 0
   }

@@ -58,6 +58,60 @@ export const acting = {
   jawShiftM: 0.004,
   slap: { anticipationMs: 65, contactMs: 110, holdMs: 45, retractMs: 320, resumeMs: 650 },
   blinksMs: [420, 560],
+  /** Exclusive clip hand-offs: the last shown pose decays into the new one over this long (anim ms, inertialized). */
+  blendMs: 90,
+  /**
+   * Cash's imaginary-gum chew on the la-wu beats (src/audio/pattern.ts drives both the jaw and the sound).
+   * Degrees and metres. The attitude (chin up, face turned toward the lens, eyes on Mango) builds over
+   * attitudeInMs and snaps back to the rival in tellSnapMs when he falls silent; the jaw shuts in tellShutMs.
+   */
+  chew: {
+    laDeg: 29,
+    wuDeg: 19,
+    maxDeg: 34,
+    grindM: 0.006,
+    grindYawDeg: 9,
+    attitudeInMs: 260,
+    tellSnapMs: 85,
+    tellShutMs: 35,
+    faceTurnDeg: 30,
+    chinUpDeg: 13,
+    /** Eye look-at limit while the head is turned away from the rival (side-eye). */
+    sideEyeDeg: 44,
+  },
+  /** Fight stance (art 02/04): arched back, raised hackles, bottle-brush tail, ears back. */
+  faceOff: { archM: 0.016, hackles: 1.035, tailPuff: 1.32, earsBack: 0.55, earsFlat: 0.35 },
+  /**
+   * Forelegs (GAME.md: plausible reach, the shoulders move): a smear may lengthen the arm only around the
+   * contact frame, peaking at smearMax for ~smearMs; outside it the arm stays within restMax of its length.
+   */
+  reach: { smearMax: 1.1, smearMs: 50, restMax: 1.03, lungeMaxM: 0.2 },
+  /**
+   * KO launch (art 06): the centre of mass follows one parabola from the hood over the fender into the box pile
+   * (peakM of rise above the chord, ms of show time). It leaves at startSpeed × its mean speed along the arc and
+   * speeds up into the crash (the hit's hang reads in the slow-mo, and he stays in the koFront frame longer).
+   * The body turns about its middle: snapped back to leanDeg by the hit (belly and shocked face to the lens),
+   * then a backflip from flipFrom (share of the flight) to flipDeg, so he lands upside down; settleMs to slump
+   * onto his back (centre restM above the street) once the boxes scatter.
+   */
+  launch: {
+    ms: 720,
+    peakM: 0.7,
+    startSpeed: 0.5,
+    leanDeg: -34,
+    flipFrom: 0.3,
+    flipDeg: -540,
+    rollDeg: 18,
+    settleMs: 260,
+    restM: 0.25,
+  },
+  /** Car suspension kick per unit impact (m/s): a few px of hood bounce in the combat lens. */
+  bounceKick: 0.3,
+  /**
+   * Mango's gold chain (verlet loop): per-iteration pull toward the rest shape at the front (lowest) links and
+   * extra at the top of the neck (× height^2.5), and the per-substep velocity damping (120 Hz substeps).
+   */
+  chain: { frontPull: 0.004, topPull: 0.5, damping: 0.978 },
 } as const
 
 /** Rendering budget. */

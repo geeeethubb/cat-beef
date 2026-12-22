@@ -15,11 +15,55 @@ export interface ClipDef {
   group: string
   exclusive: boolean
   fn: Fn
+  /**
+   * Hand-off blend (anim ms) when this clip starts: the pose on screen decays into the clip's (actor.blend).
+   * Default: acting.blendMs when it displaces a running clip of its group, none otherwise.
+   */
+  blendMs?: number
 }
 
 const S = acting.slap
+const R = acting.reach
 const v = () => new THREE.Vector3()
 const other = (s: Side): Side => (s === 'L' ? 'R' : 'L')
+const DEG = Math.PI / 180
+
+/**
+ * Arm length allowance for a strike (GAME.md: plausible forelegs, the reach comes from the shoulders): a smear
+ * up to reach.smearMax only around the contact frame (about reach.smearMs, 3-4 frames at 60 fps), near the rest
+ * length (reach.restMax) before and after it. The lunge (resolveReach) closes the rest of the distance.
+ */
+export function smear(t: number, contactMs: number): number {
+  const a = 0.4 * R.smearMs
+  const k = envelope(t - (contactMs - a), a, 0.2 * R.smearMs, 0.4 * R.smearMs)
+  return R.restMax + (R.smearMax - R.restMax) * k
+}
+
+/**
+ * Place the body so its centre of mass sits at `comWorld` with root rotation (pitch, yaw, roll) in degrees:
+ * the tumble turns about the middle of the cat, not about the feet (which swung the head through the hood).
+ */
+export const BODY_COM = new THREE.Vector3(0, 0.235, -0.03)
+const COM = BODY_COM
+const _cq = new THREE.Quaternion()
+const _ce = new THREE.Euler()
+function placeCom(p: Pose, a: CatActor, comWorld: THREE.Vector3, pitch: number, yaw: number, roll: number): void {
+  _ce.set(pitch * DEG, yaw * DEG, roll * DEG, 'YXZ')
+  _cq.setFromEuler(_ce)
+  const local = a.holder.worldToLocal(comWorld.clone()).sub(COM.clone().applyQuaternion(_cq))
+  p.root.x += local.x
+  p.root.y += local.y
+  p.root.z += local.z
+  p.root.pitch += pitch
+  p.root.yaw += yaw
+  p.root.roll += roll
+}
+
+/** World position of the body centre for the actor's current placement (at rest). */
+export function comWorld(a: CatActor, out = new THREE.Vector3()): THREE.Vector3 {
+  a.holder.updateWorldMatrix(true, false)
+  return a.holder.localToWorld(out.copy(COM))
+}
 
 /** Point in the actor's world frame from a local offset (m) relative to a bone. */
 function localPoint(a: CatActor, bone: string, x: number, y: number, z: number): THREE.Vector3 {
@@ -44,11 +88,9 @@ function arm(p: Pose, s: Side, up: number, fore: number, paw: number, w = 1, yaw
 
 /** Shoulder (upperarm joint) to paw-socket length at a slightly bent contact (m). Contract: 0.09 + 0.082 + 0.042. */
 const ARM_REACH = 0.172
-/** Strike arms may smear up to this length ratio (art 04/05 show long, stretched reaches)... */
-const STRETCH = 1.3
-/** ...so a lunge only closes what a stretched, slightly bent arm still lacks. */
-const STRETCHED_REACH = 0.25
-const MAX_LUNGE = 0.16
+/** A strike plans its lunge for a nearly straight arm at rest length: the body, not the foreleg, closes the gap. */
+const STRIKE_REACH_M = 0.19
+const MAX_LUNGE = R.lungeMaxM
 
 /**
  * Explosive lunge that closes exactly the reach a planted cat lacks (GAME.md: plausible forelegs, reach
@@ -126,7 +168,7 @@ export function resolveReach(p: Pose, a: CatActor): void {
     const sh = a.rig.restModelPos(`upperarm_${side}`, v()).applyQuaternion(q).add(off)
     const g = a.rig.root.worldToLocal(goal.clone())
     const dir = g.sub(sh)
-    const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - (stretch ? STRETCHED_REACH : ARM_REACH)) + extra)
+    const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - (stretch ? STRIKE_REACH_M : ARM_REACH)) + extra)
     dir.normalize()
     const L = need * k
     const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize()
@@ -172,9 +214,11 @@ const defs = {
       const s: Side = 'L' // Cash strikes with his near (left) paw
       const lift = ramp(t, 0, 90, 'snap')
       const wind = ramp(t, 40, 280, 'out')
-      // sudden silence: everything freezes and tightens
+      // sudden silence: everything freezes and tightens; the head drops into a glare from under the brows
+      // (the chew's chin-up and lens turn snap back to Mango at the same moment: layerChew)
       p.lids(0.22 * lift).morph('brow_angry', 0.35 * lift).ears(0.55 * lift, 0.3 * lift, 0)
-      p.rot('head', 5 * lift, 0, 0).rot('neck', -5 * lift)
+      p.rot('head', 11 * lift, 0, 0).rot('neck', -3 * lift)
+      p.whisker.fan += -10 * lift
       // shoulder lifts and the paw leaves the hood
       // (shoulder blade offsets tent the coat into a fin; lift mostly by rolling the chest instead)
       p.off(`scapula_${s}`, 0.003 * wind, 0.014 * lift, -0.008 * wind)
@@ -225,7 +269,8 @@ const defs = {
       const back = ramp(t, reach + hang, reach + hang + ((d.backMs as number | undefined) ?? 300), 'inOut')
       const pos = t < reach ? bez(p0, ctrl, goal, u) : goal
       const track = { actor: rival, socket: `socket_cheek_${facingCheek(s)}`, ref, k: t < reach ? u * (1 - wf) : 0 }
-      p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track, stretch: STRETCH + 0.06 }
+      // a smear only around the contact frame; a whiff hangs on a plain, straight arm
+      p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track, stretch: smear(t, reach) }
       p.plant.pawL = back
       // lunge: the shoulders and chest drive the reach (forelegs stay plausible)
       const lunge = Math.min(ramp(t, 0, reach, 'out'), 1 - back)
@@ -277,11 +322,16 @@ const defs = {
     group: 'armR',
     exclusive: false,
     fn(p, t, a, d) {
-      // shoulder back 65 ms → paw arcs to the cheek by 110 ms → hold 45 ms → retract by 320 → resume by 650
+      // shoulder back 65 ms → paw arcs to the cheek by 110 ms → hold 45 ms → retract by 320 → resume by 650.
+      // Both counters use the near paw on the near cheek (art 05): a second slap that starts while this one
+      // still holds sets d.yieldAt (local ms); from then the newer slap owns the paw (it re-cocks from the
+      // cheek, a visible retract, and lands again) and this one's body drive fades out under it.
       const s = (d.side as Side | undefined) ?? 'R'
       const rival = a.rival
       if (!rival) return
       const big = Boolean(d.big)
+      const yieldAt = d.yieldAt as number | undefined
+      const keep = yieldAt === undefined ? 1 : 1 - ramp(t, yieldAt, yieldAt + 80, 'out')
       if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
       const p0 = d.p0 as THREE.Vector3
       let goal: THREE.Vector3
@@ -300,11 +350,11 @@ const defs = {
       const back = ramp(t, S.contactMs + S.holdMs, S.retractMs, 'inOut')
       const settle = 1 - ramp(t, S.retractMs, S.resumeMs, 'inOut')
       // 1) draw the shoulder back
-      p.off(`scapula_${s}`, 0, 0.008 * antic, -0.014 * antic * (1 - strikeU))
-      p.rot('chest', 0, (s === 'R' ? -9 : 9) * antic * (1 - strikeU), 0)
-      // once retracted the paw is free: newer clips (the finisher windup) own its target and plant weight
-      // (clips run newest first, so a settling slap would otherwise overwrite them)
-      const owns = back < 1
+      p.off(`scapula_${s}`, 0, 0.008 * antic * keep, -0.014 * antic * (1 - strikeU) * keep)
+      p.rot('chest', 0, (s === 'R' ? -9 : 9) * antic * (1 - strikeU) * keep, 0)
+      // once retracted (or yielded) the paw is free: newer clips (the next slap, the finisher windup) own its
+      // target and plant weight (clips run newest first, so an older slap would otherwise overwrite them)
+      const owns = back < 1 && (yieldAt === undefined || t < yieldAt)
       if (owns) p.plant[s === 'L' ? 'pawL' : 'pawR'] = back
       // 2) arc to the cheek, 3) hold, 4) retract
       const cocked = localPoint(a, `scapula_${s}`, s === 'L' ? 0.03 : -0.03, 0.03, -0.01)
@@ -320,42 +370,56 @@ const defs = {
           ? { actor: rival, socket, ref, k: 0, latch: d }
           : { actor: rival, socket, ref, k: t < S.anticipationMs ? 0 : strikeU }
         : undefined
-      if (owns) p.target[s] = { pos, w: 1 - back, track, stretch: STRETCH }
-      p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
-      // weight transfer into the slap: the lunge closes exactly the missing reach
-      const into = Math.max(strikeU * (1 - back), 0) * settle
+      if (owns) p.target[s] = { pos, w: 1 - back, track, stretch: smear(t, S.contactMs) }
+      if (owns) p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
+      // weight transfer into the slap: the body lunge closes the reach (the foreleg stays its own length)
+      const into = Math.max(strikeU * (1 - back), 0) * settle * keep
       reachLunge(p, a, s, goal, into, big ? 0.02 : 0)
       p.rot('spine', 0, (s === 'R' ? 6 : -6) * into, 0)
       p.morph('snarl', 0.85 * into).lids(0.15 * into).ears(0.55 * into, 0.2 * into)
       // pop up out of the duck on the first slap
-      if (d.n === 1) p.off('chest', 0, 0.03 * antic * settle, 0)
+      if (d.n === 1) p.off('chest', 0, 0.03 * antic * settle * keep, 0)
     },
   },
   hitReact: {
     dur: 760,
     group: 'react',
     exclusive: true,
+    // a second slap re-snaps the head from wherever the first left it (a long blend would swallow the hit)
+    blendMs: 24,
     fn(p, t, _a, d) {
-      // cheek that was hit; head turns AWAY first, shoulders follow
+      // Cheek that was hit: the head is knocked AWAY and back first (snap in 40 ms), neck and shoulders follow.
+      // The struck side rolls UP, so the face opens to the lens instead of turning its crown to it. d.n = 2 (the
+      // second counter) hits harder: a bigger snap, a body shove and a longer squash, so both slaps read.
       const side = (d.side as Side | undefined) ?? 'L'
-      const big = d.big ? 1.6 : 1
+      const second = (d.n as number | undefined) === 2
+      const big = (d.big ? 1.6 : 1) * (second ? 1.35 : 1)
       const away = side === 'L' ? -1 : 1 // hit on the left cheek → turn right (ry −)
-      const head = curve(t, [[0, 0], [45, 1, 'snap'], [200, 0.75, 'out'], [650, 0, 'inOut']])
+      const head = curve(t, [[0, 0], [40, 1, 'snap'], [190, 0.75, 'out'], [650, 0, 'inOut']])
       const neck = curve(t, [[0, 0], [20, 0], [95, 1, 'out'], [650, 0, 'inOut']])
-      const chest = curve(t, [[0, 0], [60, 0], [170, 1, 'out'], [650, 0, 'inOut']])
-      p.rot('head', -8 * head * big, 24 * away * head * big, -12 * away * head * big)
-      p.rot('neck', -3 * neck, 10 * away * neck * big, -4 * away * neck)
-      p.rot('chest', 0, 6 * away * chest * big, -3 * away * chest).off('chest', 0, 0, -0.018 * chest * big)
-      // squash on contact
-      const sq = envelope(t, 10, 30, 80)
-      p.scl('head', 1 - 0.05 * sq * big)
-      // face: squeeze shut, grimace, then the two blinks
-      const squeeze = curve(t, [[0, 0], [25, 1, 'snap'], [150, 1], [260, 0.3, 'out'], [650, 0.1]])
-      p.lids(squeeze).jawOpen += 12 * squeeze * big
-      p.morph('snarl', 0.45 * squeeze).morph(side === 'L' ? 'cheek_puff_R' : 'cheek_puff_L', 0.7 * squeeze)
-      p.morph('brow_angry', -0.5 * squeeze).morph('brow_up', 0.4 * squeeze)
+      const chest = curve(t, [[0, 0], [50, 0], [160, 1, 'out'], [650, 0, 'inOut']])
+      p.rot('head', -12 * head * big, 20 * away * head * big, -16 * away * head * big)
+      p.rot('neck', -5 * neck * big, 10 * away * neck * big, -5 * away * neck * big)
+      p.rot('chest', 0, 6 * away * chest * big, -3 * away * chest).off('chest', 0.006 * away * chest * big, 0, -0.02 * chest * big)
+      // the whole body is shoved off the paw (the planted feet hold, the body sways over them)
+      const shove = envelope(t, 50, 60, 360)
+      p.root.x += 0.012 * away * shove * big
+      p.root.z += -0.01 * shove * big
+      // squash on contact: the cheek flattens into the paw
+      const sq = envelope(t, 8, second ? 45 : 30, 90)
+      p.scl('head', 1 - 0.07 * sq * big)
+      // face: eyes squeeze shut on the hit, then pop open ("you did NOT") before the blinks
+      const squeeze = curve(t, [[0, 0], [22, 1, 'snap'], [115, 1], [190, 0, 'out']])
+      const pop = curve(t, [[0, 0], [130, 0], [200, 1, 'out'], [520, 0.2, 'inOut'], [700, 0]])
+      p.lids(squeeze - 0.45 * pop)
+      p.jawOpen += 16 * squeeze * big + 8 * pop
+      p.jawSide += -0.004 * away * squeeze
+      p.morph('snarl', 0.6 * squeeze).morph(side === 'L' ? 'cheek_puff_R' : 'cheek_puff_L', 0.8 * squeeze)
+      p.morph('brow_angry', -0.5 * squeeze + 0.5 * pop).morph('brow_up', 0.5 * squeeze)
       for (const b of acting.blinksMs) p.lids(envelope(t - b, 30, 20, 40, 'snap', 'out'))
-      p.ears(0.8 * neck, 0.7 * neck)
+      p.ears(0.9 * neck, 0.8 * neck)
+      p.whisker.fan += -14 * squeeze
+      p.whisker.lift += 6 * squeeze
     },
   },
   struck: {
@@ -386,18 +450,24 @@ const defs = {
     dur: 60000,
     group: 'face',
     exclusive: true,
-    fn(p, t, _a, d) {
+    fn(p, t, a, d) {
+      // art 03: low over the front paws, the jaw dropped wide on the fangs, head turned three-quarters to the
+      // lens with the eyes still on Cash, ears pinned, whiskers forward
       const rel = d.release as number | undefined
       const on = ramp(t, 0, 140, 'out') * (rel === undefined ? 1 : 1 - ramp(t, rel, rel + 130, 'inOut'))
       if (rel !== undefined && t > rel + 140) return
       const charged = Boolean(d.charged)
       const tremble = Math.sin(t * 0.107) * (0.8 + 0.6 * (charged ? 1 : 0))
+      const turn = 20 * a.lensSide * on
       p.off('chest', 0, -0.026 * on, 0.012 * on).rot('chest', 6 * on)
-      p.rot('neck', 14 * on).rot('head', -16 * on, tremble * on, tremble * 0.5 * on)
-      p.jawOpen += (30 + 1.5 * Math.sin(t * 0.09)) * on
+      p.rot('neck', 14 * on, 0.4 * turn, 0).rot('head', -16 * on, tremble * on + 0.6 * turn, tremble * 0.5 * on + 0.3 * turn)
+      p.jawOpen += (41 + 2 * Math.sin(t * 0.09)) * on
       p.morph('snarl', 1 * on).morph('nose_wrinkle', 0.9 * on).morph('brow_angry', 0.45 * on)
-      p.ears(0.85 * on, 0.25 * on).lids(-0.2 * on)
+      p.ears(0.85 * on, 0.45 * on).lids(-0.2 * on)
       p.lidTilt += 6 * on
+      p.eyeLimit = Math.max(p.eyeLimit, 40)
+      p.whisker.fan += 10 * on
+      p.whisker.lift += 4 * on
       // tail lashes while growling
       const lash = Math.sin(t * 0.0126) * on
       p.rot('tail_3', 0, 0, 10 * lash).rot('tail_4', 0, 0, 16 * lash).rot('tail_5', 0, 0, 22 * lash)
@@ -416,9 +486,14 @@ const defs = {
     dur: 60000,
     group: 'arm',
     exclusive: true,
-    fn(p, t, a) {
+    // the press can land mid-slap: inertialize out of it
+    blendMs: 90,
+    fn(p, t, a, d) {
       const s: Side = 'R'
       const k = ramp(t, 0, 170, 'out')
+      // from wherever the paw is when the thumb goes down (on the hood, or still on Cash's cheek mid-slap: the
+      // slap yields its target this frame), latched on the first frame, so the hand-off never pops
+      const p0 = (d.p0 as THREE.Vector3 | undefined) ?? (d.p0 = a.rig.worldPos(`socket_paw_${s}`, v()))
       // The hold never settles. The coil keeps winding to the end of the release window (GAME.md: hold
       // rules.min..rules.max), a "now" pop marks the window opening (with the windup sound's ready ping),
       // and past the window he over-cooks it: squint, strain, the cocked paw starts to sag.
@@ -440,7 +515,10 @@ const defs = {
       // the thumb holds and sags once he over-cooks it. finisherSwing/finisherWhiff start from where it is.
       const cock = localPoint(a, `scapula_${s}`, -0.03, 0.11 + 0.015 * build - 0.035 * strain, -0.1 - 0.03 * build + 0.02 * strain)
       cock.y += 0.003 * buzz
-      p.target[s] = { pos: cock, w: k }
+      // drawn back from p0 on a slight rise (full target weight from frame one: no drop to the FK arm)
+      const pos = p0.clone().lerp(cock, k)
+      pos.y += 0.03 * Math.sin(Math.PI * k)
+      p.target[s] = { pos, w: 1 }
       p.rot('head', -8 * k + 0.3 * buzz - 5 * ready, -6 * k, 0.4 * buzz)
       p.jawOpen += 18 * k + 8 * build - 10 * strain
       p.morph('snarl', k).morph('nose_wrinkle', 0.7 * k + 0.3 * build).morph('brow_angry', 0.4 * build + 0.4 * ready)
@@ -461,15 +539,25 @@ const defs = {
       const reach = 85
       // from wherever the windup left the paw (latched on the first frame), so the release never pops
       const cocked = (d.p0 as THREE.Vector3 | undefined) ?? (d.p0 = a.rig.worldPos(`socket_paw_${s}`, v()))
-      const cheek = rival.cheek(facingCheek(s), v())
-      const through = localPoint(a, `paw_${s}`, 0.0, 0.0, 0.16)
-      through.y = Math.min(through.y, cheek.y - 0.12)
+      // live cheek on the way in, latched at contact: the follow-through sweeps on through where the face WAS
+      // (down toward the hood, art 06) instead of chasing Cash into the air on a rubber arm
+      let cheek: THREE.Vector3
+      if (t >= reach && d.hit) cheek = d.hit as THREE.Vector3
+      else {
+        cheek = rival.cheek(facingCheek(s), v())
+        if (t >= reach) {
+          d.hit = cheek.clone()
+          const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(a.holder.getWorldQuaternion(new THREE.Quaternion()))
+          d.through = cheek.clone().addScaledVector(fwd, 0.07).add(new THREE.Vector3(0, -0.15, 0))
+        }
+      }
+      const through = (d.through as THREE.Vector3 | undefined) ?? cheek
       const ctrl = cocked.clone().lerp(cheek, 0.5).add(new THREE.Vector3(0, 0.08, 0))
       let pos: THREE.Vector3
       if (t < reach) pos = bez(cocked, ctrl, cheek, ease('in', t / reach))
-      else pos = cheek.clone().lerp(through, ramp(t, reach + 60, reach + 260, 'out'))
+      else pos = cheek.clone().lerp(through, ramp(t, reach + 30, reach + 230, 'out'))
       const back = ramp(t, 520, 900, 'inOut')
-      p.target[s] = { pos, w: 1 - back, stretch: STRETCH + 0.1 }
+      p.target[s] = { pos, w: 1 - back, stretch: smear(t, reach) }
       p.plant.pawR = back
       const lunge = curve(t, [[0, 0], [reach, 1, 'out'], [420, 0.85], [900, 0, 'inOut']])
       reachLunge(p, a, s, cheek, lunge, 0.03)
@@ -506,58 +594,98 @@ const defs = {
     dur: 760,
     group: 'body',
     exclusive: true,
+    blendMs: 30,
     fn(p, t, a, d) {
-      // ballistic arc from the hood into the box pile, tumbling, limbs spread (art 06)
-      const dur = (d.dur as number | undefined) ?? 720
-      const u = Math.min(1, t / dur)
+      // Art 06: ONE ballistic arc from the hood into the box pile. The body centre (not the feet) flies a
+      // parabola at constant horizontal speed, so nothing swings through the hood. The cat turns about its
+      // middle: the hit snaps him back (belly and the shocked face to the lens, eyes on Mango, all four legs
+      // flung out), then he goes head over heels and lands upside down. d.from/d.to: body-centre world points.
+      const L = acting.launch
+      const dur = (d.dur as number | undefined) ?? L.ms
+      const u = Math.min(1, Math.max(0, t / dur))
       const from = d.from as THREE.Vector3
       const to = d.to as THREE.Vector3
-      const peak = (d.peak as number | undefined) ?? 0.55
-      const world = from.clone().lerp(to, u)
-      world.y += 4 * peak * u * (1 - u)
-      const local = a.holder.worldToLocal(world.clone())
-      p.root.x += local.x
-      p.root.y += local.y
-      p.root.z += local.z
-      p.root.roll += -560 * ease('out', u)
-      p.root.pitch += 40 * Math.sin(u * Math.PI)
+      const peak = (d.peak as number | undefined) ?? L.peakM
+      // progress along the parabola: leaves at startSpeed of the mean speed, accelerates into the crash
+      const a0 = L.startSpeed
+      const s = u * (a0 + (1 - a0) * u)
+      const com = from.clone().lerp(to, s)
+      com.y += 4 * peak * s * (1 - s)
+      const snap = ramp(t, 0, 120, 'out')
+      // the backflip: no torque in the air, so it spins up once and keeps turning (eased in, never a pop)
+      const x = ramp(u, L.flipFrom, 1, 'lin')
+      const pitch = L.leanDeg * snap + (L.flipDeg - L.leanDeg) * x ** 1.35
+      const roll = L.rollDeg * Math.sin(Math.PI * u)
+      placeCom(p, a, com, pitch, 0, roll)
       Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
+      // spread-eagle (art 06): forelegs up and out with the pads to the lens, hind legs kicked forward
+      const k = ramp(t, 0, 90, 'out')
+      const flail = Math.sin(t * 0.05)
       for (const s of ['L', 'R'] as const) {
         const o = s === 'L' ? 1 : -1
-        p.rot(`upperarm_${s}`, -110, 0, 26 * o).rot(`forearm_${s}`, -20).rot(`paw_${s}`, -30)
-        p.rot(`thigh_${s}`, -60, 0, 20 * o).rot(`shin_${s}`, -20)
+        p.rot(`upperarm_${s}`, (-118 + 9 * flail * o) * k, 0, 32 * o * k).rot(`forearm_${s}`, -12 * k).rot(`paw_${s}`, -38 * k)
+        p.rot(`thigh_${s}`, (-64 - 7 * flail * o) * k, 0, 24 * o * k).rot(`shin_${s}`, -22 * k).rot(`hock_${s}`, -12 * k)
       }
-      p.rot('spine', -18).rot('head', -14, 0, 0)
-      p.lids(-0.5).morph('brow_up', 1).morph('brow_angry', -1).ears(1, 0.6)
-      p.jawOpen += 26
-      for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 12, 0, 0)
-      p.look = 0.3
+      // belly out; the head counter-rotates against the lean so the face stays on Mango until the flip
+      const face = 1 - ramp(u, L.flipFrom, L.flipFrom + 0.22, 'inOut')
+      p.rot('spine', -16 * k).rot('chest', -6 * k)
+      p.rot('neck', 14 * face * snap).rot('head', 18 * face * snap, 0, 0)
+      p.headAim = 0.25 * face
+      p.look = 0.3 + 0.7 * face
+      // the shocked face: jaw dropped wide, eyes popped, brows up, ears blown flat, whiskers splayed
+      const shock = ramp(t, 0, 60, 'snap')
+      p.jawOpen += 34 * shock
+      p.morph('snarl', 0.3 * shock).morph('brow_up', shock).morph('brow_angry', -shock)
+      p.lids(-0.6 * shock).ears(0.65 * shock, 0.8 * shock)
+      p.whisker.fan += 18 * shock
+      p.whisker.lift += 10 * shock
+      p.tailPuff = 1 + 0.4 * shock
+      // tail tucked under in fright (also keeps the tumbling body compact, clear of the fender)
+      for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, (16 + 8 * Math.sin(t * 0.03 - i * 0.7)) * k, 0, 0)
     },
   },
   inBoxes: {
     dur: 60000,
     group: 'body',
     exclusive: true,
+    blendMs: 40,
     fn(p, t, a, d) {
-      // upside down in the boxes, legs sticking out and twitching (dazed)
+      // Crashed upside down into the box pile; the boxes scatter, so he slumps onto his back on the street with
+      // a small bounce, head propped up off the ground, legs in the air twitching, eyes rolling (dazed).
+      // d.at: body-centre world point where the flight ended (same orientation the launch landed in).
+      const L = acting.launch
       const at = d.at as THREE.Vector3
-      const local = a.holder.worldToLocal(at.clone())
-      p.root.x += local.x
-      p.root.y += local.y
-      p.root.z += local.z
-      p.root.roll += 168
-      p.root.pitch += 14
+      const fall = ramp(t, 0, L.settleMs, 'in')
+      const bump = envelope(t - L.settleMs, 50, 0, 160)
+      const com = at.clone()
+      com.y = at.y + (L.restM - at.y) * fall + 0.025 * bump
+      // the hips sink and the head end props up on the boxes' debris
+      const tilt = 26 * ramp(t, 0, L.settleMs + 220, 'out')
+      placeCom(p, a, com, L.flipDeg + tilt, 0, 0)
       Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
       const tw = (k: number) => 14 * Math.max(0, noise1(t / 180 + k, 7)) * (t > 300 ? 1 : 0)
+      const k = ramp(t, 0, 200, 'out')
       for (const s of ['L', 'R'] as const) {
         const o = s === 'L' ? 1 : -1
-        p.rot(`upperarm_${s}`, -150 + tw(o), 0, 20 * o).rot(`forearm_${s}`, 30)
-        p.rot(`thigh_${s}`, -120 + tw(o + 3), 0, 18 * o).rot(`shin_${s}`, 40)
+        p.rot(`upperarm_${s}`, (-118 + 10 * k) + tw(o), 0, 26 * o).rot(`forearm_${s}`, -12 + 40 * k).rot(`paw_${s}`, -38 + 50 * k)
+        p.rot(`thigh_${s}`, (-64 - 30 * k) + tw(o + 3), 0, 24 * o).rot(`shin_${s}`, -22 + 60 * k).rot(`hock_${s}`, -12)
       }
-      p.rot('head', 20, 0, 18 * Math.sin(t / 700))
-      p.lids(0.55).jawOpen += 14
-      p.morph('brow_up', 0.6)
-      p.look = 0
+      // chin tucked to the chest (upside down that lifts the head off the street)
+      p.rot('spine', -16 + 10 * k).rot('chest', -6 + 6 * k).rot('neck', 22 * k).rot('head', 26 * k, 0, 12 * Math.sin(t / 700))
+      p.headAim = 0
+      // dazed: lids half down, jaw hanging, eyes rolling round
+      p.lids(0.5 * k).morph('brow_up', 0.6).morph('brow_angry', -0.3)
+      p.jawOpen += 34 - 20 * k
+      p.ears(0.4, 0.7)
+      // (eye joint angles only apply while the look-at runs, so keep a trace of it)
+      p.look = 0.02
+      const r = 0.009 * t
+      const roll = 14 * k
+      p.rot('eye_L', roll * Math.sin(r), roll * Math.cos(r)).rot('eye_R', roll * Math.sin(r + 2.4), roll * Math.cos(r + 2.4))
+      p.whisker.lift -= 6
+      p.tailPuff = 1.25
+      // on his back the tail curls up off the street (toward the belly), the tip twitching
+      for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 16 + 6 * k + (i > 4 ? 10 * Math.sin(t / 260 + i) * k : 0), 0, 0)
     },
   },
   victory: {
@@ -608,6 +736,36 @@ const defs = {
       const k = ramp(t, 0, 400)
       p.lids(0.5 * k).morph('smug', 0.9 * k).morph('brow_up', 0.25 * k)
       p.rot('head', -6 * k, 0, -10 * k)
+    },
+  },
+  outraged: {
+    dur: 60000,
+    group: 'face',
+    exclusive: true,
+    fn(p, t, _a, d) {
+      // art 07, HOOD STOLEN: a double take at the sleeper on HIS hood, then a flat, wide-eyed glare.
+      // d.delay (ms) offsets the rival's take (cat-performance: 370 ms).
+      const tt = t - ((d.delay as number | undefined) ?? 0)
+      // 1) a first glance, nothing registers
+      const glance = envelope(tt, 90, 140, 120)
+      // 2) the take: head jerks back, eyes pop, brows up, ears snap up, jaw drops
+      const take = curve(tt, [[0, 0], [330, 0], [390, 1, 'snap'], [760, 0.85, 'out'], [1250, 0.35, 'inOut']])
+      // 3) the glare that stays: low head, ears turned back, eyes still wide, a flat mouth, whiskers forward
+      const glare = ramp(tt, 900, 1400, 'inOut')
+      p.rot('head', 4 * glance - 12 * take + 7 * glare, 0, 0).rot('neck', -6 * take + 3 * glare)
+      p.off('chest', 0, 0.012 * take - 0.006 * glare, -0.01 * take)
+      p.lids(-0.15 * glance - 0.75 * take - 0.25 * glare)
+      p.morph('brow_up', 0.9 * take + 0.15 * glare).morph('brow_angry', -0.6 * take + 0.75 * glare)
+      p.ears(-0.35 * take + 0.55 * glare, 0.1 * take + 0.35 * glare, 10 * take)
+      p.jawOpen += 15 * take + 1 * glare
+      p.morph('mouth_wu', 0.5 * take).morph('nose_wrinkle', 0.4 * glare).morph('snarl', 0.2 * glare)
+      p.lidTilt += 12 * glare
+      p.whisker.fan += 16 * take + 8 * glare
+      p.whisker.lift += 6 * take
+      p.eyeLimit = Math.max(p.eyeLimit, 40)
+      // tail tip lashes once the glare sets in
+      const lash = Math.sin(tt * 0.011) * glare
+      p.rot('tail_5', 0, 0, 14 * lash).rot('tail_6', 0, 0, 20 * lash)
     },
   },
   knockedOff: {
@@ -696,11 +854,13 @@ const defs = {
     dur: 1150,
     group: 'flourish',
     exclusive: true,
-    fn(p, t) {
-      // Mango: head rolls 24° over 320 ms, neck leads; jaw opens 8° in three uneven beats with side shifts
+    fn(p, t, a) {
+      // Mango: head rolls 24° over 320 ms, neck leads; jaw opens 8° in three uneven beats with side shifts.
+      // The roll lifts the lens side of the face (toward his left shoulder), so the lens sees the face, not the crown.
+      const dir = a.lensSide
       const neckK = curve(t, [[0, 0], [200, 1, 'out'], [700, 1], [1150, 0, 'inOut']])
       const headK = curve(t, [[0, 0], [80, 0], [320, 1, 'out'], [700, 1], [1150, 0, 'inOut']])
-      p.rot('neck', 0, 0, 9 * neckK).rot('head', -3 * headK, 4 * headK, acting.headRollDeg * headK)
+      p.rot('neck', 0, 0, 9 * dir * neckK).rot('head', -3 * headK, 4 * dir * headK, acting.headRollDeg * dir * headK)
       const beats = [0, 105, 265]
       beats.forEach((b, i) => {
         const e = envelope(t - b, 45, 25, 70)
@@ -715,10 +875,11 @@ const defs = {
     dur: 1500,
     group: 'flourish',
     exclusive: true,
-    fn(p, t) {
-      // Cash answers with a slower contrary tilt
+    fn(p, t, a) {
+      // Cash answers with a slower contrary tilt (toward his right shoulder: his lens side comes up)
+      const dir = a.lensSide
       const k = curve(t, [[0, 0], [520, 1, 'out'], [1000, 1], [1500, 0, 'inOut']])
-      p.rot('neck', 0, 0, -6 * k).rot('head', 2 * k, -3 * k, -18 * k).lids(0.15 * k)
+      p.rot('neck', 0, 0, 6 * dir * k).rot('head', 2 * k, 3 * dir * k, 18 * dir * k).lids(0.15 * k)
     },
   },
   earTwitch: {

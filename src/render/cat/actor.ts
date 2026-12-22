@@ -1,16 +1,24 @@
 // CatActor: layered procedural performance on the shared feline rig.
 // Layers (in order): stance → breathing → tension tilt → chew / taunt → clips (actions) → face defaults →
-// secondary springs → FK apply → eye look-at → IK (planted paws, strike targets) → chain physics.
+// secondary springs → FK apply → eye look-at → hand-off blend → IK (planted paws, strike targets) → chain physics.
 // All timing is in sim ms; hit-pause freezes only this actor's animation time.
 import * as THREE from 'three'
 import { CatRig, MORPHS } from './rig.ts'
 import { Pose, type Side } from './pose.ts'
 import { Spring, Spring2 } from './springs.ts'
 import { solveTwoBone, setWorldQuaternion } from './ik.ts'
-import { noise1 } from './curves.ts'
+import { noise1, ramp } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
-import { CLIPS, applyRear, resolveReach, type ClipName } from './actions.ts'
+import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
 import { acting } from '../../tuning.ts'
+
+/** A bone's local transform (inertialized hand-offs). */
+interface BoneXf {
+  q: THREE.Quaternion
+  p: THREE.Vector3
+  s: THREE.Vector3
+}
+const newXf = (): BoneXf => ({ q: new THREE.Quaternion(), p: new THREE.Vector3(), s: new THREE.Vector3() })
 
 export type Style = 'mango' | 'cash' | 'spectator' | 'sleeper'
 export type Stance = 'fight' | 'sit' | 'curl' | 'peek' | 'free'
@@ -43,6 +51,9 @@ export interface ChewPlan {
 
 const LID_CLOSED_DEG = 58
 const DEG = Math.PI / 180
+/** Body centre (model frame) the sleeper's side-roll pivots about, and how far the rolled body sinks to rest on the hood. */
+const CURL_PIVOT = new THREE.Vector3(0, 0.2, -0.04)
+const CURL_DROP = 0.115
 const _v = new THREE.Vector3()
 const _v2 = new THREE.Vector3()
 const _v3 = new THREE.Vector3()
@@ -52,6 +63,7 @@ const _s2 = new THREE.Vector3()
 const _s3 = new THREE.Vector3()
 const _s4 = new THREE.Vector3()
 const _q = new THREE.Quaternion()
+const _qb = new THREE.Quaternion()
 
 export class CatActor {
   readonly pose = new Pose()
@@ -69,6 +81,8 @@ export class CatActor {
   chew: ChewPlan | null = null
   /** Tension 0..1 drives progressive head tilts; set by the director. */
   tension = 0
+  /** Face-off intensity of the fight stance (anim time ramp from `from` to `to`); see setFaceOff. */
+  private readonly faceOff = { from: 1, to: 1, t0: 0, ms: 1 }
   /** Hit-pause intervals [start, end) in sim ms. */
   readonly freezes: Array<[number, number]> = []
   /** World offset of the surface the cat stands on (car suspension bounce). Moves planted contacts too. */
@@ -83,7 +97,22 @@ export class CatActor {
   private readonly planted = new Map<string, { pos: THREE.Vector3; quat: THREE.Quaternion }>()
   private readonly tail: Spring2[] = []
   private readonly earS = { L: new Spring2(5.5, 0.32), R: new Spring2(5.5, 0.32) }
-  private readonly whisk = { L: new Spring2(9, 0.25), R: new Spring2(9, 0.25) }
+  /** a: fan (forward/back), b: lift (deg); stiff enough to follow the chew beats */
+  private readonly whisk = { L: new Spring2(13, 0.38), R: new Spring2(13, 0.38) }
+  /**
+   * Inertialized hand-offs: the final local transforms (and morphs) shown last frame. When an exclusive clip
+   * replaces another (or the director asks), the offset from that pose to the new one decays over blendMs, so
+   * a clip switch never teleports a bone; IK runs after it, so planted paws and contacts stay exact.
+   */
+  private readonly last = new Map<THREE.Object3D, BoneXf>()
+  private readonly blendOff = new Map<THREE.Object3D, BoneXf>()
+  private readonly lastMorph = new Map<string, number>()
+  private readonly curMorph = new Map<string, number>()
+  private readonly morphOff = new Map<string, number>()
+  private hasLast = false
+  private blendReq = 0
+  private blendMs = 0
+  private blendStart = 0
   private readonly headJolt = new Spring2(7, 0.45)
   private readonly bodyJolt = new Spring(4.5, 0.38)
   private prevPelvis = new THREE.Vector3()
@@ -102,6 +131,11 @@ export class CatActor {
   readonly seed: number
   /** Offset of the idle cycles (cat-performance: rival offset by 370 ms). */
   readonly phase: number
+  /**
+   * Which side of the cat the combat lens is on (+1 = its left, −1 = its right): Mango (left of frame, facing
+   * right) shows the lens his right side, Cash his left. Head turns and tilts that open the face use it.
+   */
+  readonly lensSide: 1 | -1
 
   constructor(name: string, style: Style, rig: CatRig, holder: THREE.Object3D, seed: number, phase = 0) {
     this.name = name
@@ -110,6 +144,7 @@ export class CatActor {
     this.holder = holder
     this.seed = seed
     this.phase = phase
+    this.lensSide = style === 'mango' ? -1 : 1
     for (let i = 0; i < 6; i++) this.tail.push(new Spring2(2.2 + i * 0.35, 0.28))
     this.nextBlink = 1500 + (seed % 1000)
   }
@@ -159,15 +194,29 @@ export class CatActor {
 
   // ── clips ───────────────────────────────────────────────────────────────
   play(name: ClipName, simStart: number, data: Record<string, unknown> = {}): void {
-    const def = CLIPS[name]
-    if (def.exclusive) this.stopGroup(def.group)
+    const def: ClipDef = CLIPS[name]
+    const displaced = def.exclusive ? this.stopGroup(def.group) : 0
     this.clips.push({ name, start: this.animTime(simStart), data })
+    // a clip that replaces a running one starts from the pose on screen (inertialized), never a teleport
+    const ms = def.blendMs ?? (displaced > 0 ? acting.blendMs : 0)
+    if (ms > 0) this.blend(ms)
   }
   stop(name: ClipName): void {
     for (let i = this.clips.length - 1; i >= 0; i--) if (this.clips[i]!.name === name) this.clips.splice(i, 1)
   }
-  stopGroup(group: string): void {
-    for (let i = this.clips.length - 1; i >= 0; i--) if (CLIPS[this.clips[i]!.name].group === group) this.clips.splice(i, 1)
+  /** Remove every clip of a group; returns how many were running. */
+  stopGroup(group: string): number {
+    let n = 0
+    for (let i = this.clips.length - 1; i >= 0; i--)
+      if (CLIPS[this.clips[i]!.name].group === group) {
+        this.clips.splice(i, 1)
+        n++
+      }
+    return n
+  }
+  /** Hand-off blend: from the next frame, the pose shown last decays into the new one over `ms` (anim time). */
+  blend(ms: number): void {
+    this.blendReq = Math.max(this.blendReq, ms)
   }
   has(name: ClipName): boolean {
     return this.clips.some((c) => c.name === name)
@@ -184,6 +233,23 @@ export class CatActor {
   clearClips(): void {
     this.clips.length = 0
     this.freezes.length = 0
+    this.blendReq = 0
+    this.blendMs = 0
+    Object.assign(this.faceOff, { from: 1, to: 1, t0: 0, ms: 1 })
+  }
+
+  /**
+   * Ease the fight stance's face-off (arched back, hackles, flat ears, bared teeth) toward `k` (0..1) over `ms`
+   * from sim time `simT` (e.g. 0 once he has won and sits smug). clearClips() restores it to 1.
+   */
+  setFaceOff(k: number, simT: number, ms: number): void {
+    const t = this.animTime(simT)
+    const cur = this.faceOffAt(t)
+    Object.assign(this.faceOff, { from: cur, to: k, t0: t, ms: Math.max(1, ms) })
+  }
+  private faceOffAt(now: number): number {
+    const f = this.faceOff
+    return f.from + (f.to - f.from) * ramp(now, f.t0, f.t0 + f.ms, 'inOut')
   }
 
   // ── placement ───────────────────────────────────────────────────────────
@@ -205,6 +271,10 @@ export class CatActor {
     this.rig.worldPos('pelvis', this.prevPelvis)
     this.rig.worldPos('head', this.prevHead)
     this.chain?.reset()
+    // a placement is a cut: nothing to blend from
+    this.hasLast = false
+    this.blendReq = 0
+    this.blendMs = 0
   }
 
   /** World position of this cat's cheek socket on a side. */
@@ -250,7 +320,85 @@ export class CatActor {
     this.layerHeadAim(p)
     this.holder.position.copy(this.home).add(this.ground)
     this.apply(p)
+    this.blendPose(now)
+    this.storeLast()
     this.dtSim = dtSim
+  }
+
+  /**
+   * Inertialized hand-off on the FK pose, before IK: on a requested blend, capture the offset from last frame's
+   * FK pose to this frame's and let it decay (smoothstep, anim time so a hit pause holds it). IK then solves
+   * planted paws and strike targets on the blended body, so contacts stay exact. Both sides of the offset are
+   * pre-IK: a partially weighted plant or target is never applied on top of last frame's IK result, and every
+   * actor is blended before any of them reads a rival's cheek in solveContacts. Target and plant weights blend
+   * through their own clip ramps. Returns true while an offset is being applied.
+   */
+  private blendPose(now: number): boolean {
+    const rig = this.rig
+    if (this.blendReq > 0) {
+      if (this.hasLast) {
+        for (const r of rig.rest.values()) {
+          const b = r.bone
+          const l = this.last.get(b)
+          if (!l) continue
+          let o = this.blendOff.get(b)
+          if (!o) {
+            o = newXf()
+            this.blendOff.set(b, o)
+          }
+          // last = offset · current (local); "last" already carries any offset still decaying from before
+          o.q.copy(b.quaternion).invert().premultiply(l.q)
+          o.p.subVectors(l.p, b.position)
+          o.s.subVectors(l.s, b.scale)
+        }
+        for (const [m, v] of this.curMorph) this.morphOff.set(m, (this.lastMorph.get(m) ?? v) - v)
+        this.blendStart = now
+        this.blendMs = this.blendReq
+      }
+      this.blendReq = 0
+    }
+    if (this.blendMs <= 0) return false
+    const u = (now - this.blendStart) / this.blendMs
+    if (u >= 1) {
+      this.blendMs = 0
+      return false
+    }
+    const w = 1 - u * u * (3 - 2 * u)
+    for (const [b, o] of this.blendOff) {
+      _qb.identity().slerp(o.q, w)
+      b.quaternion.premultiply(_qb)
+      b.position.addScaledVector(o.p, w)
+      b.scale.addScaledVector(o.s, w)
+    }
+    for (const [m, off] of this.morphOff) {
+      const v = Math.min(1, Math.max(0, (this.curMorph.get(m) ?? 0) + off * w))
+      this.curMorph.set(m, v)
+      rig.morph(m, v)
+    }
+    this.holder.updateWorldMatrix(true, true)
+    return true
+  }
+
+  /** Remember this frame's FK pose (blended, before IK), the source of the next hand-off blend. */
+  private storeLast(): void {
+    for (const r of this.rig.rest.values()) {
+      const b = r.bone
+      let l = this.last.get(b)
+      if (!l) {
+        l = newXf()
+        this.last.set(b, l)
+      }
+      l.q.copy(b.quaternion)
+      l.p.copy(b.position)
+      l.s.copy(b.scale)
+    }
+    for (const [m, v] of this.curMorph) this.lastMorph.set(m, v)
+    this.hasLast = true
+  }
+
+  /** True while a hand-off blend is decaying (diagnostics, tests). */
+  get blending(): boolean {
+    return this.blendMs > 0 || this.blendReq > 0
   }
 
   /**
@@ -259,7 +407,6 @@ export class CatActor {
    */
   solveContacts(): void {
     const p = this.pose
-    const rig = this.rig
     for (const s of ['L', 'R'] as const) {
       const tgt = p.target[s]
       const tr = tgt?.track
@@ -276,7 +423,14 @@ export class CatActor {
     }
 
     // IK: plant paws, or reach strike targets
-    const leftAxis = _v.set(1, 0, 0).applyQuaternion(this.holder.getWorldQuaternion(_q))
+    this.solveLimbs(_v.set(1, 0, 0).applyQuaternion(this.holder.getWorldQuaternion(_q)))
+    if (this.chain) this.chain.update(this.dtSim)
+  }
+
+  /** Forepaw strike targets or plants, then hind-foot plants. */
+  private solveLimbs(leftAxis: THREE.Vector3): void {
+    const p = this.pose
+    const rig = this.rig
     for (const s of ['L', 'R'] as const) {
       const up = rig.bone(`upperarm_${s}`)
       const fo = rig.bone(`forearm_${s}`)
@@ -288,11 +442,21 @@ export class CatActor {
       if (tgt && tgt.w > 0) {
         // the paw SOCKET (pad contact point) is the end effector: it lands exactly on the target
         const eff = rig.bone(`socket_paw_${s}`) ?? pw
-        const goal = eff.getWorldPosition(_v3).lerp(tgt.pos, Math.min(1, tgt.w))
-        if (tgt.stretch && tgt.stretch > 1) this.stretchArm(up, fo, pw, eff, goal, tgt.stretch)
+        const base = eff.getWorldPosition(_v3)
+        const w = Math.min(1, tgt.w)
+        // a target fading out hands the paw to its plant (where it lands), not to the hanging FK pose, so the
+        // replant at w = 0 never jumps
+        const handOff = pl && plantW > 0 && w < 1 ? Math.min(1, plantW) : 0
+        if (handOff > 0) base.lerp(this.plantedSocket(pw, eff, pl!, _v4), handOff)
+        const goal = base.lerp(tgt.pos, w)
+        this.stretchArm(up, fo, pw, eff, goal, Math.max(acting.reach.restMax, tgt.stretch ?? 1))
         this.ikResidual[s] = solveTwoBone(up, fo, eff, goal, leftAxis, 1)
+        if (handOff > 0) setWorldQuaternion(pw, pl!.quat, handOff * (1 - w))
       } else if (pl && plantW > 0) {
-        solveTwoBone(up, fo, pw, _v2.copy(pl.pos).add(this.ground), leftAxis, plantW)
+        const goal = _v2.copy(pl.pos).add(this.ground)
+        // a plant may take the foreleg up to its plausible length (a raised shoulder must not float the paw)
+        this.stretchArm(up, fo, pw, pw, goal, acting.reach.restMax)
+        solveTwoBone(up, fo, pw, goal, leftAxis, plantW)
         setWorldQuaternion(pw, pl.quat, plantW)
       }
     }
@@ -306,30 +470,49 @@ export class CatActor {
       solveTwoBone(th, sh, ho, _v2.copy(pl.pos).add(this.ground), _v4.copy(leftAxis).negate(), w)
       setWorldQuaternion(ho, pl.quat, w)
     }
-    if (this.chain) this.chain.update(this.dtSim)
   }
 
   private layerStance(p: Pose, now: number): void {
     const t = now + this.phase
     switch (this.stance) {
       case 'fight': {
+        // A standoff, not a greeting (art 02/04): on top of the base stance the face-off arches the back with the
+        // hackles up, bottle-brushes the tail, turns the ears back and flat, lifts the lips off the teeth and
+        // pushes the whiskers forward, heads held back off each other. Weight `w` (setFaceOff) relaxes it after
+        // the bout (victory, back to chewing), so a winner sits smug instead of snarling.
+        const F = acting.faceOff
+        const w = this.faceOffAt(now)
         if (this.style === 'mango') {
           // cocky: chest up, chin up a touch, tail curled high (art 03/08)
-          p.off('chest', 0, 0.006, 0.004).rot('chest', -4, 0, 0).rot('neck', -6).rot('head', 6)
-          tailCurve(p, [-24, -18, -10, 12, 26, 34], 0)
-          p.ears(0.1, 0, 4)
-          p.lids(0.32)
+          p.off('chest', 0, 0.006, 0.004 - 0.012 * w).rot('chest', -4, 0, 0).rot('neck', -6 - 2 * w).rot('head', 6 + w)
+          tailCurve(p, [-24 - 6 * w, -18 - 6 * w, -10 - 4 * w, 12 - 2 * w, 26 + 2 * w, 34 + 6 * w], 0)
+          p.ears(0.1 + (F.earsBack - 0.1) * w, F.earsFlat * w, 4 - 12 * w)
+          p.lids(0.32 - 0.02 * w)
           p.lidTilt += 14
-          p.morph('brow_angry', 0.55)
+          p.morph('brow_angry', 0.55 + 0.05 * w).morph('snarl', 0.4 * w).morph('nose_wrinkle', 0.25 * w)
+          p.jawOpen += 3 * w
+          p.whisker.fan += 12 * w
+          p.whisker.lift += 3 * w
+          if (w > 0) arch(p, F.archM * w)
         } else {
-          // menacing: shoulders high, head low, wide stance (art 01)
-          p.off('chest', 0, 0.01, 0).off('pelvis', 0, 0.006, 0).rot('chest', 2).rot('neck', 10).rot('head', -2)
+          // menacing: shoulders high, head low, wide stance (art 01), a bigger arch (the chest rises only as far
+          // as the straight forelegs allow, or the planted forepaws float off the hood)
+          p.off('chest', 0, 0.004, -0.008 * w).off('pelvis', 0, 0.006, 0).rot('chest', 2).rot('neck', 10 - 2 * w).rot('head', -2)
           p.rot('scapula_L', 0, 0, -3).rot('scapula_R', 0, 0, 3)
-          tailCurve(p, [-34, -22, -8, 6, 14, 24], 0)
-          p.ears(0.25, 0.15, 10)
-          p.lids(0.4)
+          tailCurve(p, [-34 - 2 * w, -22 - 4 * w, -8 - 2 * w, 6 + 2 * w, 14 + 4 * w, 24 + 4 * w], 0)
+          p.ears(0.25 + (F.earsBack - 0.15) * w, 0.15 + (F.earsFlat - 0.15) * w, 10 - 20 * w)
+          p.lids(0.4 - 0.02 * w)
           p.lidTilt += 18
-          p.morph('brow_angry', 0.8)
+          p.morph('brow_angry', 0.8).morph('snarl', 0.2 * w)
+          p.whisker.fan += 8 * w
+          p.whisker.lift += 2 * w
+          if (w > 0) arch(p, F.archM * 1.25 * w)
+        }
+        if (w > 0) {
+          p.tailPuff = Math.max(p.tailPuff, 1 + (F.tailPuff - 1) * w)
+          // hackles: the mid-back segment fluffs up; the chest scales back so the shoulders and head keep their size
+          const h = 1 + (F.hackles - 1) * w
+          p.scl('spine', h).scl('chest', 1 / h)
         }
         // slow weight shifts
         p.off('pelvis', 0.004 * noise1(t / 2300, this.seed), 0, 0).rot('spine', 0, 1.2 * noise1(t / 2900, this.seed + 3), 0)
@@ -344,21 +527,32 @@ export class CatActor {
         break
       }
       case 'curl': {
-        // art 07: asleep on its side in a loose donut on the warm hood, belly to camera, face tucked
-        // toward the paws, eyes shut (rolling onto the side turns spine flexion into the curl)
-        p.root.y += 0.06
-        p.root.roll += 80
-        p.rot('pelvis', -20).rot('spine', 22).rot('chest', 25).rot('neck', 42).rot('head', 31)
-        for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 31)
+        // art 07: asleep in a tight curl on the warm hood, face tucked onto the paws, tail wrapped round, eyes
+        // shut, a contented little smile. Rolling onto the side turns spine flexion into the curl; the roll
+        // pivots about the middle of the body (not the feet), so the curl stays where it was placed and rests
+        // on the hood instead of swinging a body length sideways.
+        const roll = 78
+        _q.setFromAxisAngle(_v.set(0, 0, 1), roll * DEG)
+        const piv = _v2.copy(CURL_PIVOT)
+        const off = piv.clone().sub(piv.clone().applyQuaternion(_q))
+        p.root.roll += roll
+        p.root.x += off.x
+        p.root.y += off.y - CURL_DROP
+        p.root.z += off.z
+        p.rot('pelvis', -30).rot('spine', 30).rot('chest', 30).rot('neck', 46).rot('head', 30, -8, 0)
+        for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 36)
         for (const s of ['L', 'R'] as const) {
-          p.rot(`upperarm_${s}`, -30).rot(`forearm_${s}`, 40).rot(`paw_${s}`, 30)
-          p.rot(`thigh_${s}`, -40).rot(`shin_${s}`, 50).rot(`hock_${s}`, -20)
+          p.rot(`upperarm_${s}`, -36).rot(`forearm_${s}`, 70).rot(`paw_${s}`, 40)
+          p.rot(`thigh_${s}`, -62).rot(`shin_${s}`, 70).rot(`hock_${s}`, -30)
         }
         Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
         p.lids(1)
+        p.morph('smug', 0.35).morph('brow_up', 0.2)
         p.look = 0
         p.headAim = 0
-        p.ears(0.1, 0.3, 0)
+        p.ears(0.05, 0.2, 0)
+        p.whisker.fan -= 8
+        p.whisker.lift -= 4
         break
       }
       case 'peek': {
@@ -395,8 +589,9 @@ export class CatActor {
 
   private layerTension(p: Pose, now: number): void {
     if (this.stance !== 'fight') return
-    // Progressive contrary head tilts: Mango tilts one way, Cash answers slower the other way.
-    const dir = this.style === 'mango' ? 1 : -1
+    // Progressive contrary head tilts: Mango tilts toward his left shoulder, Cash answers slower toward his
+    // right; both tilt the far side down, so the face opens up to the lens instead of showing it the crown.
+    const dir = this.lensSide
     const speed = this.style === 'mango' ? 1 : 0.72
     const sway = Math.sin(((now + this.phase) / 2600) * Math.PI * 2 * speed)
     const amp = 4 + 16 * this.tension
@@ -404,41 +599,68 @@ export class CatActor {
     p.rot('neck', 0, 0, dir * amp * 0.35)
   }
 
-  private layerChew(p: Pose, now: number, c: ChewPlan): void {
-    // Aggressive imaginary-gum chew on the audio's la-wu beats: the jaw opens on each syllable onset,
-    // grinds sideways, snaps shut on the gum smack, and stops dead at the tell (c.end).
-    if (now < c.start || now >= c.end || c.beats.length === 0) return
-    const prog = (now - c.start) / Math.max(1, c.end - c.start)
-    const k = 1 + 0.35 * prog + 0.12 * Math.min(4, c.ex)
+  /**
+   * One chew syllable at time `tq`: jaw opening 0..1, grind 0..1 (the sideways mash into the bite) and the
+   * gum smack 0..1 just after the bite closes. Fast open (40 ms), a short hold, the bite closes through the
+   * voiced part and snaps shut on the smack (28 ms).
+   */
+  private chewAt(c: ChewPlan, tq: number): { i: number; open: number; grind: number; smack: number } {
     let i = 0
-    while (i + 1 < c.beats.length && c.beats[i + 1]!.t <= now) i++
+    while (i + 1 < c.beats.length && c.beats[i + 1]!.t <= tq) i++
     const b = c.beats[i]!
-    if (now < b.t) return
+    if (tq < b.t) return { i, open: 0, grind: 0, smack: 0 }
+    const e = tq - b.t
+    const close = b.durMs
+    if (e < close) {
+      const atk = 1 - (1 - Math.min(1, e / 40)) ** 3
+      const closing = ramp(e, Math.min(close * 0.45, 90), close, 'in')
+      return { i, open: atk * (1 - 0.6 * closing), grind: closing, smack: 0 }
+    }
+    if (b.cut) return { i, open: 0.4, grind: 1, smack: 0 }
+    const s = (e - close) / 28
+    return { i, open: s < 1 ? 0.4 * (1 - s) : 0, grind: Math.max(0, 1 - (e - close) / 110), smack: Math.max(0, 1 - (e - close) / 90) }
+  }
+
+  private layerChew(p: Pose, now: number, c: ChewPlan): void {
+    // Cash chews big and aggressive on the la-wu beats (the same beats drive the sound): chin up and face turned
+    // toward the lens while the eyes stay on Mango (side-eye), a wide open-close jaw that grinds sideways into
+    // each bite, the gum bulging one cheek, smug lids, teeth on the "la". At the tell (c.end) he falls silent:
+    // the jaw snaps shut and the head snaps back to the rival.
+    if (now < c.start || c.beats.length === 0) return
+    const C = acting.chew
+    const att = ramp(now, c.start, c.start + C.attitudeInMs, 'out') * (1 - ramp(now, c.end, c.end + C.tellSnapMs, 'snap'))
+    if (att <= 0 && now >= c.end + C.tellShutMs) return
+    // attitude: chin up, face toward the lens (neck leads), the near side of the face up
+    const turn = C.faceTurnDeg * att * this.lensSide
+    p.rot('neck', -0.35 * C.chinUpDeg * att, 0.4 * turn, 0).rot('head', -0.65 * C.chinUpDeg * att, 0.6 * turn, 0.25 * turn)
+    p.lids(0.1 * att).morph('smug', 0.5 * att).morph('brow_angry', 0.1 * att)
+    p.lidTilt += 4 * att
+    if (att > 0.05) p.eyeLimit = Math.max(p.eyeLimit, C.sideEyeDeg)
+    // jaw on the beats; after the tell it shuts from wherever it was
+    const live = now < c.end
+    const j = this.chewAt(c, live ? now : c.end)
+    const shut = live ? 1 : 1 - ramp(now, c.end, c.end + C.tellShutMs, 'out')
+    const open = j.open * shut
+    const grind = j.grind * shut
+    const smack = live ? j.smack : 0
+    const b = c.beats[j.i]!
     const la = b.syllable === 'la'
-    const side = i % 2 === 0 ? 1 : -1
-    const close = b.t + b.durMs
-    // jaw: fast open (≈45 ms), held with a little flutter while voiced, then a hard 30 ms snap shut
-    let open: number
-    if (now < close) {
-      const att = Math.min(1, (now - b.t) / 45)
-      const flutter = 1 + 0.08 * Math.sin((now - b.t) * 0.09)
-      open = (1 - (1 - att) ** 3) * flutter * (la ? 1 : 0.72)
-    } else open = b.cut ? 0 : Math.max(0, 1 - (now - close) / 30) * (la ? 1 : 0.72)
-    const chewDeg = acting.jawChewDeg * (la ? 1.75 : 1.15) * k
-    p.jawOpen += open * chewDeg
-    p.jawSide += side * acting.jawShiftM * (0.6 + 0.4 * open) * k
-    p.rot('jaw', 0, side * 7 * open * k, side * 2 * open)
-    // la = wide snarl, wu = rounded lips; the gum bulges the cheek on the closed beat
-    p.morph(la ? 'snarl' : 'mouth_wu', la ? 0.4 * open * k : 0.95 * open)
-    const puffSide = side > 0 ? 'cheek_puff_L' : 'cheek_puff_R'
-    p.morph(puffSide, 0.45 + 0.55 * (1 - open))
-    p.morph(side > 0 ? 'cheek_puff_R' : 'cheek_puff_L', 0.15 * open)
-    // head bobs with each chew and rolls into the grind; ears flick back on the smack
-    p.rot('head', 2.6 * open * k - 0.8, side * 2.2 * open, side * 2.8 * open * k)
-    p.rot('neck', 1.2 * open, 0, 0)
-    const smack = now >= close && !b.cut ? Math.max(0, 1 - (now - close) / 90) : 0
-    p.ears(0.25 * open * k + 0.2 * smack, 0, -4 * open)
-    p.lids(0.08 * open + 0.12 * smack)
+    const side = j.i % 2 === 0 ? 1 : -1
+    const prog = Math.min(1, (now - c.start) / Math.max(1, c.end - c.start))
+    const amp = Math.min(C.maxDeg, (la ? C.laDeg : C.wuDeg) * (1 + 0.12 * prog + 0.05 * Math.min(3, c.ex)))
+    p.jawOpen += open * amp
+    // the lower jaw mashes the gum sideways into each bite, alternating sides
+    p.jawSide += side * C.grindM * (0.3 + 0.7 * grind) * Math.max(open, 0.4 * grind)
+    p.rot('jaw', 0, side * C.grindYawDeg * (0.25 * open + 0.75 * grind), side * 2.5 * open)
+    // la = lip up off the fangs, wu = rounded lips; the gum bulges the cheek on the bite
+    p.morph(la ? 'snarl' : 'mouth_wu', la ? 0.75 * open : 0.9 * open)
+    p.morph(side > 0 ? 'cheek_puff_L' : 'cheek_puff_R', (0.35 + 0.65 * (1 - open)) * Math.max(att, shut))
+    p.morph(side > 0 ? 'cheek_puff_R' : 'cheek_puff_L', 0.2 * open)
+    // the head tips back as the jaw drops, rolls into the grind and nods on the smack; ears flick back on it
+    p.rot('head', -3.5 * open + 2.2 * smack, side * 2 * grind, side * 3 * grind)
+    p.rot('neck', -1 * open, 0, 0)
+    p.ears(0.2 * open + 0.3 * smack, 0, -4 * open)
+    p.lids(0.05 * open + 0.12 * smack)
   }
 
   private layerBlink(p: Pose, now: number): void {
@@ -475,14 +697,25 @@ export class CatActor {
       s.step(clampV(pv.z) * g + clampV(pv.y) * g * 0.6, -clampV(pv.x) * g, dt)
       p.rot(`tail_${i + 1}`, s.a.x, s.b.x * 0.8, s.b.x * 0.3)
     }
-    // ears and whiskers lag the head
+    // ears lag the head
     for (const side of ['L', 'R'] as const) {
       const e = this.earS[side]
       e.step(clampV(hv.y) * 6 + clampV(hv.z) * 5, clampV(hv.x) * 7, dt)
       p.rot(`ear_${side}`, e.a.x, 0, e.b.x)
+    }
+    // whiskers fan out of the pads: forward when alert and with every jaw opening (the chew twitches them),
+    // pulled back along the cheek by a snarl, lagging the head a little. Model-frame angles: the left set points
+    // +X, so forward is −ry and up is +rz; the right set mirrors it.
+    const snarl = Math.min(1, Math.max(0, p.m.get('snarl') ?? 0))
+    const jaw = Math.max(0, Math.min(40, p.jawOpen))
+    const fanT = p.whisker.fan + 0.55 * jaw - 32 * snarl - clampV(hv.z) * 6
+    const liftT = p.whisker.lift + 0.25 * jaw + 7 * snarl - clampV(hv.y) * 8
+    for (const side of ['L', 'R'] as const) {
+      const sgn = side === 'L' ? 1 : -1
       const w = this.whisk[side]
-      w.step(clampV(hv.y) * 10 + p.jawOpen * 0.6, clampV(hv.x) * 8, dt)
-      p.rot(`whisker_${side}`, w.a.x, w.b.x, 0)
+      // a sideways head move sweeps the leading set back and the trailing set forward
+      w.step(fanT - sgn * clampV(hv.x) * 5, liftT, dt)
+      p.rot(`whisker_${side}`, 0, -sgn * w.a.x, sgn * w.b.x)
     }
     this.headJolt.step(0, 0, dt)
     p.rot('head', this.headJolt.a.x, this.headJolt.b.x, 0)
@@ -532,10 +765,24 @@ export class CatActor {
       rig.rotate(name, j)
     }
     for (const [name, o] of p.o) rig.offset(name, o.x, o.y, o.z)
+    // fur puff: the torso (pelvis → neck) grows by `puff`; head, legs and tail scale back so they keep their
+    // size (scaling every torso bone compounded down the chain: 1.12 made the forelegs 1.4× and the head 1.57×)
+    if (p.puff !== 1) {
+      p.scl('pelvis', p.puff)
+      for (const b of ['head', 'scapula_L', 'scapula_R', 'thigh_L', 'thigh_R', 'tail_1']) p.scl(b, 1 / p.puff)
+    }
     for (const [name, k] of p.s) rig.scale(name, k)
-    if (p.puff !== 1) for (const b of ['spine', 'chest', 'pelvis', 'neck']) rig.scale(b, p.puff)
-    if (p.tailPuff !== 1) for (let i = 1; i <= 6; i++) rig.scale(`tail_${i}`, p.tailPuff, 1, p.tailPuff)
-    for (const m of MORPHS) rig.morph(m, Math.min(1, Math.max(0, p.m.get(m) ?? 0)))
+    // bottle-brush: thicken the root segment only; the rest of the tail inherits its girth (scaling every
+    // segment compounded down the chain into a club at the tip)
+    if (p.tailPuff !== 1) {
+      const k = p.s.get('tail_1') ?? 1
+      rig.scale('tail_1', p.tailPuff * k, k, p.tailPuff * k)
+    }
+    for (const m of MORPHS) {
+      const w = Math.min(1, Math.max(0, p.m.get(m) ?? 0))
+      rig.morph(m, w)
+      this.curMorph.set(m, w)
+    }
     this.holder.updateWorldMatrix(true, true)
 
     // eyes locked on the rival (or look target)
@@ -549,7 +796,7 @@ export class CatActor {
         const d = rig.dirInJointFrame(`eye_${s}`, dir, new THREE.Vector3())
         const yaw = Math.atan2(d.x, d.z) / DEG
         const pitch = Math.atan2(-d.y, Math.hypot(d.x, d.z)) / DEG
-        const lim = 34
+        const lim = p.eyeLimit
         const ej = p.j.get(`eye_${s}`) ?? { rx: 0, ry: 0, rz: 0 }
         rig.rotate(`eye_${s}`, {
           rx: ej.rx + Math.max(-lim, Math.min(lim, pitch)) * p.look,
@@ -593,6 +840,15 @@ export class CatActor {
     }
   }
 
+  /** Where the paw socket sits when the paw is fully planted (world), from its offset in the paw's frame. */
+  private plantedSocket(pw: THREE.Object3D, eff: THREE.Object3D, pl: { pos: THREE.Vector3; quat: THREE.Quaternion }, out: THREE.Vector3): THREE.Vector3 {
+    if (eff === pw) return out.copy(pl.pos).add(this.ground)
+    pw.updateWorldMatrix(true, true)
+    const local = pw.worldToLocal(eff.getWorldPosition(out))
+    pw.getWorldScale(_s1)
+    return local.multiply(_s1).applyQuaternion(pl.quat).add(pl.pos).add(this.ground)
+  }
+
   /** Re-store the planted contacts from the CURRENT pose (after relocating, e.g. landing). */
   replant(): void {
     this.holder.updateWorldMatrix(true, true)
@@ -615,4 +871,16 @@ export class CatActor {
 /** Tail shape in degrees per joint (rx: + bends the tail DOWN toward the ground, so negative lifts it). */
 function tailCurve(p: Pose, rx: number[], yawSpread: number): void {
   rx.forEach((a, i) => p.rot(`tail_${i + 1}`, a, (yawSpread * i) / 6, 0))
+}
+
+/**
+ * Halloween-cat arch (`m` metres of rise at mid-back): the back bows up in the middle by rotation only, the
+ * pelvis tipping up, the spine bending down twice as far and the chest tipping back, so the shoulders keep their
+ * height and orientation. (Offsets that lifted the chest pulled the planted forepaws off the hood: the rest
+ * foreleg is already 98% straight.) Rise ≈ pelvis→spine length (0.14 m) × sin θ.
+ */
+const ARCH_SEG_M = 0.14
+function arch(p: Pose, m: number): void {
+  const th = (Math.asin(Math.min(0.5, m / ARCH_SEG_M)) * 180) / Math.PI
+  p.rot('pelvis', -th).rot('spine', 2 * th).rot('chest', -th)
 }

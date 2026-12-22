@@ -2,6 +2,9 @@
 // neck, drawn with one InstancedMesh (one draw call). The loop is always closed (GAME.md).
 import * as THREE from 'three'
 import { ChainRing, type ChainCollider } from './springs.ts'
+import { acting } from '../../tuning.ts'
+
+const CHAIN = acting.chain
 
 export interface GoldChain {
   mesh: THREE.InstancedMesh
@@ -34,14 +37,20 @@ export function createGoldChain(
   collider: ChainCollider | ChainCollider[] | null,
 ): GoldChain {
   const n = restLocal.length
-  // Stiff along the top/back of the neck, loose at the front so it swings.
+  // Held at the top/back of the neck only; the front links are nearly free, so the loop hangs on its own weight
+  // (taut against the chest collider) and swings with momentum. A pull of k per iteration holds against
+  // gravity at about g·h²/(3k) of sag: 0.015 kept the front within ~1.5 cm of its rest shape, a rigid hoop.
   const lowY = Math.min(...restLocal.map((p) => p.y))
   const highY = Math.max(...restLocal.map((p) => p.y))
   const stiffness = restLocal.map((p) => {
     const h = (p.y - lowY) / Math.max(1e-4, highY - lowY)
-    return 0.015 + 0.5 * h ** 2.5
+    return CHAIN.frontPull + CHAIN.topPull * h ** 2.5
   })
-  const ring = new ChainRing(anchor, { points: n, rest: restLocal, stiffness, gravity: 9.8, damping: 0.985, iterations: 3 }, collider)
+  const ring = new ChainRing(
+    anchor,
+    { points: n, rest: restLocal, stiffness, gravity: 9.8, damping: CHAIN.damping, iterations: 3 },
+    collider,
+  )
 
   // One Cuban link: a flattened, slightly twisted torus.
   const linkLen = ring.restLen.reduce((a, b) => a + b, 0) / n

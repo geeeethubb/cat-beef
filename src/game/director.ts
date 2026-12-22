@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import type { GameEvent } from '../sim/types.ts'
 import type { Cast } from '../render/cat/cast.ts'
 import type { CatActor } from '../render/cat/actor.ts'
-import type { ClipName } from '../render/cat/actions.ts'
+import { comWorld, type ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
 import { chewPattern, mangoTaunt, type ChewBeat } from '../audio/pattern.ts'
@@ -367,13 +367,17 @@ export class Director {
         break
       }
       case 'counterTap': {
-        const side = e.n === 1 ? 'R' : 'L'
+        // both counters with the near paw on Cash's near cheek (art 05), so each slap lands in the lens: the
+        // second re-cocks from the first's hold (a visible retract) and lands again
+        const side = 'R'
         // pop out of the duck into the slap
         const duck = mango.instance('duck')
         if (duck) {
           duck.data.until = Math.min((duck.data.until as number | undefined) ?? 380, mango.localTime(duck, this.show(e.t)))
           duck.data.releaseMs = 80
         }
+        const prev = mango.instance('slap')
+        if (prev && prev.data.yieldAt === undefined) prev.data.yieldAt = mango.localTime(prev, this.show(e.t))
         this.act(mango, 'slap', e.t, { side, n: e.n })
         // up on the hind legs for the exchange (art 05), down again after the last slap's hold
         this.rearUntil(e.t, e.t + SLAP_CONTACT + 300)
@@ -395,7 +399,7 @@ export class Director {
               st.data.backMs = 170
             }
           }
-          this.contact(c, mango, cash, 'hitReact', { side: side === 'R' ? 'L' : 'R' }, 1)
+          this.contact(c, mango, cash, 'hitReact', { side: 'L', n: e.n }, 1)
           this.nerveShown.cash = Math.max(0, this.nerveShown.cash - 1)
           this.cue('slap', c, { n: e.n })
           this.cue('collarTick', c + 90)
@@ -413,6 +417,9 @@ export class Director {
         this.cue('ringOpen', e.t + 30)
         break
       case 'finisherPress': {
+        // the windup takes the paw from a slap still retracting (it blends out of it, actions.finisherWindup)
+        const sl = mango.instance('slap')
+        if (sl && sl.data.yieldAt === undefined) sl.data.yieldAt = mango.localTime(sl, this.show(e.t))
         this.act(mango, 'finisherWindup', e.t)
         this.rearUntil(e.t, e.t + 60000)
         this.windupHandle = this.cue('finisherWindup', e.t)
@@ -554,7 +561,8 @@ export class Director {
   }
 
   private bounceKick(k: number): void {
-    this.bounce.kick(-0.06 * k)
+    // a few px of visible suspension travel in the combat lens (≈6 mm for the finisher), not a millimetre
+    this.bounce.kick(-acting.bounceKick * k)
   }
 
   // ── round end ──────────────────────────────────────────────────────────
@@ -563,7 +571,8 @@ export class Director {
     this.outcome = outcome
     this.sleeperPlanned = outcome === 'win' && sleeper
     this.cancelBeats(t)
-    cash.chew = null
+    // a chew cut by the bell stops like a tell (jaw shuts, head snaps back) instead of popping off
+    cash.chew = cash.chew ? { ...cash.chew, end: Math.min(cash.chew.end, t) } : null
     this.cam.setPush(0)
     if (outcome === 'win') {
       let hitT = Math.max(t, this.lastContact)
@@ -598,6 +607,7 @@ export class Director {
         this.showResult(hitT + 900)
         // Cash goes straight back to chewing, smug
         this.act(cash, 'smug', hitT + 900)
+        cash.setFaceOff(0.15, this.show(hitT + 900), 600)
         const start = hitT + 1100
         const beats = chewPattern(start, 2600, this.seed + 99, { startIntensity: 0.3 }).map((b) => ({ ...b, intensity: b.intensity * 0.7, cut: false }))
         cash.chew = { start, end: start + 2600, beats, ex: 0 }
@@ -633,12 +643,17 @@ export class Director {
 
   private launchCash(t: number, sleeper: boolean): void {
     const { mango, cash } = this.cast
-    const from = cash.holder.position.clone()
+    const L = acting.launch
+    // art 06: Cash's body centre flies one ballistic arc from where he stands, high over the fender, into the
+    // open box of the pile (box_1's mouth, just right of the car); the clip turns him about that centre
+    const from = comWorld(cash)
     const boxes = v3(layout.boxes.pos)
-    const to = boxes.clone().add(new THREE.Vector3(-0.05, 0.42, 0.05))
-    const dur = 720
+    const to = boxes.clone().add(new THREE.Vector3(-0.28, 0.33, 0.2))
+    const dur = L.ms
     cash.stance = 'free'
-    this.act(cash, 'launch', t, { from, to, dur, peak: 0.55 })
+    this.act(cash, 'launch', t, { from, to, dur, peak: L.peakM })
+    // he kicks off the hood: the car dips under the push-off
+    this.bounceKick(0.45)
     this.cue('cashReact', t + 60, { variant: 'mrrow' })
     // art 06: the hit lands in the finisher framing, then hard cuts follow Cash (a portrait frame cannot hold
     // Mango's follow-through and the box pile at once, and the car blocks a pan)
@@ -671,7 +686,7 @@ export class Director {
     // the arc runs in show time (slow-mo at the start); convert its end back to sim time
     const land = this.simOf(this.show(t) + dur)
     this.at(land, () => {
-      this.act(cash, 'inBoxes', land, { at: to.clone().add(new THREE.Vector3(0, -0.12, 0)) })
+      this.act(cash, 'inBoxes', land, { at: to.clone() })
       this.cue('boxCrash', land)
       this.cam.kick(0.5, -1, 1)
       this.knockBoxes()
@@ -681,6 +696,8 @@ export class Director {
     this.at(land + SHOW.victoryDelayMs, () => {
       if (!this.replay) this.cam.cut('victory', this.show(land + SHOW.victoryDelayMs))
       this.act(mango, 'victory', land + SHOW.victoryDelayMs)
+      // the bout is over: the arched, bared-teeth face-off melts into the smug sit (art 08)
+      mango.setFaceOff(0, this.show(land + SHOW.victoryDelayMs), 600)
       // art 08: he sits and looks straight down the lens (the replay keeps him on Cash)
       if (!this.replay) mango.gaze = v3(layout.cameras.victory.pos)
       this.cue('winSting', land + SHOW.victoryDelayMs)
@@ -707,7 +724,7 @@ export class Director {
     // behind the hood's rear edge: body hidden below it, head just over it, paws up on the hood
     const H = layout.car.hood
     const edgeY = (x: number) => H.rearY + H.crown * (1 - Math.min(1, (x / 0.8) ** 2))
-    const peek = (a: CatActor, x: number, yaw: number) => {
+    const peek = (a: CatActor, x: number, yaw: number, delay: number) => {
       a.clearClips()
       a.chew = null
       a.stance = 'peek'
@@ -721,10 +738,11 @@ export class Director {
         L: new THREE.Vector3(x + 0.055, edgeY(x + 0.055) + 0.012, pz),
         R: new THREE.Vector3(x - 0.055, edgeY(x - 0.055) + 0.012, pz),
       }
-      this.act(a, 'smug', t)
+      // a double take at the sleeper, then the glare (not smug: their eyes stay open on the thief)
+      this.act(a, 'outraged', t, { delay })
     }
-    peek(mango, -0.47, 28)
-    peek(cash, 0.47, -28)
+    peek(mango, -0.47, 28, 0)
+    peek(cash, 0.47, -28, acting.rivalOffsetMs)
     this.act(cash, 'earTwitch', t + 900, { side: 'L' })
     this.cam.cut('sleeper', this.show(t))
     this.cue('sleeperSnore', t + 200)
