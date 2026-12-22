@@ -3,20 +3,8 @@
    query unit on the host). Top elements use art y, bottom elements use B = height above the bottom edge.
    Only transform and opacity animate. Everything ignores pointer events except the HUD's own buttons. */
 
-@font-face {
-  font-family: 'CB Barlow Condensed';
-  src: url('/fonts/BarlowCondensed-BlackItalic.ttf') format('truetype');
-  font-weight: 900;
-  font-style: italic;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'CB Barlow Condensed';
-  src: url('/fonts/BarlowCondensed-ExtraBoldItalic.ttf') format('truetype');
-  font-weight: 800;
-  font-style: italic;
-  font-display: swap;
-}
+/* The HUD's two Barlow Condensed faces are declared once, in src/app.css, which every page loads before any
+   script for the loading poster. A second copy here made Chrome fetch the fonts twice when caching is off. */
 
 .cbh-host {
   container-type: inline-size;
