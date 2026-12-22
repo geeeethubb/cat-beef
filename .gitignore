@@ -22,3 +22,6 @@ assets-src/**/_build/
 # Python bytecode from the Blender build scripts
 __pycache__/
 *.pyc
+
+# Agent worktrees made by the Claude Code harness (never committed)
+.claude/worktrees/
