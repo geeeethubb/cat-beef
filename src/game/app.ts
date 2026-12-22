@@ -60,6 +60,8 @@ export async function startApp(): Promise<void> {
   // ── audio + HUD ─────────────────────────────────────────────────────────
   const audio: AudioEngine = createAudio()
   let showNow = 0
+  /** Sim time of the frame on screen (replay time during a replay): the nerve bars' clock. */
+  let simShown = 0
   const hud = createHud(
     hudRoot,
     {
@@ -80,7 +82,7 @@ export async function startApp(): Promise<void> {
         gestures.setMirror(settings.leftHanded)
       },
     },
-    { sleeperDelayMs: SHOW.sleeperDelayMs, now: () => showNow },
+    { sleeperDelayMs: SHOW.sleeperDelayMs, now: () => showNow, barNow: () => simShown },
   )
   const livePort: AudioPort = {
     play: (cue, at, params) => audio.play(cue as never, at, params as never),
@@ -299,6 +301,7 @@ export async function startApp(): Promise<void> {
     audio.syncClock(rt)
     director.update(rt, aspect())
     showNow = director.show(rt)
+    simShown = rt
     noteSleeper()
   }
   /** Back to the result screen of the real round. */
@@ -493,6 +496,7 @@ export async function startApp(): Promise<void> {
     audio.syncClock(now)
     director.update(now, aspect())
     showNow = director.show(now)
+    simShown = now
     noteSleeper()
     if (mode === 'title' && attractOver(flowView(now))) startAttract(now)
   }

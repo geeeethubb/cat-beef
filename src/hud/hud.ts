@@ -88,8 +88,11 @@ const GROWL_RING = { cx: CX, cB: 177, d: 233 }
 /** Finisher ring: main ring diameter, centre height. */
 const FIN_RING = { cx: CX, cB: 215, d: 300, t: 24 }
 
-/** Nerve bar animation (fractions of max nerve per ms, ms). */
-const BAR = { holdMs: 70, rate: 0.0024, ghostHoldMs: 340, ghostRate: 0.0009, flashGapMs: 260 }
+/**
+ * Nerve bar animation (ms, fractions of max nerve per ms). The fill drops at the hit; the white trail
+ * (ghost) shows what was lost for ghostHoldMs, then drains at ghostRate.
+ */
+const BAR = { ghostHoldMs: 200, ghostRate: 0.002, flashGapMs: 260 }
 
 const nf = (x: number): number => (Number.isFinite(x) ? x : 0)
 
@@ -104,7 +107,6 @@ interface Bar {
   target: number
   shown: number
   ghostV: number
-  hitT: number
   dropT: number
   flashT: number
   wFill: number
@@ -128,6 +130,7 @@ interface Toggle {
 export function createHud(root: HTMLElement, handlers: HudHandlers, options: HudOptions = {}): Hud {
   const id = `cbh${++instances}`
   const now = options.now ?? ((): number => performance.now())
+  const barNow = options.barNow ?? now
   const sleeperDelayMs = options.sleeperDelayMs ?? 1800
 
   root.classList.add('cbh-host')
@@ -201,7 +204,6 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       target: Number.NaN,
       shown: 1,
       ghostV: 1,
-      hitT: -1e9,
       dropT: -1e9,
       flashT: -1e9,
       wFill: -1,
@@ -623,7 +625,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   let screen: HudScreen | '' = ''
   let lastPlay: HudScreen = 'title'
   let prompt: HudPrompt = 'none'
-  let lastT = now()
+  let lastBarT = barNow()
   let timerSecs = Number.NaN
   let timerLow = false
   let growlP = -1
@@ -647,13 +649,12 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       b.shown = v
       b.ghostV = v
     } else if (v < b.target - 1e-6) {
-      if (t - b.dropT > 150) b.hitT = t
       b.dropT = t
       if (t - b.flashT > BAR.flashGapMs) hitBar(b, t)
     }
     b.target = v
-    if (b.shown > v && t - b.hitT >= BAR.holdMs) b.shown = Math.max(v, b.shown - dt * BAR.rate)
-    if (b.shown < v) b.shown = v
+    // the fill drops at the hit (a drained fill read as Cash still standing after the KO)
+    b.shown = v
     if (b.ghostV < b.shown) b.ghostV = b.shown
     if (b.ghostV > b.shown && t - b.dropT >= BAR.ghostHoldMs) b.ghostV = Math.max(b.shown, b.ghostV - dt * BAR.ghostRate)
     const f = Math.round(b.shown * 10000) / 10000
@@ -709,7 +710,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       )
   }
 
-  function onScreen(next: HudScreen, t: number): void {
+  function onScreen(next: HudScreen): void {
     const prev = screen
     screen = next
     ds.screen = next
@@ -735,7 +736,6 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     } else if (next === 'paused') {
       announce('Paused. Tap to resume.')
     }
-    lastT = t
   }
 
   function barVisible(): boolean {
@@ -853,8 +853,6 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
 
   function update(v: HudView): void {
     const t = nf(now())
-    const dt = Math.min(100, Math.max(0, t - lastT))
-    lastT = t
 
     const nextRm = !!v.settings.reducedMotion
     if (nextRm !== rm) {
@@ -867,15 +865,18 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     setToggle(tgMotion, v.settings.reducedMotion, v.settings.reducedMotion ? ICONS.calm : ICONS.motion, v.settings.reducedMotion ? 'Reduced' : 'Motion')
     setToggle(tgHand, v.settings.leftHanded, ICONS.swipe, v.settings.leftHanded ? 'Lefty' : 'Righty')
 
-    if (v.screen !== screen) onScreen(v.screen, t)
+    if (v.screen !== screen) onScreen(v.screen)
     updateResult(v, t)
     const bv = barVisible() ? '1' : '0'
     if (ds.bar !== bv) ds.bar = bv
 
-    // Nerve bars and clock.
+    // Nerve bars (on their own clock, see HudOptions.barNow) and the round clock.
+    const bt = nf(barNow())
+    const bdt = Math.min(100, Math.max(0, bt - lastBarT))
+    lastBarT = bt
     const max = nf(v.maxNerve) || 4
-    stepBar(bars.mango, v.mango, max, t, dt)
-    stepBar(bars.cash, v.cash, max, t, dt)
+    stepBar(bars.mango, v.mango, max, bt, bdt)
+    stepBar(bars.cash, v.cash, max, bt, bdt)
     const secs = Number.isFinite(v.timeLeftMs) ? Math.max(0, Math.ceil(v.timeLeftMs / 1000)) : 0
     if (secs !== timerSecs) {
       timerSecs = secs

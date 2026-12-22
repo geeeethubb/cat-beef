@@ -99,8 +99,13 @@ export interface HudHandlers {
 export interface HudOptions {
   /** How long BEEF SETTLED holds before HOOD STOLEN replaces it when result.sleeper is true (ms). Default 1800. */
   sleeperDelayMs?: number
-  /** Presentation clock (ms) for HUD-only animation (bar ghost drain, sleeper delay). Default performance.now. */
+  /** Presentation clock (ms) for HUD-only animation (sleeper delay, result beats). Default performance.now. */
   now?: () => number
+  /**
+   * Clock (ms) for the nerve bars' trail. Pass the sim clock: the presentation clock slows during the KO
+   * slow motion, which stretched the trail to about 1.5 s after the hit. Default: `now`.
+   */
+  barNow?: () => number
 }
 
 export interface Hud {
