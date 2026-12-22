@@ -63,6 +63,7 @@ Timing column legend:
 
 - **CD** is the cooldown in ms. A replay of the same cue closer than this is dropped.
 - **V** is max voices. The oldest voice is stolen with a 15 ms fade.
+- The cat cues (`catHiss`, `catSpit`, `catGrumble`, `catPurr`, `catStartle`) count both per cat (`perCat` in `cues.ts`): one cat's voice never drops or cuts off the other's.
 - **±st** is the random pitch variation per play. It is seeded by cue and time, so replays sound identical.
 
 | Cue | Trigger (GameEvent) | Recipe | Duration | Gain dB / peak dBFS / phone dB | CD · V · ±st | Visual equivalent | Notes |
@@ -95,7 +96,7 @@ Timing column legend:
 | **rematchWhoosh** | `rematch` (after `stopAll`) | Rising reverse swell in two crossing layers, ending in a pop. | 0.58 s | 0 / −8.6 / −27.8 | 400 · 1 · 0.3 | Wipe to the new round | UI bus. |
 | **catHiss** | Layer of `cheapShot` (Cash) | **Recorded:** a real hiss (3 takes), trimmed to hit at once (12 ms attack), at each cat's pitch (Cash −1.5 st, Mango +0.8 st), panned to the cat. **Fallback:** filtered noise. | 0.8–0.9 s | 0 / −9.9 / −24.9 | 250 · 1 · 0.6 | Cash's cheap shot | `{ who }` picks the cat (default Cash). |
 | **catSpit** | Layer of `struck` and `swipeWhoosh` (−3 dB) for Cash; of `finisherSlap` (−2 dB) and `bapHit` for Mango | **Recorded:** a 0.2 s spit from the middle of a real hiss under a 2 ms attack and a fast decay, plus a lip "puh" (4 takes). **Fallback:** a noise burst. | 0.2 s | 0 / −4.3 / −26.2 (Mango −26.6) | 120 · 2 · 0.8 | The hit | |
-| **catGrumble** | Layer of `bapBlocked` (Mango, +60 ms) and `guardUp` (Cash) | **Recorded:** Mango: a short frustrated growl (0.55 s, 4 takes). Cash: a low growl-moan at −2 st (0.6 s, 4 takes). Both through the phone presence lift. **Fallback:** the reaction voice. | 0.55–0.7 s | 0 / −9.1 / −24.3 (Cash −8.2 / −26.9) | 400 · 1 · 0.4 | Blocked bap; Cash's guard | Choked by `tell()`. |
+| **catGrumble** | Layer of `bapBlocked` (Mango, +60 ms) and `guardUp` (Cash) | **Recorded:** Mango: a short frustrated growl (0.55 s, 4 takes). Cash: a low growl-moan at −2 st (0.6 s, 4 takes). Both through the phone presence lift. **Fallback:** the reaction voice. | 0.55–0.7 s | 0 / −9.1 / −24.3 (Cash −8.2 / −26.9) | 400 · 1 · 0.4 (per cat) | Blocked bap; Cash's guard | Choked by `tell()`. In a round, Cash's guard comes back up 370 ms after a blocked bap (the cheap shot at +220, the guard 150 ms later), while Mango's grumble from the block is still sounding. With one cooldown for both cats, Cash's grumble was always dropped. Now each cat counts its own. In seed 7 (attract), the old and new renders differ only from 3.405 to 4.095 s, which is Cash's grumble, peaking at −25.8 dB phone (50 ms). There it sits 5–9 dB under the rest of the mix (Mango's hurt, Cash's hiss). |
 | **catPurr** | Layer of `winSting` (Mango, +1 s) | **Recorded:** a 1.6 s purr swell (2 takes; 0.25 s in, 0.5 s out) through the presence lift. **Fallback:** the snore synth, released at 1.1 s. | 1.6 s | 0 / −3.2 / −27.8 | 1000 · 1 · 0.3 | Mango's victory pose | |
 | **catStartle** | Layer of `carAlarm` (Mango +70 ms, Cash +140 ms) | **Recorded:** a real chirp (4 takes per cat; Cash's 5 st lower than Mango's). **Fallback:** the reaction voice. | 0.3–0.45 s | 0 / −8.9 / −23.4 (Cash −9.1 / −22.6) | 60 · 2 · 0.6 | Both cats jump | |
 

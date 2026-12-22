@@ -2,7 +2,8 @@
 // This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
 import type { Bus } from './mix.ts'
 import { charged, boxCrash, collarTick, duckSwish, finisherSlap, finisherWhiff, finisherWindup, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
-import { cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
+import { CAT_VOICE, cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
+import type { Who } from './synth/sampled.ts'
 import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
 import { loseSting, winSting } from './synth/music.ts'
 import type { CommonParams, Synth } from './synth/types.ts'
@@ -61,6 +62,11 @@ export interface CueDef<P> {
   readonly cooldownMs: number
   /** Overlapping voices allowed; the oldest is stolen (15 ms fade) beyond this. */
   readonly maxVoices: number
+  /**
+   * A cat's voice: the cooldown and the voice limit count per cat, `params.who` or this cat when a call names
+   * none (the synth's own default). Mango's grumble on a blocked bap and Cash's behind his guard both sound.
+   */
+  readonly perCat?: Who
   /** Random pitch variation per play (± semitones). */
   readonly pitchVar: number
   /** Held sounds loop until `stop(handle)`. */
@@ -87,6 +93,16 @@ export const LATE_MS = { strict: 60, lenient: 400 } as const
 /** How late (ms) a play of this cue may arrive and still sound. */
 export function lateAllowanceMs(def: Pick<CueDef<never>, 'lateMs' | 'chokeOnTell'>): number {
   return def.lateMs ?? (def.chokeOnTell ? LATE_MS.strict : LATE_MS.lenient)
+}
+
+/**
+ * What a play's cooldown and voice limit are counted against: the cue, and for a cat's voice (`perCat`) the cat
+ * it is, so the two cats never drop or cut off each other's voice.
+ */
+export function voiceKey(cue: CueName, def: Pick<CueDef<never>, 'perCat'>, params: unknown): string {
+  if (!def.perCat) return cue
+  const who = (params as { who?: Who } | null | undefined)?.who ?? def.perCat
+  return `${cue}:${who}`
 }
 
 type Registry = { readonly [C in CueName]: CueDef<CueParamMap[C]> }
@@ -123,11 +139,12 @@ export const CUES: Registry = {
   // Cash spits as his strike lands or whiffs and hisses on his cheap shot, Mango spits on his bap and the
   // finisher and grumbles when the bap is blocked, Cash grumbles behind his guard, both startle at the
   // car alarm, Mango purrs over the win.
-  catHiss: { synth: catHiss, bus: 'voice', gainDb: 0, cooldownMs: 250, maxVoices: 1, pitchVar: 0.6, held: false, renderMs: 900 },
-  catSpit: { synth: catSpit, bus: 'voice', gainDb: 0, cooldownMs: 120, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 260 },
-  catGrumble: { synth: catGrumble, bus: 'voice', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.4, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 700 },
-  catPurr: { synth: catPurr, bus: 'voice', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1700 },
-  catStartle: { synth: catStartle, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 450 },
+  // Each counts its cooldown and voices per cat (`perCat`).
+  catHiss: { synth: catHiss, bus: 'voice', gainDb: 0, cooldownMs: 250, maxVoices: 1, perCat: CAT_VOICE.catHiss, pitchVar: 0.6, held: false, renderMs: 900 },
+  catSpit: { synth: catSpit, bus: 'voice', gainDb: 0, cooldownMs: 120, maxVoices: 2, perCat: CAT_VOICE.catSpit, pitchVar: 0.8, held: false, renderMs: 260 },
+  catGrumble: { synth: catGrumble, bus: 'voice', gainDb: 0, cooldownMs: 400, maxVoices: 1, perCat: CAT_VOICE.catGrumble, pitchVar: 0.4, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 700 },
+  catPurr: { synth: catPurr, bus: 'voice', gainDb: 0, cooldownMs: 1000, maxVoices: 1, perCat: CAT_VOICE.catPurr, pitchVar: 0.3, held: false, renderMs: 1700 },
+  catStartle: { synth: catStartle, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 2, perCat: CAT_VOICE.catStartle, pitchVar: 0.6, held: false, renderMs: 450 },
   // The bap. growlHold is the windup's rise, ping and shimmer under the open RELEASE TO BAP bar: the ping lands
   // 300 ms after the bar opens, inside the gold zone (280-460 ms), and the director stops it at the zone's end, so
   // silence means too late. The tell chokes it with the growl. Levels are first guesses, not yet rendered or heard.

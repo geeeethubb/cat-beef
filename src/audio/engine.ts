@@ -8,7 +8,7 @@
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
-import { CUES, lateAllowanceMs, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { CUES, lateAllowanceMs, voiceKey, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { resolveCue } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
@@ -105,6 +105,8 @@ export interface AudioEngine {
 interface Voice {
   readonly id: number
   readonly cue: CueName
+  /** What its cooldown and voice limit count against (cues.ts `voiceKey`). */
+  readonly key: string
   readonly start: number
   end: number
   readonly out: GainNode
@@ -140,7 +142,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   let lastSim = 0
   let nextId = 1
   const voices: Voice[] = []
-  const lastStart = new Map<CueName, number>()
+  const lastStart = new Map<string, number>()
   let amb: Voice | null = null
   let ambWanted = false
   let analyser: AnalyserNode | null = null
@@ -264,9 +266,10 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     // a late play sounds now, within its cue's allowance (strict for the chew, lenient for contacts)
     if (when < t - lateAllowanceMs(def) / 1000) return null
     if (when < t) when = t
-    const last = lastStart.get(cue)
+    const key = voiceKey(cue, def, params)
+    const last = lastStart.get(key)
     if (last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return null
-    const overlapping = voices.filter((v) => v.cue === cue && !v.stopped && v.start <= when + 1e-4 && v.end > when)
+    const overlapping = voices.filter((v) => v.key === key && !v.stopped && v.start <= when + 1e-4 && v.end > when)
     if (overlapping.length >= def.maxVoices) {
       const oldest = overlapping.reduce((a, b) => (a.start <= b.start ? a : b))
       stopVoice(oldest, Math.max(when, oldest.start + 1e-3), 0.015)
@@ -291,6 +294,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     const v: Voice = {
       id: nextId++,
       cue,
+      key,
       start: when,
       end: res.end,
       out,
@@ -302,7 +306,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       stopped: false,
     }
     voices.push(v)
-    lastStart.set(cue, when)
+    lastStart.set(key, when)
     if (offline && res.tick) res.tick(offlineEnd())
     return v
   }

@@ -4,7 +4,7 @@
 // the formant voice core and the small graphs below are the fallback until then.
 import { automate, memo, rand, rectifierCurve, st, tanhCurve, type Pts } from '../dsp.ts'
 import { playSmack } from './lawu.ts'
-import { sampledCat, sampledCrowd, sampledGrowl, sampledHurt, sampledPurrLoop, sampledReact, type CatParams } from './sampled.ts'
+import { sampledCat, sampledCrowd, sampledGrowl, sampledHurt, sampledPurrLoop, sampledReact, type CatParams, type Who } from './sampled.ts'
 import type { PanParams } from './sfx.ts'
 import type { CommonParams, Synth, SynthCtx } from './types.ts'
 import { voice, type VoiceSpec } from './voice.ts'
@@ -402,24 +402,30 @@ function hissNoise(s: SynthCtx, pan: number, d: number, attack: number, level: n
   return t + d
 }
 
+/**
+ * Whose voice each cat cue is when a call names no cat (`who`). The registry counts these cues' cooldown and
+ * voice limit per cat (cues.ts `perCat`), so one cat never silences the other.
+ */
+export const CAT_VOICE = { catHiss: 'cash', catSpit: 'cash', catGrumble: 'mango', catPurr: 'mango', catStartle: 'mango' } as const satisfies Record<string, Who>
+
 /** A cat hisses (default Cash: his cheap shot). */
-export const catHiss: Synth<CatParams> = (s, p) => sampledCat('hiss', s, p, 'cash') ?? { end: hissNoise(s, p.pan ?? 0.25, 0.7, 0.03, 0.22) }
+export const catHiss: Synth<CatParams> = (s, p) => sampledCat('hiss', s, p, CAT_VOICE.catHiss) ?? { end: hissNoise(s, p.pan ?? 0.25, 0.7, 0.03, 0.22) }
 
 /** A cat spits ("pssht!"), the explosive start of a hiss on a strike (default Cash). */
-export const catSpit: Synth<CatParams> = (s, p) => sampledCat('spit', s, p, 'cash') ?? { end: hissNoise(s, p.pan ?? 0.25, 0.16, 0.003, 0.35) }
+export const catSpit: Synth<CatParams> = (s, p) => sampledCat('spit', s, p, CAT_VOICE.catSpit) ?? { end: hissNoise(s, p.pan ?? 0.25, 0.16, 0.003, 0.35) }
 
 /** A short frustrated growl (default Mango: his bap blocked; Cash's when his guard comes up). */
 export const catGrumble: Synth<CatParams> = (s, p) => {
-  const rec = sampledCat('grumble', s, p, 'mango')
+  const rec = sampledCat('grumble', s, p, CAT_VOICE.catGrumble)
   if (rec) return rec
-  const who = p.who ?? 'mango'
+  const who = p.who ?? CAT_VOICE.catGrumble
   const spec = reactSpec('mrr', st(s.semis + (who === 'cash' ? -4 : 0)))
   return { end: voice(s.g, s.out, s.t, { ...spec, pan: p.pan ?? (who === 'cash' ? 0.25 : -0.25) }, s.rng) }
 }
 
 /** A smug purr swelling and fading (default Mango: the victory). */
 export const catPurr: Synth<CatParams> = (s, p) => {
-  const rec = sampledCat('purr', s, p, 'mango')
+  const rec = sampledCat('purr', s, p, CAT_VOICE.catPurr)
   if (rec) return rec
   const r = sleeperSnore(s, { pan: p.pan ?? -0.25 })
   const end = r.release?.(s.t + 1.1) ?? s.t + 1.1
@@ -429,9 +435,9 @@ export const catPurr: Synth<CatParams> = (s, p) => {
 
 /** A startled chirp ("mrrp?!"; default Mango: the car alarm). */
 export const catStartle: Synth<CatParams> = (s, p) => {
-  const rec = sampledCat('startle', s, p, 'mango')
+  const rec = sampledCat('startle', s, p, CAT_VOICE.catStartle)
   if (rec) return rec
-  const who = p.who ?? 'mango'
+  const who = p.who ?? CAT_VOICE.catStartle
   const spec = reactSpec('mrrp', st(s.semis + (who === 'cash' ? 0 : 3)))
   return { end: voice(s.g, s.out, s.t, { ...spec, pan: p.pan ?? (who === 'cash' ? 0.25 : -0.25) }, s.rng) }
 }

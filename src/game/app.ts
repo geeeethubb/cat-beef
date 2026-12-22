@@ -652,14 +652,18 @@ export async function startApp(): Promise<void> {
       /**
        * Capture mode: render the logged audio of sim [fromMs, toMs) offline through the real engine and
        * mix (ambience bed included) and return a 16-bit stereo WAV as base64. Null outside capture mode.
+       * `pick` keeps (`only`) or drops (`without`) the director's plays by name, to measure one cue against the
+       * rest of the mix; the street bed and the tell's duck stay.
        */
-      async renderAudio(fromMs: number, toMs: number): Promise<string | null> {
+      async renderAudio(fromMs: number, toMs: number, pick?: { only?: readonly string[]; without?: readonly string[] }): Promise<string | null> {
         if (!capture) return null
+        const kept = (c: AudioCall): boolean => c.m !== 'play' || ((!pick?.only || pick.only.includes(c.cue)) && !pick?.without?.includes(c.cue))
+        const log = pick ? audioLog.filter(kept) : audioLog
         const r = await renderScript(
           Math.max(1, toMs - fromMs),
           (e) => {
             e.startAmbience()
-            replayCalls(e, audioLog, fromMs)
+            replayCalls(e, log, fromMs)
           },
           { limiter: true },
         )
@@ -669,6 +673,8 @@ export async function startApp(): Promise<void> {
         return btoa(bin)
       },
       state: () => round.state,
+      /** Capture mode: the director's audio calls so far (sim ms), as renderAudio replays them. */
+      audioCalls: (): AudioCall[] => (capture ? audioLog.map((c) => ({ ...c })) : []),
       /** Impact effects (probes): live counts, draws, program count, stars' screen discs and both cats' eyes. */
       fx: () => fx.stats(),
       catchUps: () => catchUps.slice(),

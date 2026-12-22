@@ -10,6 +10,7 @@ import { createAudio, type AudioEngine } from '../src/audio/engine.ts'
 import { ALIASES, LAYERS, resolveCue } from '../src/audio/layers.ts'
 import { clipRegion, groupClips, sampleBank, setSampleBankForTest, setSamplesEnabled, type SampleBank } from '../src/audio/samples.ts'
 import { BANK } from '../src/audio/samples/bank.ts'
+import { acting, bap as BAP } from '../src/tuning.ts'
 
 interface Started {
   buffer: unknown
@@ -20,6 +21,8 @@ interface Started {
   loopStart: number
   loopEnd: number
   rate: number
+  /** The last stop() it was given (a stolen voice is stopped early). */
+  stopAt?: number
 }
 
 /** An AudioParam that ignores automation. */
@@ -43,9 +46,14 @@ function node(log: Started[], kind: string): Record<string, unknown> {
     loopEnd: 0,
   }
   if (kind === 'source') {
+    let mine: Started | undefined
     n.start = (when = 0, offset?: number, duration?: number) => {
       const rate = (n.playbackRate as { value: number }).value
-      log.push({ buffer: n.buffer, when, offset, duration, loop: n.loop as boolean, loopStart: n.loopStart as number, loopEnd: n.loopEnd as number, rate })
+      mine = { buffer: n.buffer, when, offset, duration, loop: n.loop as boolean, loopStart: n.loopStart as number, loopEnd: n.loopEnd as number, rate }
+      log.push(mine)
+    }
+    n.stop = (when = 0) => {
+      if (mine) mine.stopAt = when
     }
   } else n.start = () => undefined
   return new Proxy(n, {
@@ -279,6 +287,40 @@ describe('layers and aliases', () => {
     assert.ok(e.play('guardUp' as CueName, 3500))
     assert.equal(e.play('noSuchCue' as CueName, 4000), null)
     assert.doesNotThrow(() => e.stop(null, 4100))
+  })
+
+  test("a blocked bap and Cash's guard both grumble, in either order, each to its end", () => {
+    // the round (src/game/director.ts): the blocked bap's contact at +110 ms (bapBlocked; Mango grumbles 60 ms
+    // later), the cheap shot that answers it at +220 and Cash's guard back up 150 ms after that (guardUp; he
+    // grumbles at once). Mango's grumble is still sounding when Cash's starts.
+    const contact = acting.slap.contactMs
+    const guard = BAP.cheapShotMs + 150
+    const orders: Array<[string, Array<[CueName, number]>]> = [
+      ['blocked bap, then the guard', [['bapBlocked' as CueName, 1000 + contact], ['guardUp' as CueName, 1000 + guard]]],
+      ['the guard, then a blocked bap', [['guardUp' as CueName, 1000], ['bapBlocked' as CueName, 1200]]],
+    ]
+    for (const [name, plays] of orders) {
+      const { e, log } = engine()
+      for (const [c, t] of plays) assert.ok(e.play(c, t), `${name}: ${c}`)
+      const grumbles = fromSprite(log).filter((x) => /^(mango|cash)\.grumble\.\d$/.test(clipAt(x.offset!)))
+      assert.deepEqual(grumbles.map((x) => clipAt(x.offset!).split('.')[0]).sort(), ['cash', 'mango'], name)
+      for (const x of grumbles) {
+        const id = clipAt(x.offset!)
+        const natural = x.when + (x.duration ?? BANK.clips.find((c) => c.id === id)!.dur) / x.rate
+        assert.ok(x.stopAt === undefined || x.stopAt >= natural - 1e-3, `${name}: ${id} cut off at ${x.stopAt} (ends ${natural})`)
+      }
+    }
+  })
+
+  test('each cat keeps its own grumble cooldown, whether the call names the cat or not', () => {
+    const { e, log } = engine()
+    assert.ok(e.play('catGrumble', 1000))
+    assert.equal(e.play('catGrumble', 1200, { who: 'mango' }), null, "Mango's second grumble 200 ms later")
+    assert.ok(e.play('catGrumble', 1200, { who: 'cash' }), "Cash's, at the same moment")
+    assert.equal(e.play('catGrumble', 1300, { who: 'cash' }), null, "Cash's second, 100 ms later")
+    assert.ok(e.play('catGrumble', 1500), "Mango's again, 500 ms on")
+    const who = fromSprite(log).map((x) => clipAt(x.offset!).split('.')[0])
+    assert.deepEqual(who, ['mango', 'cash', 'mango'])
   })
 
   test('a cue dropped by its cooldown drops its layers', () => {
