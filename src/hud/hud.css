@@ -971,7 +971,12 @@
 .cbh[data-rm='1'] .cbh-replay {
   transform: none;
 }
-/* Invisible hit slop: the two plates meet mid-gap; REPLAY stops just above the tap hint. */
+/*
+ * Invisible hit slop, at least 44 CSS px each way at 360 px wide (1u = 0.383 px there): the two plates
+ * meet mid-gap (B 128); REMATCH reaches up to B 246; REPLAY runs down over the tap hint to the bottom
+ * edge (B 0), so a thumb that lands just under the plate still replays (one tap skips it) instead of
+ * rematching and losing the replay. The street everywhere else rematches.
+ */
 .cbh-rematch::before,
 .cbh-replay::before {
   content: '';
@@ -980,14 +985,14 @@
 .cbh-rematch::before {
   left: calc(var(--u) * -14);
   right: calc(var(--u) * -14);
-  top: calc(var(--u) * -16);
+  top: calc(var(--u) * -24);
   bottom: calc(var(--u) * -8);
 }
 .cbh-replay::before {
   left: calc(var(--u) * -56);
   right: calc(var(--u) * -56);
   top: calc(var(--u) * -8);
-  bottom: calc(var(--u) * -14);
+  bottom: calc(var(--u) * -66);
 }
 .cbh[data-screen='result'] .cbh-rematch.is-on,
 .cbh[data-screen='result'] .cbh-replay.is-on,
