@@ -10,6 +10,7 @@ import { solveTwoBone, setWorldQuaternion } from './ik.ts'
 import { envelope, handOffStart, handOffWeight, noise1, ramp } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
 import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
+import { HEAD_PROXY, boxGap, clearDistance, cloudGap, freeDistance, type Gap, type HeadProxy } from './headProxy.ts'
 import { acting } from '../../tuning.ts'
 
 /** A bone's local transform (inertialized hand-offs). */
@@ -66,6 +67,8 @@ const _s3 = new THREE.Vector3()
 const _s4 = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 const _qb = new THREE.Quaternion()
+const _gap: Gap = { d: 0, nx: 0, ny: 0, nz: 0 }
+const PROXY_BONES = ['head', 'jaw', 'ear_L', 'ear_R'] as const
 
 export class CatActor {
   readonly pose = new Pose()
@@ -91,6 +94,11 @@ export class CatActor {
   readonly ground = new THREE.Vector3()
   /** distance (m) between each paw socket and its strike target after IK (diagnostics) */
   readonly ikResidual: Record<'L' | 'R', number> = { L: 0, R: 0 }
+  /** This frame's lunge fit (diagnostics, m): lunge added to reach, lunge taken back off the rival's head (gap: headGap()). */
+  readonly headClear = { onM: 0, pushM: 0 }
+  private readonly proxy: HeadProxy | null
+  private cloud: Float32Array | null = null
+  private cloudN = 0
   private dtSim = 0
   /** Base world position of the holder (the director adds `ground`). */
   readonly home = new THREE.Vector3()
@@ -151,6 +159,7 @@ export class CatActor {
     this.seed = seed
     this.phase = phase
     this.lensSide = style === 'mango' ? -1 : 1
+    this.proxy = style === 'mango' || style === 'cash' ? HEAD_PROXY[style] : null
     for (let i = 0; i < 6; i++) this.tail.push(new Spring2(2.2 + i * 0.35, 0.28))
     this.nextBlink = 1500 + (seed % 1000)
   }
@@ -333,6 +342,7 @@ export class CatActor {
     this.holder.position.copy(this.home).add(this.ground)
     this.apply(p)
     this.blendPose(now)
+    this.fitLunge(p)
     this.storeLast(now)
     this.dtSim = dtSim
   }
@@ -416,6 +426,122 @@ export class CatActor {
   /** True while a hand-off blend is decaying (diagnostics, tests). */
   get blending(): boolean {
     return this.blendMs > 0 || this.blendReq > 0
+  }
+
+  /**
+   * World positions of this cat's head proxy points (headProxy.ts) from the current bone matrices, as a flat xyz
+   * list of headCloudN points; null for cats without a proxy (sleeper, spectators).
+   */
+  headCloud(): Float32Array | null {
+    const proxy = this.proxy
+    if (!proxy) return null
+    if (!this.cloud) {
+      let n = 0
+      for (const b of PROXY_BONES) n += proxy[b].length
+      this.cloud = new Float32Array(n)
+    }
+    const out = this.cloud
+    let k = 0
+    for (const name of PROXY_BONES) {
+      const bone = this.rig.bone(name)
+      if (!bone) continue
+      const m = bone.matrixWorld.elements
+      const pts = proxy[name]
+      for (let i = 0; i < pts.length; i += 3) {
+        const x = pts[i]! / 1000
+        const y = pts[i + 1]! / 1000
+        const z = pts[i + 2]! / 1000
+        out[k++] = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!
+        out[k++] = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!
+        out[k++] = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!
+      }
+    }
+    this.cloudN = k / 3
+    return out
+  }
+
+  /** Point count of the last headCloud(). */
+  get headCloudN(): number {
+    return this.cloudN
+  }
+
+  /** Smallest distance (m) between this cat's head proxy and its rival's as posed now (diagnostics, probes). */
+  headGap(cutoff = 0.5): number {
+    const rival = this.rival
+    const a = this.headCloud()
+    const b = rival?.headCloud()
+    if (!a || !b || !rival) return Infinity
+    return cloudGap(a, this.cloudN, b, rival.headCloudN, cutoff, _gap).d
+  }
+
+  /**
+   * Fit the lunge to the arm and the heads (GAME.md: plausible reach, the shoulders and the arm do the work). The
+   * clips plan a lunge from the rest shoulder; after the FK pose (and any hand-off) the body is moved along the
+   * lunge's own line: on, by what the arm would still lack at each fitted request's full lunge (scaled by the
+   * request's progress and fit weight, so it grows and fades with the lunge and never steps), but never past
+   * acting.reach.lungeMaxM nor into the rival's head; then back by just enough (at most all of it) if this cat's
+   * head is within acting.reach.headGapM of the rival's (proxy points). The arm and the contact smear close the
+   * rest in the IK pass. The rival's head is as posed this frame for Cash (Mango poses first), a frame old for Mango.
+   */
+  private fitLunge(p: Pose): void {
+    const diag = this.headClear
+    diag.pushM = 0
+    diag.onM = 0
+    const rival = this.rival
+    const root = this.rig.rest.get('root')
+    if (!rival || !rival.holder.visible || !root || p.lunge.m <= 1e-4) return
+    const R = acting.reach
+    const want = R.headGapM
+    this.rig.root.getWorldQuaternion(_q)
+    // forward along the lunge, in the world
+    const f = _v4.set(p.lunge.x, 0, p.lunge.z).normalize().applyQuaternion(_q)
+    const a = this.headCloud()
+    const b = rival.headCloud()
+    const na = this.cloudN
+    const nb = rival.headCloudN
+    let s = 0
+    // 1) on toward a goal the planned lunge leaves out of the arm's (rest-length) reach
+    const left = Math.max(0, R.lungeMaxM - p.lunge.m)
+    if (left > 0) {
+      let on = 0
+      for (const r of p.reach) {
+        if (r.fit <= 0) continue
+        const sh = this.rig.worldPos(`upperarm_${r.side}`, _v)
+        const el = this.rig.worldPos(`forearm_${r.side}`, _v2)
+        const pad = this.rig.worldPos(`socket_paw_${r.side}`, _v3)
+        const arm = (sh.distanceTo(el) + el.distanceTo(pad)) * R.restMax * 0.985
+        const d = _v2.subVectors(r.goal, sh)
+        const fd = f.dot(d)
+        const disc = fd * fd - d.lengthSq() + arm * arm
+        // smallest move that brings the goal within reach (or the closest approach along the line), less the
+        // lunge this request still has to come
+        const short = (disc >= 0 ? fd - Math.sqrt(disc) : fd) - r.rest
+        if (short > 0) on = Math.max(on, Math.min(1, r.k) * Math.min(1, r.fit) * short)
+      }
+      on = Math.min(left, on)
+      if (on > 0 && a && b && boxGap(a, na, b, nb) < want + on) on = freeDistance(a, na, b, nb, f.x, f.y, f.z, want, on)
+      s = on
+      diag.onM = on
+    }
+    // 2) back off the rival's head
+    if (a && b) {
+      if (s > 0) for (let i = 0; i < 3 * na; i += 3) {
+        a[i] = a[i]! + f.x * s
+        a[i + 1] = a[i + 1]! + f.y * s
+        a[i + 2] = a[i + 2]! + f.z * s
+      }
+      // (already clear: nothing to take back, the common case away from contact)
+      const near = boxGap(a, na, b, nb) < want && cloudGap(a, na, b, nb, want, _gap).d < want
+      const back = near ? clearDistance(a, na, b, nb, -f.x, -f.y, -f.z, want, p.lunge.m + s) : 0
+      s -= back
+      diag.pushM = back
+    }
+    if (Math.abs(s) > 1e-5) {
+      // world move, into the model frame, into the root joint's offset frame (as rig.offset)
+      const m = _v3.copy(f).multiplyScalar(s).applyQuaternion(_qb.copy(_q).invert()).applyQuaternion(root.parentRestInv)
+      root.bone.position.add(m)
+      this.holder.updateWorldMatrix(true, true)
+    }
   }
 
   /**

@@ -709,7 +709,19 @@ export class Director {
     // the arc runs in show time (slow-mo at the start); convert its end back to sim time
     const land = this.simOf(this.show(t) + dur)
     this.at(land, () => {
-      this.act(cash, 'inBoxes', land, { at: to.clone() })
+      // he ends up in the big open box (box_1), riding it as it skids, propped on its far rim (acting.launch.boxRest)
+      const box = this.set?.named.get('box_1') ?? null
+      const inBox: Record<string, unknown> = { at: to.clone() }
+      if (box) {
+        box.updateWorldMatrix(true, false)
+        Object.assign(inBox, {
+          box,
+          boxP: box.getWorldPosition(new THREE.Vector3()),
+          boxQ: box.getWorldQuaternion(new THREE.Quaternion()),
+          rest: box.localToWorld(v3([...L.boxRest])),
+        })
+      }
+      this.act(cash, 'inBoxes', land, inBox)
       this.cue('boxCrash', land)
       this.cam.kick(0.5, -1, 1)
       this.knockBoxes()

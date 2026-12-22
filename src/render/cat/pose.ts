@@ -34,6 +34,13 @@ export interface ReachReq {
   k: number
   extra: number
   stretch: boolean
+  /**
+   * Weight 0..1 of the post-FK fit (CatActor.fitLunge): the body goes on toward the goal by what the arm would
+   * still lack at this request's full lunge, scaled by k and this weight (a whiff fades it out).
+   */
+  fit: number
+  /** Root travel (m) this request still has to come before k reaches 1 (resolveReach fills it in). */
+  rest: number
 }
 
 export interface PawTarget {
@@ -71,6 +78,8 @@ export class Pose {
   rear = 0
   /** Lunge requests for this frame (see ReachReq). */
   readonly reach: ReachReq[] = []
+  /** Root travel the resolved lunges put in this frame (model frame, m): the head-clearance pass may take it back. */
+  readonly lunge = { x: 0, z: 0, m: 0 }
   /** Fur puff multiplier (startle). */
   puff = 1
   /** Tail bottle-brush multiplier. */
@@ -104,6 +113,7 @@ export class Pose {
     this.eyeLimit = 34
     this.rear = 0
     this.reach.length = 0
+    Object.assign(this.lunge, { x: 0, z: 0, m: 0 })
   }
 
   /** Add joint angles (degrees, model frame) scaled by w. */

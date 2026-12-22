@@ -136,15 +136,19 @@ export const acting = {
   /**
    * Forelegs (GAME.md: plausible reach, the shoulders move): a smear may lengthen the arm only around the
    * contact frame, peaking at smearMax for ~smearMs; outside it the arm stays within restMax of its length.
+   * A lunge (at most lungeMaxM) never brings the heads closer than headGapM (head proxy points, about a
+   * centimetre more than the mesh gap): the actor takes that much of the lunge back and the arm reaches on.
    */
-  reach: { smearMax: 1.1, smearMs: 50, restMax: 1.03, lungeMaxM: 0.2 },
+  reach: { smearMax: 1.1, smearMs: 50, restMax: 1.03, lungeMaxM: 0.24, headGapM: 0.033 },
   /**
    * KO launch (art 06): the centre of mass follows one parabola from the hood over the fender into the box pile
    * (peakM of rise above the chord, ms of show time). It leaves at startSpeed × its mean speed along the arc and
    * speeds up into the crash (the hit's hang reads in the slow-mo, and he stays in the koFront frame longer).
    * The body turns about its middle: snapped back to leanDeg by the hit (belly and shocked face to the lens),
    * then a backflip from flipFrom (share of the flight) to flipDeg, so he lands upside down; settleMs to slump
-   * onto his back (centre restM above the street) once the boxes scatter.
+   * onto his back (centre restM above the street) once the boxes scatter. In the big open box (box_1) he slides on
+   * to boxRest (box-local metres) instead and rides the box as it skids: on his back in it, the head end tipped up
+   * boxTiltDeg so the head lolls over the far rim, turned boxTurnDeg toward the lens (the dazed face stays in view).
    */
   launch: {
     ms: 720,
@@ -156,6 +160,11 @@ export const acting = {
     rollDeg: 18,
     settleMs: 260,
     restM: 0.25,
+    boxRest: [0.02, 0.34, -0.02],
+    /** The arc ends this far above d.to (m): he comes down onto the box's rim, the head never dips out of sight. */
+    landLiftM: 0.15,
+    boxTiltDeg: 48,
+    boxTurnDeg: 50,
   },
   /** Car suspension kick per unit impact (m/s): a few px of hood bounce in the combat lens. */
   bounceKick: 0.5,
