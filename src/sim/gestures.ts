@@ -7,15 +7,22 @@
 //   ArrowRight/KeyD) is the swipe of the active gesture, whichever source holds it ("allow a swipe
 //   while held", GAME.md), so a mouse hold plus ArrowLeft dodges. With nothing active it gets its
 //   own new `g` with no press or release.
-// * One swipe per gesture, emitted the moment the displacement from the down point in the dodge
-//   direction (left, or right when mirrored) reaches `swipePx`. `left` is that distance. A pointer
-//   whose down point is not finite never swipes.
-import { rules } from '../tuning.ts'
+// * One swipe per gesture, emitted the moment the displacement in the dodge direction (left, or
+//   right when mirrored) reaches `swipePx` within `swipeWindowMs` ("swipe left at least 32 CSS
+//   pixels within 420 ms", GAME.md). The displacement is measured from where the pointer was
+//   `swipeWindowMs` earlier (the down point if it went down more recently; a pointer that sends no
+//   moves has not moved). So a thumb that slowly drifts while holding to growl never swipes and
+//   cannot spend the gesture's one swipe on a pre-swipe ("ignore pre-swipes"), while a flick at
+//   the tell still dodges. `left` is that distance. A pointer whose down point is not finite never
+//   swipes.
+import { rules, input as inputTuning } from '../tuning.ts'
 import type { Input } from './types.ts'
 
 export interface GestureOptions {
   /** Swipe threshold in CSS px (default rules.swipe = 32). */
   swipePx?: number
+  /** The threshold must be covered within this many ms (default tuning input.swipeWindowMs = 420). */
+  swipeWindowMs?: number
   /** Left-handed mode: the dodge swipe goes right. */
   mirror?: boolean
 }
@@ -25,17 +32,19 @@ const SWIPE_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'KeyA'])
 const MIRRORED_SWIPE_KEYS: ReadonlySet<string> = new Set(['ArrowRight', 'KeyD'])
 
 type Active =
-  | { source: 'pointer'; id: number; g: number; x0: number; swiped: boolean }
+  | { source: 'pointer'; id: number; g: number; x0: number; swiped: boolean; trail: { t: number; x: number }[] }
   | { source: 'key'; code: string; g: number; swiped: boolean }
 
 export class GestureRecognizer {
   private readonly swipePx: number
+  private readonly windowMs: number
   private mirror: boolean
   private lastG = 0
   private active: Active | null = null
 
-  constructor({ swipePx = rules.swipe, mirror = false }: GestureOptions = {}) {
+  constructor({ swipePx = rules.swipe, swipeWindowMs = inputTuning.swipeWindowMs, mirror = false }: GestureOptions = {}) {
     this.swipePx = swipePx
+    this.windowMs = swipeWindowMs
     this.mirror = mirror
   }
 
@@ -58,7 +67,7 @@ export class GestureRecognizer {
   pointerDown(id: number, t: number, x: number, _y: number): Input[] {
     if (this.active) return []
     const g = ++this.lastG
-    this.active = { source: 'pointer', id, g, x0: x, swiped: false }
+    this.active = { source: 'pointer', id, g, x0: x, swiped: false, trail: [{ t, x }] }
     return [{ kind: 'press', t, g }]
   }
 
@@ -121,9 +130,15 @@ export class GestureRecognizer {
   }
 
   private track(a: Active & { source: 'pointer' }, t: number, x: number): Input[] {
-    if (a.swiped || !Number.isFinite(x)) return []
-    const d = this.mirror ? x - a.x0 : a.x0 - x
-    // NaN or ±Infinity (a non-finite down point) is no measured distance: never a swipe.
+    if (a.swiped || !Number.isFinite(x) || !Number.isFinite(a.x0)) return []
+    // Reference: the last known position at or before t - window (positions hold between moves).
+    const tr = a.trail
+    const from = t - this.windowMs
+    while (tr.length > 1 && tr[1]!.t <= from) tr.shift()
+    const ref = tr[0]!.x
+    tr.push({ t, x })
+    const d = this.mirror ? x - ref : ref - x
+    // NaN or ±Infinity is no measured distance: never a swipe.
     if (!Number.isFinite(d) || d < this.swipePx) return []
     a.swiped = true
     return [{ kind: 'swipe', t, g: a.g, left: d }]

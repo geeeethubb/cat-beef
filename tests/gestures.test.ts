@@ -38,6 +38,34 @@ describe('pointer', () => {
     assert.deepEqual(r.pointerMove(1, 30, 200 - 32, 500), [{ kind: 'swipe', t: 30, g: 1, left: 32 }])
   })
 
+  test('slow drift while holding never swipes; a flick after it does (GAME.md: 32 px within 420 ms)', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(1, 0, 300, 600)
+    // 2 s of drift, 1 px every 16 ms (62 px/s): 124 px in all, but never 32 px within 420 ms
+    let x = 300
+    for (let t = 16; t <= 1984; t += 16) assert.deepEqual(r.pointerMove(1, t, --x, 600), [], `drift at ${t} ms`)
+    assert.equal(x, 176)
+    // the flick is measured from where the thumb was 420 ms earlier: the sample at 1584 ms (x 201)
+    assert.deepEqual(r.pointerMove(1, 2004, 160, 600), [{ kind: 'swipe', t: 2004, g: 1, left: 41 }])
+    assert.deepEqual(r.pointerMove(1, 2020, 120, 600), [], 'still one swipe per gesture')
+  })
+
+  test('the window holds positions between moves: one late move after a still hold measures from the down point', () => {
+    const r = new GestureRecognizer()
+    r.pointerDown(1, 0, 200, 600)
+    assert.deepEqual(r.pointerMove(1, 3000, 160, 600), [{ kind: 'swipe', t: 3000, g: 1, left: 40 }])
+  })
+
+  test('32 px spread over more than 420 ms is no swipe; the same 32 px inside 420 ms is', () => {
+    const slow = new GestureRecognizer()
+    slow.pointerDown(1, 0, 200, 600)
+    for (let k = 1; k <= 32; k++) assert.deepEqual(slow.pointerMove(1, k * 15, 200 - k, 600), [], `slow at ${k * 15} ms`)
+    const fast = new GestureRecognizer()
+    fast.pointerDown(1, 0, 200, 600)
+    for (let k = 1; k < 32; k++) assert.deepEqual(fast.pointerMove(1, k * 13, 200 - k, 600), [])
+    assert.deepEqual(fast.pointerMove(1, 32 * 13, 168, 600), [{ kind: 'swipe', t: 416, g: 1, left: 32 }])
+  })
+
   test('a fast flick whose moves were coalesced swipes on the up event', () => {
     const r = new GestureRecognizer()
     r.pointerDown(7, 0, 200, 500)
@@ -220,6 +248,24 @@ describe('recognizer into the round', () => {
     const end = h.last('roundEnd')
     assert.equal(end?.outcome, 'win')
     assert.equal(end?.reason, 'ko')
+  })
+
+  test('touch: a thumb that drifts left while holding to growl is no pre-swipe, and its flick at the tell dodges', () => {
+    const h = new Harness({ seed: 12, introMs: 800 })
+    const r = new GestureRecognizer()
+    const chew = h.until('chewStart').t
+    const tell = chew + h.state.chewMs
+    let x = 300
+    feed(h, r.pointerDown(1, chew + 20, x, 700))
+    // 0.9 px per 16 ms of drift through the whole chew and into the tell
+    for (let t = chew + 36; t <= tell + 48; t += 16) {
+      feed(h, r.pointerMove(1, t, (x -= 0.9), 700))
+      h.advanceTo(t)
+    }
+    assert.equal(h.all('preSwipe').length, 0, 'drift is no pre-swipe')
+    assert.equal(h.all('charged').length, 1, 'the hold charged')
+    feed(h, r.pointerMove(1, tell + 70, x - 40, 700))
+    assert.equal(h.last('dodge')?.t, tell + 70)
   })
 
   test('touch: press in the tell, drag 40 px left, lift, then two taps', () => {

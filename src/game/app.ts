@@ -427,9 +427,11 @@ export async function startApp(): Promise<void> {
       seek(ms: number, hz = 60): void {
         manual = true
         const h = 1000 / hz
+        // the HUD samples every step like the real frame loop, so its own timers (result phases) start on time
         while (manualNow + h <= ms) {
           manualNow += h
           step(manualNow)
+          hud.update(buildView(manualNow))
         }
         if (ms > manualNow) {
           manualNow = ms

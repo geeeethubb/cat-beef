@@ -27,6 +27,15 @@ export const round = {
   rushUnlocked: false,
 } as const
 
+/** Input recognition (docs/DESIGN.md §3). */
+export const input = {
+  /**
+   * A swipe must cover rules.swipe px within this window ("within 420 ms", GAME.md), measured from
+   * where the pointer was this long ago. Slow thumb drift during a held growl never swipes.
+   */
+  swipeWindowMs: rules.dodge,
+} as const
+
 /** Game feel presets (game-feel skill): identical outcomes, different weight. */
 export const feel = {
   presets: {

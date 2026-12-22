@@ -41,7 +41,7 @@ All timestamps are milliseconds on one monotonic timeline that **excludes pause*
 
 ### 2. Tell and dodge
 * The tell starts at chew end. That instant is the visible tell start: the renderer stops the jaw, cuts the la-wu audio and starts the shoulder lift on that timestamp.
-* A swipe is recognized when the active pointer has moved ≥ `rules.swipe` (32 CSS px) in the dodge direction from where it went down (left, or right in left-handed mode). One swipe per gesture.
+* A swipe is recognized when the active pointer has moved ≥ `rules.swipe` (32 CSS px) in the dodge direction (left, or right in left-handed mode) within `input.swipeWindowMs` (420 ms, GAME.md "within 420 ms"), measured from where it was 420 ms earlier, or from the down point if it went down more recently. A pointer that sends no moves has not moved. One swipe per gesture. A thumb that slowly drifts while holding to growl never swipes, so drift cannot spend the gesture's one swipe on a pre-swipe and then swallow the real flick at the tell. Before this rule, 0.9 px of drift per frame produced a pre-swipe about 570 ms into the hold.
 * `dodge = swipe.t − tellStart`. Swipes before the tell are pre-swipes and are ignored mechanically (the renderer may show a small flinch).
 * Success is decided by `exchange()` with the swipe distance and dodge time.
 * **Decision (grace):** the tell window stays open for `graceMs` after 420 ms so that a swipe timestamped ≤ 420 ms but delivered a few milliseconds late still counts. A swipe inside the grace is evaluated with its true timestamp (so it fails). With no swipe, the exchange resolves as a hit at `tellStart + 420 + graceMs`.
