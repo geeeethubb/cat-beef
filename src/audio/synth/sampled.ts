@@ -3,10 +3,11 @@
 // not decoded (still loading, failed, switched off), and its cue then falls back to the synthesized
 // voice, so the call sites (lawu.ts, creatures.ts and the new cat cues) never go silent.
 //
-// LAWULAWU from real yowls: every one of Cash's yowls was cut into its rising onset ("mrrAA", the la)
-// and its falling end ("-oww", the wu). A la plays from the onset and closes on the beat's jaw snap;
-// a wu is end-aligned, so the yowl's own closing lands exactly where the gum smack falls. A la and the
-// wu after it come from the same yowl, so each la-wu pair is one real yowl squeezed onto the chew.
+// LAWULAWU from real yowls: every one of Cash's yowls was cut into its opening ("mrrAA", the la) and
+// its closing ("-oww", the wu), held on its pitch, and the game glides a la up and a wu down (ARTIC). A
+// la plays from the onset and closes on the beat's jaw snap; a wu is end-aligned, so the yowl's own
+// closing lands exactly where the gum smack falls. A la and the wu after it come from the same yowl,
+// so each la-wu pair is one real yowl squeezed onto the chew.
 // Intensity raises level, pitch and brightness, and from HOT on swaps to the rough takes (the throat
 // pulsing through the yowl). The beat chopped by the tell holds its vowel up to the chop.
 import { clamp, dbToGain, memo, st, type Rng } from '../dsp.ts'
@@ -184,10 +185,14 @@ export const LAWU_VOICES: Readonly<Record<Who, Voice>> = {
 /**
  * Articulation of a syllable over the recorded voice: pitch glide (semitones, start → end), lowpass
  * glide (× the voice's brightness) and the closing (gain falls to `tail` over the last `tailFrac`).
+ * The bank's la and wu clips are held on their pitch (build.py flattens each yowl's slow contour and
+ * opens each la after the yowl's leap), so this glide decides that a la rises and a wu falls. Measured
+ * over the voiced part of every beat of three lab chews: la +1.8 to +2.3 st and wu −2.1 to −2.7 st,
+ * every beat the right way (the synthesized voice: +2.6 and −2.9 to −3.9 st).
  */
 export const ARTIC = {
-  la: { semis: [-0.8, 0.9], lp: [0.55, 1], tail: 1, tailFrac: 0 },
-  wu: { semis: [0.6, -2.6], lp: [1, 0.4], tail: 0.55, tailFrac: 0.45 },
+  la: { semis: [-1.7, 1.7], lp: [0.55, 1], tail: 1, tailFrac: 0 },
+  wu: { semis: [1.0, -3.8], lp: [1, 0.4], tail: 0.55, tailFrac: 0.45 },
   hold: { semis: [-0.4, 0.5], lp: [0.7, 1], tail: 1, tailFrac: 0 },
 } as const
 
@@ -324,11 +329,12 @@ export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; se
   lg.gain.linearRampToValueAtTime(1, t + 0.36)
   l.connect(lg)
   lg.connect(lp)
-  // the "grr" of the first instant: 90 ms of a real hiss's breath in the 1-3 kHz band a phone speaker
-  // carries (the synth growl's rasp, GROWL_ONSET.rasp), so the press is heard on the press
+  // the "grr" of the first instant: 90 ms of a real hiss's breath around 2.8 kHz, where these hisses
+  // carry their breath and a phone speaker is bright (the synth growl's rasp, GROWL_ONSET.rasp), so the
+  // press is heard on the press: in the round's two presses it sits 12-13 dB over the la above 5.6 kHz
   const hiss = clipRegion(b, pickClip(s.ctx, 'growl.rasp', 'hiss', s.rng))
   const rs = g.region(b.buffer, t, hiss.offset + 0.08, 0.1, k)
-  const rbp = g.filter('bandpass', 1800, 0.9)
+  const rbp = g.filter('bandpass', 2800, 0.7)
   const rg = g.gain(0)
   rg.gain.setValueAtTime(0, t)
   rg.gain.linearRampToValueAtTime(onset.rasp * RASP_GAIN, t + 0.004)

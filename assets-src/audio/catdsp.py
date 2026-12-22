@@ -82,6 +82,47 @@ def pitch_shift(x: np.ndarray, semis: float) -> np.ndarray:
     return resample_fft(x, max(1, int(round(len(x) / r))))
 
 
+def vary_speed(x: np.ndarray, sr: int, t: np.ndarray, semis: np.ndarray) -> np.ndarray:
+    """Time-varying varispeed: at input time t[k] the clip plays `semis[k]` semitones higher (pitch and
+    formants together, as pitch_shift). Read through a 4x band-limited oversampling."""
+    r = 2 ** (np.interp(np.arange(len(x)) / sr, t, semis) / 12)
+    # output time of every input sample, then the input position of every output sample
+    tout = np.concatenate([[0.0], np.cumsum(1.0 / r[:-1])])
+    pos = np.interp(np.arange(int(tout[-1])), tout, np.arange(len(x), dtype=np.float64))
+    up = resample_fft(x, len(x) * 4)
+    return np.interp(pos * 4, np.arange(len(up)), up).astype(np.float32)
+
+
+def pitch_contour(x: np.ndarray, sr: int, fmin: float, fmax: float, hop: float = 0.004) -> tuple[np.ndarray, np.ndarray | None]:
+    """The voice's pitch (semitones from its median) at every YIN frame: outliers median-filtered, then
+    unwrapped (a jump of more than 6 st between neighbouring voiced frames is the tracker changing octave,
+    not the cat), unvoiced frames bridged. None when too little of it is voiced."""
+    t, f0, ap = yin(x, sr, fmin=fmin, fmax=fmax, win=0.025, hop=hop)
+    ok = (~np.isnan(f0)) & (ap < 0.3)
+    if ok.sum() < 8:
+        return t, None
+    s = 12 * np.log2(f0[ok])
+    k = 2
+    sp = np.pad(s, k, mode='edge')
+    s = np.median(np.stack([sp[i:i + len(s)] for i in range(2 * k + 1)]), axis=0)
+    s[1:] -= np.cumsum(12 * np.round(np.diff(s) / 12))
+    return t, np.interp(t, t[ok], s) - float(np.median(s))
+
+
+def flatten_pitch(x: np.ndarray, sr: int, fmin: float = 150.0, fmax: float = 1200.0, smooth: float = 0.08,
+                  limit: float = 6.0) -> np.ndarray:
+    """Pull a voice's slow pitch movement onto its median pitch (time-varying varispeed), keeping the fast
+    wobble (vibrato, jitter, the throat's roughness): the contour smoothed over `smooth` s is removed. The
+    game then draws the syllable's own contour over it (src/audio/synth/sampled.ts ARTIC)."""
+    t, c = pitch_contour(x, sr, fmin, fmax)
+    if c is None:
+        return x.astype(np.float32).copy()
+    k = max(1, int(round(smooth / (t[1] - t[0] if len(t) > 1 else 0.004))))
+    cp = np.pad(c, k, mode='edge')
+    trend = np.convolve(cp, np.ones(2 * k + 1) / (2 * k + 1), mode='same')[k:k + len(c)]
+    return vary_speed(x, sr, t, np.clip(-trend, -limit, limit))
+
+
 # ── STFT helpers ──────────────────────────────────────────────────────────────
 
 def stft(x: np.ndarray, n: int = 1024, hop: int = 256) -> np.ndarray:

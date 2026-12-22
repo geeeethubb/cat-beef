@@ -73,6 +73,26 @@ def onset_index(x: np.ndarray, rel_db: float = -28.0) -> int:
     return max(0, int(t[k] * SR) - int(0.0025 * SR))
 
 
+def settled_index(x: np.ndarray, start: int, fmin: float, fmax: float, max_skip: float = 0.15, span: float = 0.15,
+                  fall: float = -0.8) -> int:
+    """The first sample at or after `start` from which the voice's pitch holds (over the next `span` s it
+    falls no more than `fall` st, as a line), at most `max_skip` s later: a yowl that leaps up into its loud
+    start and slides off the leap would make a la that falls; the la opens where the pitch has settled."""
+    t, c = D.pitch_contour(x, SR, fmin, fmax)
+    if c is None or len(t) < 12:
+        return start
+    w = max(6, int(round(span / (t[1] - t[0]))))
+    t0 = start / SR
+    for i in range(len(t) - w):
+        if t[i] < t0:
+            continue
+        if t[i] > t0 + max_skip:
+            break
+        if np.polyfit(t[i:i + w], c[i:i + w], 1)[0] * span > fall:
+            return max(start, int((t[i] - 0.0125) * SR))
+    return min(len(x) - 1, int((t0 + max_skip) * SR))
+
+
 def offset_index(x: np.ndarray, rel_db: float = -30.0) -> int:
     t, r = D.frame_rms(x, SR, win=0.005, hop=0.001)
     db = 20 * np.log10(r + 1e-9)
@@ -163,11 +183,16 @@ def spit_from(h: np.ndarray, seed: int, length=0.2) -> np.ndarray:
 CASH_YOWLS = [(0.085, 1.495), (2.42, 3.36), (6.69, 7.41), (8.54, 9.165), (10.40, 12.775), (13.625, 15.28), (16.745, 17.61)]
 CASH_F0 = 330.0  # Hz: lower than the recording (~350-415 Hz), and well under Mango
 # Mango's meows (bsb-1889..1902, one studio cat, KM184): onset, offset (s)
-MANGO_MEOWS = [('bsb-1891', 0.185, 1.43), ('bsb-1893', 0.825, 2.06), ('bsb-1898', 0.375, 1.35), ('bsb-1900', 0.305, 1.525),
-               ('bsb-1901', 0.875, 2.01), ('bsb-1901', 4.005, 5.425), ('bsb-1902', 0.51, 1.48), ('bsb-1890', 0.63, 1.965)]
+# (each from the meow's voiced start: 1898, 1900, 1901 at 4 s and 1890 open with a quiet breath or a
+# fragment and a gap, which would put a hole in a la and a delay before Mango's hurt)
+MANGO_MEOWS = [('bsb-1891', 0.185, 1.43), ('bsb-1893', 0.87, 2.06), ('bsb-1898', 0.69, 1.35), ('bsb-1900', 0.58, 1.525),
+               ('bsb-1901', 0.875, 2.01), ('bsb-1901', 4.20, 5.425), ('bsb-1902', 0.51, 1.48), ('bsb-1890', 0.93, 1.965)]
 MANGO_F0 = 520.0
 SYL_LEN = 0.46  # long enough for a syllable chopped by the tell (durMs clamps at 450 ms)
 MANGO_SYL_LEN = 0.40
+# the part of a syllable clip a chew beat plays (110-250 ms at rates up to ~1.3): its level is set there
+HEAD_PLAYED = ('head', 0.3)
+TAIL_PLAYED = ('tail', 0.3)
 
 
 def build_clips() -> list[dict]:
@@ -175,8 +200,17 @@ def build_clips() -> list[dict]:
 
     def add(cid: str, y: np.ndarray, group: str, **meta):
         y = D.fade(y, SR, meta.pop('fin', 0.003), meta.pop('fout', 0.012))
+        level_on = meta.pop('level_on', None)
         if meta.pop('norm', True):
-            y = D.normalize_loud(y, SR, meta.pop('target', TARGET_DB))
+            target = meta.pop('target', TARGET_DB)
+            if level_on is None:
+                y = D.normalize_loud(y, SR, target)
+            else:
+                # levelled on the part the game plays (a la's head, a wu's tail), peaks still under -1 dBFS
+                end, sec = level_on
+                part = y[:int(sec * SR)] if end == 'head' else y[-int(sec * SR):]
+                g = 10 ** ((target - D.loudest_rms_db(part, SR)) / 20)
+                y = (y * min(g, 10 ** (-1 / 20) / (np.abs(y).max() + 1e-9))).astype(np.float32)
         clips.append({'id': cid, 'group': group, 'y': y.astype(np.float32), **meta})
 
     # Cash: la = the onset of each yowl (the mouth opening: "mrrAA"), wu = its end (closing: "-ooww").
@@ -185,10 +219,15 @@ def build_clips() -> list[dict]:
         y = D.clean(seg('bsb-0903', a - 0.06, b + 0.08), SR, hp_hz=110, gate_db=8, noise_from=noise_0903)
         f = median_f0(y)
         y, semis = to_pitch(y, CASH_F0, f)
+        # a yowl's own slow contour (a quick rise into the loud start, then a long fall) would make every
+        # la and wu cut from it fall: hold it on its pitch, keeping the wobble, and let the game draw the la's
+        # rise and the wu's fall over it (ARTIC in src/audio/synth/sampled.ts)
+        y = D.flatten_pitch(y, SR, 180.0, 900.0)
         on, off = onset_index(y), offset_index(y)
         # the la bites: it starts 12 ms before the yowl is within 10 dB of full voice (a chew syllable is
         # 110-250 ms long, so the slow "mrr" swell of a yowl's first 100 ms would leave it half-voiced)
         on = max(on, onset_index(y, -10.0) - int(0.012 * SR))
+        on = settled_index(y, on, 180.0, 900.0)
         # the wu ends where the yowl is still voiced (within 12 dB of full voice) plus 40 ms of its fall: a
         # chew syllable is the last 110-250 ms of it, and a long decay there would leave the wu a breath
         off = min(off, offset_index(y, -12.0) + int(0.04 * SR))
@@ -196,26 +235,29 @@ def build_clips() -> list[dict]:
         la = y[on:on + n]
         wu = y[max(on, off - n):off + int(0.01 * SR)]
         meta = {'f0': CASH_F0, 'shift': round(semis, 2), 'src': 'bsb-0903'}
-        add(f'cash.la.{k}', la, 'cash.la', **meta)
-        add(f'cash.wu.{k}', wu, 'cash.wu', fin=0.006, **meta)
+        add(f'cash.la.{k}', la, 'cash.la', level_on=HEAD_PLAYED, **meta)
+        add(f'cash.wu.{k}', wu, 'cash.wu', fin=0.006, level_on=TAIL_PLAYED, **meta)
         # hot: the same throat pulsing like a growl through the yowl, driven harder ("rougher")
-        add(f'cash.la.hot.{k}', roughen(la, 0.55, 2.2, -15, 100 + k), 'cash.la.hot', **meta)
-        add(f'cash.wu.hot.{k}', roughen(wu, 0.55, 2.2, -15, 200 + k), 'cash.wu.hot', fin=0.006, **meta)
+        add(f'cash.la.hot.{k}', roughen(la, 0.55, 2.2, -15, 100 + k), 'cash.la.hot', level_on=HEAD_PLAYED, **meta)
+        add(f'cash.wu.hot.{k}', roughen(wu, 0.55, 2.2, -15, 200 + k), 'cash.wu.hot', fin=0.006, level_on=TAIL_PLAYED, **meta)
 
     # Mango: the studio cat's meows, pitched down to a young tom.
     for k, (sid, a, b) in enumerate(MANGO_MEOWS):
         y = D.clean(seg(sid, a - 0.05, b + 0.08), SR, hp_hz=140, gate_db=8)
         f = median_f0(y)
         y, semis = to_pitch(y, MANGO_F0, f)
-        on, off = onset_index(y), offset_index(y)
-        on_la = max(on, onset_index(y, -10.0) - int(0.012 * SR))
-        off = min(off, offset_index(y, -12.0) + int(0.04 * SR))
+        # the syllables from the meow held on its pitch (as Cash's); the hurt keeps the meow's own contour
+        yf = D.flatten_pitch(y, SR, 250.0, 1400.0)
+        on, off = onset_index(yf), offset_index(yf)
+        on_la = settled_index(yf, max(on, onset_index(yf, -10.0) - int(0.012 * SR)), 250.0, 1400.0)
+        off = min(off, offset_index(yf, -12.0) + int(0.04 * SR))
         n = int(MANGO_SYL_LEN * SR)
         meta = {'f0': MANGO_F0, 'shift': round(semis, 2), 'src': sid}
-        add(f'mango.la.{k}', y[on_la:on_la + n], 'mango.la', **meta)
-        add(f'mango.wu.{k}', y[max(on, off - n):off + int(0.01 * SR)], 'mango.wu', fin=0.006, **meta)
+        add(f'mango.la.{k}', yf[on_la:on_la + n], 'mango.la', level_on=HEAD_PLAYED, **meta)
+        add(f'mango.wu.{k}', yf[max(on, off - n):off + int(0.01 * SR)], 'mango.wu', fin=0.006, level_on=TAIL_PLAYED, **meta)
         # hurt: the whole meow squeezed to 0.42 s (WSOLA keeps the pitch) and roughened at the onset: "mrrRAW"
         if k < 6:
+            on, off = onset_index(y), min(offset_index(y), offset_index(y, -12.0) + int(0.04 * SR))
             whole = y[on:off + int(0.01 * SR)]
             sq = D.wsola(whole, SR, 0.42 / (len(whole) / SR))
             r = roughen(sq, 0.6, 2.4, -14, 300 + k)
