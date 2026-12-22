@@ -84,6 +84,8 @@ export interface HudView {
   settings: HudSettings
   /** The instant replay is playing: the REPLAY badge (tap to skip) shows instead of the prompts. */
   replay?: boolean
+  /** The graphics context is gone for good: the pause screen asks for a reload (its tap reloads). */
+  reload?: boolean
 }
 
 export type FlashKind =
@@ -152,5 +154,7 @@ export interface Hud {
    * GPU builds their draw pipelines on the title and not on the frame each first opens.
    */
   warm(ms?: number): void
+  /** Work is under way with the last frame held (a catch-up): a small ring shows if it lasts past about 150 ms. */
+  busy(on: boolean): void
   destroy(): void
 }

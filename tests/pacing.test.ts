@@ -2,18 +2,21 @@
 // governor (steps down only for a slow GPU, never for a busy main thread) and the late-input hold at window closes.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { flow, render, round as tuning, rules } from '../src/tuning.ts'
-import { HOLD_EPS, InputHold, RefreshMeter, ResolutionGovernor, holdTarget, percentile, runCatchUpSlice, type CatchUpCursor } from '../src/game/pacing.ts'
+import { bap, flow, render, round as tuning, rules } from '../src/tuning.ts'
+import { HOLD_EPS, InputHold, RefreshMeter, ResolutionGovernor, holdTarget, percentile, runCatchUpSlice, windowClose, type CatchUpCursor } from '../src/game/pacing.ts'
 import { Harness } from '../src/sim/simulate.ts'
 import { Rng } from '../src/sim/rng.ts'
+import { Round } from '../src/sim/round.ts'
+import { ATTRACT, BAP_KO, Bot, CLEAN_KO, FLINCH, LOSS, SPAM, TIE, WHIFF } from '../src/sim/bot.ts'
+import type { GameEvent } from '../src/sim/types.ts'
 
 /** Feed `n` back-to-back rAF callbacks `periodMs` apart; returns the times the meter would draw at. */
-function run(meter: RefreshMeter, periodMs: number, n: number, t0 = 0, force: (t: number) => boolean = () => false): number[] {
+function run(meter: RefreshMeter, periodMs: number, n: number, t0 = 0, force: (t: number) => boolean = () => false, gpuMs = Number.NaN): number[] {
   const drawn: number[] = []
   let last = Number.NaN
   for (let k = 0; k < n; k++) {
     const t = t0 + k * periodMs
-    meter.tick(t)
+    meter.tick(t, false, gpuMs)
     if (meter.shouldDraw(t, last, force(t))) {
       drawn.push(t)
       last = t
@@ -21,8 +24,9 @@ function run(meter: RefreshMeter, periodMs: number, n: number, t0 = 0, force: (t
   }
   return drawn
 }
+const meterOf = (): RefreshMeter => new RefreshMeter(render.refresh, render.targetFrameMs)
 
-describe('refresh meter and the 60 fps cap', () => {
+describe('refresh meter and the drawn-frame cadence', () => {
   test('percentile is nearest-rank', () => {
     assert.equal(percentile([5, 1, 4, 2, 3], 20), 1)
     assert.equal(percentile([5, 1, 4, 2, 3], 50), 3)
@@ -30,9 +34,10 @@ describe('refresh meter and the 60 fps cap', () => {
     assert.ok(Number.isNaN(percentile([], 50)))
   })
 
-  for (const [hz, stride] of [[30, 1], [56, 1], [60, 1], [90, 1], [120, 2], [144, 2], [240, 4]] as const) {
-    test(`${hz} Hz: period measured, every ${stride === 1 ? '' : `${stride}nd/th `}refresh draws`, () => {
-      const m = new RefreshMeter({ capMs: render.targetFrameMs })
+  // the fewest drawn frames that keep about 60 fps, evenly spaced
+  for (const [hz, stride] of [[30, 1], [56, 1], [60, 1], [90, 1], [110, 1], [120, 2], [144, 2], [165, 2], [180, 3], [240, 4]] as const) {
+    test(`${hz} Hz: period measured, ${stride === 1 ? 'every refresh draws' : `every ${stride}${stride === 2 ? 'nd' : stride === 3 ? 'rd' : 'th'} refresh draws`}`, () => {
+      const m = meterOf()
       const p = 1000 / hz
       run(m, p, 200)
       assert.ok(Math.abs(m.periodMs - p) < 1e-6, `period ${m.periodMs}`)
@@ -41,13 +46,22 @@ describe('refresh meter and the 60 fps cap', () => {
       const drawn = run(m, p, 600, 200 * p)
       const gaps = drawn.slice(1).map((t, i) => t - drawn[i]!)
       assert.ok(gaps.every((g) => Math.abs(g - p * stride) < 1e-6), `evenly spaced: ${[...new Set(gaps.map((g) => g.toFixed(2)))]}`)
-      // 90 Hz keeps every refresh (45 fps or an uneven 2-1 cadence would be worse); 120 Hz and up draw ~60-72 fps
-      if (hz >= 120) assert.ok(1000 / (p * stride) <= 73, 'at most about 60-72 fps')
+      const fps = 1000 / (p * stride)
+      if (hz >= 60) {
+        assert.ok(fps >= 58.4, `never under about 60 fps: ${fps}`)
+        assert.ok(1000 / (p * (stride + 1)) < 58.4, `and no more frames than that: every ${stride + 1}th would be ${1000 / (p * (stride + 1))}`)
+      }
     })
   }
 
+  test('a 120 Hz period measured a little long (8.5 ms) still draws every second refresh', () => {
+    const m = meterOf()
+    run(m, 8.5, 200)
+    assert.equal(m.stride, 2)
+  })
+
   test('long frames do not read as a slower display (a 60 Hz phone missing every other vsync)', () => {
-    const m = new RefreshMeter()
+    const m = meterOf()
     let t = 0
     for (let k = 0; k < 300; k++) {
       t += k % 2 ? 1000 / 30 : 1000 / 60
@@ -58,7 +72,7 @@ describe('refresh meter and the 60 fps cap', () => {
   })
 
   test('no cap until 30 intervals were seen; gaps (a stopped loop) are not intervals', () => {
-    const m = new RefreshMeter()
+    const m = meterOf()
     run(m, 1000 / 120, 20)
     assert.ok(Number.isNaN(m.periodMs))
     assert.equal(m.stride, 1)
@@ -68,7 +82,7 @@ describe('refresh meter and the 60 fps cap', () => {
   })
 
   test('120 Hz: input forces the very next refresh to draw, then the cadence resumes from it', () => {
-    const m = new RefreshMeter()
+    const m = meterOf()
     const p = 1000 / 120
     run(m, p, 120)
     const inputAt = 120 * p + 3 * p // the 4th callback after warm-up
@@ -76,6 +90,67 @@ describe('refresh meter and the 60 fps cap', () => {
     assert.ok(drawn.some((t) => Math.abs(t - inputAt) < 1e-6), 'the refresh after the input draws')
     const after = drawn.filter((t) => t > inputAt + 1e-6)
     assert.ok(Math.abs(after[0]! - (inputAt + 2 * p)) < 1e-6, 'next draw two refreshes later')
+  })
+
+  test('a GPU that misses every other refresh is not a 30 Hz display: the period stays at the floor', () => {
+    const p60 = 1000 / 60
+    for (const gpu of [25, Number.NaN]) {
+      const m = meterOf()
+      run(m, p60, 60) // the poster: nothing drawn yet
+      assert.ok(Math.abs(m.floorMs - p60) < 1e-6)
+      run(m, 2 * p60, 400, 60 * p60, () => false, gpu) // every frame takes two refreshes, the GPU busy (or no timer)
+      assert.ok(Math.abs(m.periodMs - p60) < 1e-6, `gpu ${gpu}: period ${m.periodMs}`)
+      assert.ok(Math.abs(m.budgetMs - p60) < 1e-6, 'so the governor judges frames against 16.7 ms')
+      assert.ok(Math.abs(m.estimateMs - 2 * p60) < 1e-6, 'though it measured 33.3')
+    }
+  })
+
+  test('a longer cadence with the GPU mostly idle is the display (a phone dropping to 30 Hz), and back', () => {
+    const p60 = 1000 / 60
+    const m = meterOf()
+    run(m, p60, 60)
+    run(m, 2 * p60, 200, 60 * p60, () => false, 6)
+    assert.ok(Math.abs(m.periodMs - 2 * p60) < 1e-6, `period ${m.periodMs}`)
+    assert.ok(Math.abs(m.floorMs - p60) < 1e-6, 'the floor stays')
+    run(m, p60, 200, 60 * p60 + 400 * p60, () => false, 6)
+    assert.ok(Math.abs(m.periodMs - p60) < 1e-6)
+  })
+
+  test('a first estimate the GPU may have made long presumes the cap; a light GPU or no timer takes it (a 30 Hz screen)', () => {
+    const p30 = 1000 / 30
+    const busy = meterOf()
+    run(busy, p30, 100, 0, () => false, 25)
+    assert.equal(busy.periodMs, render.targetFrameMs)
+    for (const gpu of [6, Number.NaN]) {
+      const m = meterOf()
+      run(m, p30, 100, 0, () => false, gpu)
+      assert.ok(Math.abs(m.periodMs - p30) < 1e-6, `gpu ${gpu}: ${m.periodMs}`)
+      assert.equal(m.stride, 1)
+    }
+  })
+
+  test('trust(): a cadence a probe proved is not the GPU\'s becomes the display\'s; a faster one is still taken', () => {
+    const p60 = 1000 / 60
+    const m = meterOf()
+    run(m, p60, 60)
+    run(m, 2 * p60, 200, 60 * p60, () => false, 25)
+    assert.ok(Math.abs(m.periodMs - p60) < 1e-6)
+    m.trust()
+    assert.ok(Math.abs(m.periodMs - 2 * p60) < 1e-6)
+    run(m, 2 * p60, 200, 60 * p60 + 400 * p60, () => false, 25)
+    assert.ok(Math.abs(m.periodMs - 2 * p60) < 1e-6, 'it stays trusted')
+    run(m, 3 * p60, 200, 2000 * p60, () => false, 40)
+    assert.ok(Math.abs(m.periodMs - 2 * p60) < 1e-6, 'but no longer cadence the GPU makes')
+    run(m, p60, 200, 4000 * p60, () => false, 8)
+    assert.ok(Math.abs(m.periodMs - p60) < 1e-6)
+  })
+
+  test('a faster display seen later lowers the floor (an adaptive screen going from 60 to 120 Hz)', () => {
+    const m = meterOf()
+    run(m, 1000 / 60, 60)
+    run(m, 1000 / 120, 200, 1000)
+    assert.ok(Math.abs(m.floorMs - 1000 / 120) < 1e-6)
+    assert.equal(m.stride, 2)
   })
 })
 
@@ -157,29 +232,153 @@ describe('dynamic resolution governor', () => {
   })
 })
 
+/**
+ * A browser's frame pipeline on a `vsync` ms display with one frame in flight (GPU backpressure): a frame's main
+ * thread takes `work` ms and its GPU `fixed + gpu x scale^2` ms; the next frame starts on the first vsync after the
+ * main thread is free and the frame before has left the GPU. First `bootMs` of the poster's rAF loop (nothing
+ * drawn). RefreshMeter and ResolutionGovernor wired as src/game/app.ts wires them. Returns the scale at the end,
+ * the drawn fps over the last 10 s and the scale changes.
+ */
+function pipeline(o: { vsync?: number; gpu: number; fixed?: number; work?: number; secs?: number; timer?: boolean; bootMs?: number }): { scale: number; fps: number; period: number; changes: string[]; minScale: number } {
+  const vsync = o.vsync ?? 1000 / 60
+  const work = o.work ?? 4
+  const timer = o.timer ?? true
+  const meter = new RefreshMeter(render.refresh, render.targetFrameMs)
+  const gov = new ResolutionGovernor(G)
+  let t = 0
+  for (; t < (o.bootMs ?? 1000); t += vsync) meter.tick(t)
+  gov.quiet(t + render.quietMs.boot)
+  const end = t + (o.secs ?? 60) * 1000
+  let gpuFree = t
+  let prevGpuDone = t
+  let lastDrawn = Number.NaN
+  let lastGpu = Number.NaN
+  let frames = 0
+  let minScale = 1
+  const changes: string[] = []
+  while (t < end) {
+    meter.tick(t, false, lastGpu)
+    const gpuMs = (o.fixed ?? 0) + o.gpu * gov.scale * gov.scale
+    const mainDone = t + work
+    const gpuDone = Math.max(mainDone, gpuFree) + gpuMs
+    gpuFree = gpuDone
+    if (t >= end - 10000) frames++
+    const before = gov.scale
+    gov.frame({ t, intervalMs: t - lastDrawn, workMs: work, gpuMs: timer ? gpuMs : Number.NaN, budgetMs: meter.budgetMs })
+    if (gov.cadenceNotGpu) {
+      gov.cadenceNotGpu = false
+      meter.trust()
+    }
+    if (gov.scale !== before) changes.push(`${(t / 1000).toFixed(1)}s ${gov.scale} ${gov.lastChange.why}`)
+    minScale = Math.min(minScale, gov.scale)
+    lastDrawn = t
+    lastGpu = timer ? gpuMs : Number.NaN
+    const ready = Math.max(mainDone, prevGpuDone)
+    prevGpuDone = gpuDone
+    t = Math.ceil((ready + 1e-9) / vsync) * vsync
+  }
+  return { scale: gov.scale, fps: frames / 10, period: meter.periodMs, changes, minScale }
+}
+
+describe('dynamic resolution in a frame pipeline (the meter and the governor together)', () => {
+  // perfb-3: with every frame two refreshes long, the meter read 33.3 ms as the display and nothing stepped down
+  for (const timer of [true, false]) {
+    for (const gpu of [20, 26, 34, 40, 50]) {
+      test(`GPU-bound, ${gpu} ms of GPU per full frame, ${timer ? 'GPU timer' : 'no timer'}: steps down and frames speed up`, () => {
+        const full = pipeline({ gpu, timer, secs: 2 }) // scale 1 throughout (boot quiet)
+        const r = pipeline({ gpu, timer })
+        assert.ok(r.minScale < 1, `stepped down: ${r.changes}`)
+        assert.ok(r.fps > full.fps + 5, `faster: ${full.fps} -> ${r.fps} fps (${r.changes})`)
+        assert.ok(Math.abs(r.period - 1000 / 60) < 0.5, `the meter kept the display's period: ${r.period}`)
+        if (timer) {
+          // with the timer it goes about as far as the GPU needs: within a tenth of where a frame fits a refresh
+          const need = Math.max(render.minRenderScale, Math.floor(Math.sqrt((1000 / 60) / gpu) * 10) / 10)
+          assert.ok(r.scale <= need + 0.1 + 1e-9, `at ${r.scale}, the GPU fits at ${need} (${r.changes})`)
+          assert.ok(r.fps >= 45, `${r.fps} fps`)
+        }
+      })
+    }
+  }
+
+  test('GPU light (14 ms, frames already at 60 fps): full resolution', () => {
+    for (const timer of [true, false]) assert.equal(pipeline({ gpu: 14, timer }).minScale, 1)
+  })
+
+  test('CPU-bound (30 ms of main-thread work, GPU 3 ms): full resolution, with or without a timer', () => {
+    for (const timer of [true, false]) {
+      const r = pipeline({ gpu: 3, work: 30, timer })
+      assert.equal(r.minScale, 1, `${timer}: ${r.changes}`)
+    }
+  })
+
+  test('a GPU whose time does not fall with resolution (vertex or fixed cost): one tenth tried, undone, backing off', () => {
+    const r = pipeline({ gpu: 2, fixed: 30, timer: true, secs: 120 })
+    assert.equal(r.scale, 1, r.changes.join(', '))
+    const probes = r.changes.filter((c) => c.includes('gpu-bound')).map((c) => Number.parseFloat(c))
+    assert.ok(r.changes.every((c) => !c.includes('still over')), `never a second tenth: ${r.changes}`)
+    const gaps = probes.slice(1).map((t, i) => t - probes[i]!)
+    assert.ok(gaps.length >= 2 && gaps[1]! > gaps[0]! * 1.5, `backoff doubles: ${r.changes}`)
+  })
+
+  test('a 30 Hz display with a light GPU keeps full resolution (its 33 ms frames are on budget)', () => {
+    for (const timer of [true, false]) {
+      const r = pipeline({ vsync: 1000 / 30, gpu: 8, timer })
+      assert.equal(r.minScale, 1, r.changes.join(', '))
+      assert.ok(Math.abs(r.period - 1000 / 30) < 0.5)
+    }
+  })
+
+  test('a 30 Hz display measured only once frames were drawn (no poster samples), GPU 25 ms: one probe proves it, then full resolution', () => {
+    const r = pipeline({ vsync: 1000 / 30, gpu: 25, timer: true, bootMs: 0, secs: 120 })
+    assert.equal(r.scale, 1, r.changes.join(', '))
+    assert.ok(Math.abs(r.period - 1000 / 30) < 0.5, `the meter trusts 33 ms once the smaller frames did not speed up: ${r.period}`)
+    assert.equal(r.changes.filter((c) => c.includes('gpu-bound')).length, 1, `one probe: ${r.changes}`)
+  })
+})
+
 const HOLD = { graceMs: tuning.graceMs, ...render.inputHold }
+/** The longest delivery any hold covers. */
+const COVERED = HOLD.maxMs + HOLD.graceMs - HOLD.safetyMs
 
 describe('late-input hold at window closes', () => {
   test('no hold until enough samples; none while delivery stays within the grace', () => {
-    const h = new InputHold(HOLD.samples)
-    for (let k = 0; k < HOLD.minSamples - 1; k++) h.note(1000 + k, 1000 + k + 200)
-    assert.equal(h.holdMs(HOLD), 0, 'too few samples')
-    const fast = new InputHold(HOLD.samples)
+    const h = new InputHold(HOLD)
+    for (let k = 0; k < HOLD.minSamples - 1; k++) h.note(1000 + k, 1000 + k + 100)
+    assert.equal(h.holdMs(), 0, 'too few samples')
+    const fast = new InputHold(HOLD)
     const rng = new Rng(3)
     for (let k = 0; k < 200; k++) fast.note(k * 10, k * 10 + rng.range(0, tuning.graceMs - HOLD.safetyMs))
-    assert.equal(fast.holdMs(HOLD), 0)
+    assert.equal(fast.holdMs(), 0)
   })
 
   test('the hold covers the chosen percentile of recent delays past the grace, capped', () => {
-    const h = new InputHold(HOLD.samples)
-    for (let k = 0; k < 64; k++) h.note(0, k < 60 ? 50 : 99) // p95 of 64 samples: the 61st smallest = 99
-    assert.equal(h.holdMs(HOLD), 99 - tuning.graceMs + HOLD.safetyMs)
-    const slow = new InputHold(HOLD.samples)
-    for (let k = 0; k < 64; k++) slow.note(0, 400)
-    assert.equal(slow.holdMs(HOLD), HOLD.maxMs)
-    // the window forgets: 64 prompt deliveries later the hold is gone again
-    for (let k = 0; k < 64; k++) slow.note(0, 5)
-    assert.equal(slow.holdMs(HOLD), 0)
+    const h = new InputHold(HOLD)
+    // p95 of 32 samples: the 31st smallest
+    for (let k = 0; k < HOLD.samples; k++) h.note(0, k < HOLD.samples - 2 ? 50 : 70)
+    assert.equal(h.holdMs(), 70 - tuning.graceMs + HOLD.safetyMs)
+    const slow = new InputHold(HOLD)
+    for (let k = 0; k < HOLD.samples; k++) slow.note(0, COVERED)
+    assert.equal(slow.holdMs(), HOLD.maxMs)
+  })
+
+  test('a hitch (deliveries later than any hold covers) does not prop the hold up', () => {
+    const h = new InputHold(HOLD)
+    for (let k = 0; k < HOLD.samples; k++) h.note(k * 100, k * 100 + 10)
+    for (let k = 0; k < 12; k++) h.note(5000, 5000 + COVERED + 1 + k * 30)
+    assert.equal(h.holdMs(), 0)
+    assert.equal(h.hitches, 12)
+    assert.equal(h.samples, HOLD.samples)
+  })
+
+  test('a slow stretch is forgotten a few gestures after it ends', () => {
+    const h = new InputHold(HOLD)
+    for (let k = 0; k < HOLD.samples; k++) h.note(0, 90)
+    assert.equal(h.holdMs(), 90 - tuning.graceMs + HOLD.safetyMs)
+    // prompt deliveries again: two left past the grace still hold (p95 is the 31st of 32), none do not
+    for (let k = 0; k < HOLD.samples - 2; k++) h.note(0, 5)
+    assert.ok(h.holdMs() > 0)
+    for (let k = 0; k < 2; k++) h.note(0, 5)
+    assert.equal(h.holdMs(), 0)
   })
 
   test('holdTarget: just short of the close during the hold, otherwise the time itself', () => {
@@ -218,6 +417,91 @@ describe('late-input hold at window closes', () => {
     const c = tell + rules.dodge + tuning.graceMs
     for (let t = tell; t <= c + 100; t += 1000 / 60) h.advanceTo(holdTarget(t, c, 60))
     assert.equal(h.all('struck')[0]?.t, c)
+  })
+})
+
+describe('window closes (what the hold waits at)', () => {
+  const closes = { durationMs: tuning.durationMs, barMs: bap.barMs }
+  type Peek = { nextDeadline(): { t: number; close: boolean } | null }
+  /** The round's own, private verdict: the next deadline's time when it is a window close. */
+  const truth = (r: Round): number => {
+    const d = (r as unknown as Peek).nextDeadline()
+    return d && d.close ? d.t : Number.NaN
+  }
+  function check(r: Round, seen: Map<string, number>, label: string): void {
+    const want = truth(r)
+    const got = windowClose(r.state, r.peekDeadline(), closes)
+    if (Number.isNaN(want)) assert.ok(Number.isNaN(got), `${label} at ${r.state.now} (${r.state.phase}): no close pending, got ${got}`)
+    else assert.equal(got, want, `${label} at ${r.state.now} (${r.state.phase})`)
+    const key = `${r.state.phase}:${Number.isNaN(want) ? 'none' : Number.isFinite(r.state.barOpenT) && want === r.state.barOpenT + bap.barMs ? 'barEnd' : 'phase'}`
+    seen.set(key, (seen.get(key) ?? 0) + 1)
+  }
+  /** Advance to `t` through every deadline on the way, exactly at each, checking at every stop. */
+  function stepTo(r: Round, t: number, seen: Map<string, number>, label: string): void {
+    for (let guard = 0; guard < 1000; guard++) {
+      const d = r.peekDeadline()
+      if (!(d <= t)) break
+      r.advanceTo(d)
+      check(r, seen, label)
+    }
+    r.advanceTo(t)
+    check(r, seen, label)
+  }
+
+  test('windowClose() agrees with the round at every frame and every deadline, bots and a random thumb alike', () => {
+    const seen = new Map<string, number>()
+    const plans = { ATTRACT, CLEAN_KO, LOSS, TIE, SPAM, FLINCH, WHIFF, BAP_KO }
+    for (const [name, plan] of Object.entries(plans)) {
+      for (let seed = 1; seed <= 6; seed++) {
+        const r = new Round({ seed, introMs: 900, forceSleeper: seed % 2 === 0 })
+        r.start(0)
+        const bot = new Bot(plan)
+        let events: GameEvent[] = []
+        for (let t = 0; t < 40000 && r.state.phase !== 'over'; t += 1000 / 60) {
+          for (const i of bot.step(r.state, events, t)) r.input(i)
+          stepTo(r, t, seen, `${name} seed ${seed}`)
+          events = r.drain()
+        }
+      }
+    }
+    // a random thumb: holds of every length (bars that open, reach their end, or are let go in and out of the
+    // zone, into his guard too), swipes and taps at any time
+    for (let seed = 1; seed <= 40; seed++) {
+      const r = new Round({ seed, introMs: 600 })
+      r.start(0)
+      const rng = new Rng(seed * 7919)
+      let g = 0
+      let held = Number.NaN
+      for (let t = 0; t < 30000 && r.state.phase !== 'over'; ) {
+        t += rng.range(4, 90)
+        stepTo(r, t, seen, `random seed ${seed}`)
+        const x = rng.next()
+        if (Number.isNaN(held) && x < 0.1) r.input({ kind: 'press', t, g: (held = ++g) })
+        else if (!Number.isNaN(held) && x < 0.16) {
+          r.input({ kind: 'release', t, g: held })
+          held = Number.NaN
+        } else if (x < 0.19) r.input({ kind: 'swipe', t, g: ++g, left: 48 })
+        check(r, seen, `random seed ${seed}`)
+      }
+    }
+    for (const key of ['tell:phase', 'counter:phase', 'finisher:phase', 'chew:barEnd', 'guard:barEnd', 'chew:none']) assert.ok((seen.get(key) ?? 0) > 0, `covered ${key}: ${[...seen]}`)
+  })
+
+  test('the bar\'s end is held too: a release stamped just before it and delivered during the hold is judged at its stamp', () => {
+    for (const [hold, outcome] of [[0, 'none'], [30, 'release']] as const) {
+      const h = new Harness({ seed: 5, introMs: 900 })
+      h.until('chewStart')
+      const g = h.press(h.state.now + 10)
+      const open = h.until('barOpen').t
+      const close = open + bap.barMs
+      for (let t = open; t <= close + 20; t += 1000 / 60) h.advanceTo(holdTarget(t, windowClose(h.state, h.round.peekDeadline(), closes), hold))
+      h.release(close - 5, g)
+      h.advanceTo(close + 200)
+      const b = h.all('bap')
+      assert.equal(b.length, 1)
+      if (outcome === 'release') assert.equal(b[0]!.release, bap.barMs - 5, `hold ${hold}: judged at its stamp`)
+      else assert.ok(Number.isNaN(b[0]!.release), `hold ${hold}: the bar ran out first`)
+    }
   })
 })
 

@@ -1344,6 +1344,36 @@
   letter-spacing: 0.05em;
 }
 
+/* ------------------------------------------------------------------ busy ring */
+/* A catch-up holds the last frame (replay start, replay skip, a title demo's skip-in): past 150 ms a small ring
+   says the game is working. Opacity and a transform spin only, so the compositor animates it on a busy thread. */
+.cbh-busy {
+  position: absolute;
+  right: calc(var(--u) * 40);
+  bottom: calc(var(--sb) + var(--u) * 40);
+  width: calc(var(--u) * 44);
+  height: calc(var(--u) * 44);
+  border-radius: 50%;
+  border: calc(var(--u) * 6) solid rgba(246, 243, 236, 0.25);
+  border-top-color: #f2c14e;
+  opacity: 0;
+  transition: opacity 0.1s ease-out;
+  pointer-events: none;
+}
+.cbh[data-busy='1'] .cbh-busy {
+  opacity: 0.9;
+  transition: opacity 0.12s ease-out 0.15s;
+  animation: cbh-busy-spin 0.8s linear infinite;
+}
+.cbh[data-rm='1'][data-busy='1'] .cbh-busy {
+  animation: none;
+}
+@keyframes cbh-busy-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 /* ------------------------------------------------------------------ settings toggles */
 .cbh-toggles {
   position: absolute;

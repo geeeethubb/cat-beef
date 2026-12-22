@@ -221,31 +221,52 @@ export const render = {
   minRenderScale: 0.6,
   shadowMapSize: 1024,
   /**
-   * Drawn-frame period cap: a faster display draws every n-th refresh (120 and 144 Hz: every second), so a phone
-   * does about 60 fps of work, evenly spaced; input is still handled at once and forces the next refresh to draw.
-   * Also the frame budget until the display's refresh is measured (src/game/pacing.ts).
+   * Drawn-frame period cap: a faster display draws every n-th refresh, the fewest frames that keep about 60 fps,
+   * evenly spaced (src/game/pacing.ts RefreshMeter). Input is handled at once and forces the next refresh to draw
+   * at any stride, so the stride sets only how soon a game event (the tell) shows and how much the GPU works: 60
+   * and 90 Hz draw every refresh (the only even cadence under 90 is 45 fps, later than a 60 Hz phone shows the
+   * tell), 120 Hz every second (60 fps, half the GPU work), 144 and 165 Hz every second (72, 82 fps; every third
+   * would be 48 and 55), 180 and 240 Hz every third and fourth (60). Also the frame budget until the display's
+   * refresh is measured.
    */
   targetFrameMs: 16.7,
   /**
-   * Dynamic resolution (src/game/pacing.ts ResolutionGovernor): a tenth down only when the frame-interval EMA is
-   * over budget x slow for slowForMs AND the GPU is the bottleneck (the main thread idle, interval minus work, for
-   * gpuShare x budget, and the GPU timer EMA, where there is one, over gpuShare x budget too); a step down must
-   * improve the interval by probeGain within probeMs / probeFrames (up to probeSteps tenths while the GPU time
-   * falls, frames snapping to whole refreshes) or it is undone and step-downs back off (backoffMs, doubling).
-   * Budget = the display's measured cadence, not a fixed 16.7 ms. Up again after upWaitMs at or under budget x fast.
+   * The display's refresh (src/game/pacing.ts RefreshMeter): the percentile of the last `samples` back-to-back rAF
+   * intervals in [minMs, maxMs], once minSamples were seen, re-estimated every `every` intervals; stride =
+   * max(1, floor(targetFrameMs / period + strideTol)), the tolerance absorbing a measured 120 Hz period of up to
+   * 8.56 ms. The period never lengthens by more than longerTol past the shortest estimate this session (measured
+   * under the poster before any frame is drawn) while the GPU timer reads idleShare of the longer period or more,
+   * or without a timer: a GPU that misses every other refresh is not a 30 Hz display.
+   */
+  refresh: { samples: 120, minSamples: 30, every: 10, minMs: 3, maxMs: 60, percentile: 20, strideTol: 0.05, longerTol: 0.15, idleShare: 0.5 },
+  /**
+   * Dynamic resolution (src/game/pacing.ts ResolutionGovernor): a tenth down only when the frame-interval EMA
+   * (weight `ema` per judged frame; intervals over judgeMaxMs are hitches, not judged) is over budget x slow for
+   * slowForMs AND the GPU is the bottleneck (the main thread idle, interval minus work, for gpuShare x budget, and
+   * the GPU timer EMA, where there is one, over gpuShare x budget too; a timer silent for gpuStaleMs is none). A
+   * step down must improve the interval by probeGain within probeMs / probeFrames or it steps on (with a timer,
+   * while each tenth cuts the GPU EMA by gpuStepGain and the GPU is still over gpuShare x budget; without one, up
+   * to probeSteps tenths), else it is undone and step-downs back off (backoffMs, doubling). Budget = the display's
+   * measured cadence, not a fixed 16.7 ms. Up again after upWaitMs at or under budget x fast (doubling when a step
+   * down follows a step up within upHeldMs).
    */
   governor: {
     step: 0.1,
+    ema: 0.05,
+    judgeMaxMs: 250,
+    gpuStaleMs: 2000,
     slow: 1.2,
     fast: 1.06,
     slowForMs: 1200,
     upWaitMs: 4000,
     upWaitMaxMs: 64000,
+    upHeldMs: 8000,
     gpuShare: 0.75,
     probeMs: 1500,
     probeFrames: 45,
     probeSteps: 3,
     probeGain: 0.08,
+    gpuStepGain: 0.04,
     backoffMs: 20000,
     backoffMaxMs: 160000,
     settleMs: 300,
@@ -268,12 +289,18 @@ export const render = {
    */
   catchUpSliceMs: 8,
   /**
-   * Late input at window closes (src/game/pacing.ts InputHold): a closing window waits past deadline + graceMs for
-   * the given percentile of the last `samples` input delivery delays (event timeStamp to handler), minus the grace,
-   * plus safetyMs, at most maxMs; nothing until minSamples were seen. Zero while input arrives within the grace,
-   * so the nominal timeline is unchanged; human rounds only.
+   * Late input at window closes (src/game/pacing.ts InputHold): a closing window (the tell's, the counter's, the
+   * finisher's, the RELEASE TO BAP bar's end) waits past deadline + graceMs for the given percentile of the last
+   * `samples` input deliveries (event timeStamp to handler, one per event), minus the grace, plus safetyMs, at
+   * most maxMs; nothing until minSamples were seen. A delivery later than the most any hold covers is a hitch and
+   * is not kept. Zero while input arrives within the grace, so the nominal timeline is unchanged; human rounds only.
    */
-  inputHold: { samples: 64, minSamples: 8, percentile: 95, safetyMs: 4, maxMs: 80 },
+  inputHold: { samples: 32, minSamples: 6, percentile: 95, safetyMs: 4, maxMs: 80 },
+  /**
+   * A lost WebGL context the browser has not given back after this long (ms) is gone: the pause screen asks for a
+   * reload instead of a resume that cannot come.
+   */
+  contextGoneMs: 4000,
   /**
    * Load-time caps (px, longest side) for set textures the camera only ever sees small (src/render/stage.ts): each is
    * resampled once before its first upload. Measured by swapping in the resampled copy and re-rendering 50 frames of

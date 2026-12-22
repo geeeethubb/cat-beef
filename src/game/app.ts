@@ -18,10 +18,10 @@ import { BapShown, GrowlShown } from '../hud/growl.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
-import { flow, rules, round as R, render as budget } from '../tuning.ts'
+import { bap as B, flow, rules, round as R, render as budget } from '../tuning.ts'
 import { poster } from '../boot/poster.ts'
 import { createImpactFx } from '../render/fx/index.ts'
-import { InputHold, RefreshMeter, ResolutionGovernor, holdTarget, runCatchUpSlice, type CatchUpCursor } from './pacing.ts'
+import { InputHold, RefreshMeter, ResolutionGovernor, holdTarget, runCatchUpSlice, windowClose, type CatchUpCursor } from './pacing.ts'
 
 type Mode = 'title' | 'fight' | 'replay'
 
@@ -53,6 +53,14 @@ export async function startApp(): Promise<void> {
   // index.html paints the loading poster; let it reach the screen before the WebGL context and the environment
   // map keep the GPU busy
   const boot = poster()
+  // The display's refresh is measured from here, under the poster, before any frame is drawn: a GPU that later
+  // misses refreshes cannot pass its cadence off as the display's (src/game/pacing.ts RefreshMeter). The frame
+  // loop takes over on its first frame.
+  const meter = new RefreshMeter(budget.refresh, budget.targetFrameMs)
+  let bootRaf = requestAnimationFrame(function sample(t: number): void {
+    meter.tick(t)
+    bootRaf = requestAnimationFrame(sample)
+  })
   await boot.painted()
   const stage = createStage(canvas)
   // the set, the cats and their coats download together under the poster (the set's requests go out before the
@@ -94,7 +102,7 @@ export async function startApp(): Promise<void> {
       onStart: () => startFight(clock()),
       onRematch: () => rematch(clock()),
       onReplay: () => startReplay(),
-      onResume: () => resume(),
+      onResume: () => (glState === 'gone' ? location.reload() : resume()),
       onToggleMute: () => audio.setMuted(!audio.muted),
       onToggleReducedMotion: () => {
         settings.reducedMotion = !settings.reducedMotion
@@ -477,16 +485,17 @@ export async function startApp(): Promise<void> {
   }
 
   /**
-   * Where the round may advance to at time t: t, except just short of a window close while the late-input hold
-   * runs (human rounds only: a bot's inputs are never late). Zero hold (input arriving within the grace) is t.
+   * Where the round may advance to at time t: t, except just short of a window close (whichever the round's next
+   * transition is: the tell's, the counter's, the finisher's end or the bap bar's) while the late-input hold runs
+   * (human rounds only: a bot's inputs are never late). Zero hold (input arriving within the grace) is t.
    */
   function roundTarget(t: number): number {
     if (bot !== null || mode !== 'fight') return t
-    const ph = round.state.phase
-    if (ph !== 'tell' && ph !== 'counter' && ph !== 'finisher') return t
-    return holdTarget(t, round.peekDeadline(), lateHold())
+    const hold = inputHold.holdMs()
+    if (!(hold > 0)) return t
+    return holdTarget(t, windowClose(round.state, round.peekDeadline(), closes), hold)
   }
-  const lateHold = (): number => inputHold.holdMs({ graceMs: R.graceMs, ...budget.inputHold })
+  const closes = { durationMs: R.durationMs, barMs: B.barMs }
 
   function feed(inputs: Input[]): void {
     if (mode !== 'fight' || paused()) return
@@ -509,13 +518,16 @@ export async function startApp(): Promise<void> {
 
   // ── input ───────────────────────────────────────────────────────────────
   const tOf = (e: Event): number => (manual ? manualNow : clock(e.timeStamp))
-  /** Input delivery delay (event timeStamp to handler) of real input, for the late-input hold. */
-  const inputHold = new InputHold(budget.inputHold.samples)
+  /**
+   * Input delivery delay (event timeStamp to handler) of real input, for the late-input hold: one sample per
+   * delivered event, a batch of coalesced moves as late as its oldest.
+   */
+  const inputHold = new InputHold({ graceMs: R.graceMs, ...budget.inputHold })
   function noteDelivery(e: Event, coalesced: readonly Event[] = []): void {
     if (!e.isTrusted || manual || paused()) return
-    const handled = performance.now()
-    if (coalesced.length) for (const c of coalesced) inputHold.note(c.timeStamp, handled)
-    else inputHold.note(e.timeStamp, handled)
+    let stamp = e.timeStamp
+    for (const c of coalesced) stamp = Math.min(stamp, c.timeStamp)
+    inputHold.note(stamp, performance.now())
   }
   /** A tap or key: draw its answer on the next refresh, and do not judge render cost around it. */
   function noteTap(): void {
@@ -607,17 +619,28 @@ export async function startApp(): Promise<void> {
    * WebGL context loss (a phone reclaiming the GPU, a driver reset): pause exactly like a visibility pause (the sim
    * clock stops, the pause screen shows). When the context comes back, three.js has rebuilt its own state; the
    * environment map lived in a render target and is rebuilt, every program is recompiled and every texture
-   * re-uploaded behind the pause screen, and only the player's tap resumes.
+   * re-uploaded behind the pause screen, and only the player's tap resumes. A context the browser has not given
+   * back within render.contextGoneMs is gone: the pause screen asks for a reload, and its tap reloads.
    */
-  let glState: 'ok' | 'lost' | 'restoring' = 'ok'
+  let glState: 'ok' | 'lost' | 'restoring' | 'gone' = 'ok'
+  let goneTimer = 0
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault() // ask for a restore (three.js does too)
     glState = 'lost'
+    clearTimeout(goneTimer)
+    goneTimer = window.setTimeout(() => {
+      if (glState !== 'lost') return
+      glState = 'gone'
+      wake() // the pause screen's prompt changes
+    }, budget.contextGoneMs)
     pause()
     wake()
   })
   canvas.addEventListener('webglcontextrestored', () => {
+    // late is still better than a reload
+    clearTimeout(goneTimer)
     glState = 'restoring'
+    wake()
     void restoreGl()
   })
   async function restoreGl(): Promise<void> {
@@ -705,6 +728,7 @@ export async function startApp(): Promise<void> {
             heldMs: Number.isNaN(s.finisherPressT) || !s.holding ? null : Math.max(0, now - s.finisherPressT),
           }
         : null
+    view.reload = glState === 'gone'
     if (paused()) view.screen = 'paused'
     else if (mode === 'title') view.screen = 'title'
     else if (director.resultShown && outcome && mode !== 'replay') {
@@ -753,9 +777,8 @@ export async function startApp(): Promise<void> {
     }
   }
 
-  // Display cadence and the ~60 fps cap (pacing.ts), and dynamic resolution: drop render scale before ever
-  // touching input or timing (AGENTS.md), and only when the GPU is what makes frames slow.
-  const meter = new RefreshMeter({ capMs: budget.targetFrameMs })
+  // Display cadence and the ~60 fps cap (pacing.ts; `meter`, measuring since the poster), and dynamic resolution:
+  // drop render scale before ever touching input or timing (AGENTS.md), and only when the GPU is what makes frames slow.
   const governor = new ResolutionGovernor({ minScale: budget.minRenderScale, ...budget.governor })
   let rafId = 0
   /** This rAF was requested by the previous one (no gap for the refresh meter). */
@@ -795,7 +818,11 @@ export async function startApp(): Promise<void> {
     rafId = 0
     loopCount.rafs++
     const start = performance.now()
-    meter.tick(realNow, !chained)
+    if (bootRaf !== 0) {
+      cancelAnimationFrame(bootRaf) // the poster's refresh sampler hands over to the loop
+      bootRaf = 0
+    }
+    meter.tick(realNow, !chained, stage.gpuMs)
     chained = false
     if (manual) {
       // capture mode: time only moves through seek(); every refresh shows that instant
@@ -807,12 +834,15 @@ export async function startApp(): Promise<void> {
     if (paused()) {
       // one frame for the pause screen, then nothing until resume(), a pause-screen control, a resize or a
       // restored context wakes the loop again (it used to redraw the frozen scene at full rate)
+      hud.busy(false)
       hud.update(buildView(clock(realNow)))
       if ((applySize() || canvasDirty) && !job && glState === 'ok') draw()
       return
     }
     if (job) {
-      // a catch-up is running (in slices between frames): the last frame stays up and nothing steps until it lands
+      // a catch-up is running (in slices between frames): the last frame stays up and nothing steps until it lands;
+      // the HUD shows it is busy if it takes a while
+      hud.busy(true)
       governor.quiet(realNow + budget.quietMs.catchUp)
       return next()
     }
@@ -821,6 +851,7 @@ export async function startApp(): Promise<void> {
     const now = clock(realNow)
     step(now)
     if (job) return next() // the step started a catch-up (the title's next demo): keep the last frame up
+    hud.busy(false)
     hud.update(buildView(now))
     applySize()
     draw()
@@ -833,6 +864,11 @@ export async function startApp(): Promise<void> {
     noteCut(realNow)
     // work: this callback, or a recent drawn frame's whole main-thread time (sampled) if that was longer
     const scale = governor.frame({ t: realNow, intervalMs: interval, workMs: Math.max(performance.now() - start, frameMainMs), gpuMs: stage.gpuMs, budgetMs: meter.budgetMs })
+    if (governor.cadenceNotGpu) {
+      // a probe fit the GPU and frames were no faster: this cadence is the display's (or the CPU's), not the GPU's
+      governor.cadenceNotGpu = false
+      meter.trust()
+    }
     if (loopCount.drawn % budget.sampleEvery === 0) {
       frameStartAt = start
       frameDone.port2.postMessage(0)
@@ -874,12 +910,15 @@ export async function startApp(): Promise<void> {
         gl: glState,
         pacing: {
           refreshMs: meter.periodMs,
+          refreshFloorMs: meter.floorMs,
+          refreshTrustedMs: meter.trustedMs,
           stride: meter.stride,
           budgetMs: meter.budgetMs,
           gpuMs: stage.gpuMs,
           scaleChange: governor.lastChange,
-          holdMs: lateHold(),
+          holdMs: inputHold.holdMs(),
           deliverySamples: inputHold.samples,
+          deliveryHitches: inputHold.hitches,
           catchUp: job ? job.kind : null,
           ...loopCount,
         },

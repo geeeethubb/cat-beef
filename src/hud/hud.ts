@@ -183,6 +183,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   ds.phase = 'main'
   ds.btns = '0'
   ds.replay = '0'
+  ds.busy = '0'
 
   const anims = new Map<Element, Animation>()
   /** When each callout started (HUD clock) and for how long, so it can give way to a prompt. */
@@ -628,8 +629,26 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   place(pThinL, { left: 228, width: 80, bottom: 244.5, height: 2.6 })
   const pThinR = div('cbh-thin')
   place(pThinR, { left: 634, width: 80, bottom: 244.5, height: 2.6 })
-  pauseArt.append(textB('cbh-pause__t', 'Paused', 330, 150), textB('cbh-pause__tap', 'Tap to resume', 230, 46), pThinL, pThinR)
+  const pauseTap = textB('cbh-pause__tap', 'Tap to resume', 230, 46)
+  pauseArt.append(textB('cbh-pause__t', 'Paused', 330, 150), pauseTap, pThinL, pThinR)
   pause.append(pauseDim, resumeHit, pauseArt)
+  /** The pause screen asks for a reload (the graphics context is gone). */
+  let reloadAsked = false
+  function askReload(on: boolean): void {
+    if (on === reloadAsked) return
+    reloadAsked = on
+    pauseTap.firstElementChild!.textContent = on ? 'Tap to reload' : 'Tap to resume'
+    resumeHit.setAttribute('aria-label', on ? 'Graphics stopped. Tap to reload' : 'Paused. Tap to resume')
+    if (on && screen === 'paused') announce('Graphics stopped. Tap to reload.')
+  }
+
+  // ---------------------------------------------------------------- busy ring (a catch-up holds the last frame)
+  const busyRing = div('cbh-busy')
+  busyRing.setAttribute('aria-hidden', 'true')
+  function busy(on: boolean): void {
+    const b = on ? '1' : '0'
+    if (ds.busy !== b) ds.busy = b
+  }
 
   // ---------------------------------------------------------------- settings toggles
   const toggles = div('cbh-toggles')
@@ -669,7 +688,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     sr.textContent = next
   }
 
-  hud.append(scrim, vignette, top, bot, res, title, pause, toggles, sr)
+  hud.append(scrim, vignette, top, bot, res, title, pause, toggles, busyRing, sr)
   root.append(hud)
 
   // ---------------------------------------------------------------- animation helpers
@@ -1067,6 +1086,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     setToggle(tgHand, v.settings.leftHanded, ICONS.swipe, v.settings.leftHanded ? 'Lefty' : 'Righty')
 
     if (v.screen !== screen) onScreen(v.screen)
+    askReload(!!v.reload)
     warmStep()
     updateResult(v, t)
     // Instant replay: a clean frame with the REPLAY badge (tap to skip) instead of the prompts and the bars.
@@ -1277,5 +1297,5 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     root.classList.remove('cbh-host')
   }
 
-  return { update, flash, warm, destroy }
+  return { update, flash, warm, busy, destroy }
 }
