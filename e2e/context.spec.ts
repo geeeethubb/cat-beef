@@ -1,8 +1,10 @@
 // WebGL context loss (WEBGL_lose_context): the game pauses exactly like a visibility pause (sim clock stopped,
 // pause screen), nothing reaches the round while the context is gone, a tap cannot resume a game it cannot draw,
-// the restored context is recompiled behind the pause screen, and only the player's tap resumes. Also: the frame
-// loop sleeps while paused (one frame for the pause screen, then no rAF callbacks and no draws).
+// the restored context is recompiled behind the pause screen, and only the player's tap resumes; a context never
+// given back turns the pause screen into a reload prompt whose tap reloads. Also: the frame loop sleeps while
+// paused (one frame for the pause screen, then no rAF callbacks and no draws).
 import type { Page } from '@playwright/test'
+import { render } from '../src/tuning.ts'
 import { test, expect, boot, startFight, firstChew, gameEvents, only, isPaused, hudScreen, simNow, renderInfo, viewport, waitUntil, type Touch } from './helpers.ts'
 
 /** The game's WEBGL_lose_context extension: lose() and restore() (the events arrive as their own tasks). */
@@ -71,6 +73,25 @@ test.describe('WebGL context loss', () => {
     const ev = await gameEvents(page, { since: chew.t })
     expect(only(ev, 'tellStart').map((e) => e.t), 'the chew keeps its schedule on the sim clock').toEqual([chew.tellStart])
     expect((await renderInfo(page)).programs, 'nothing compiles mid-round after the restore').toBe(restored.programs)
+  })
+
+  test('a context the browser never gives back: the pause screen asks for a reload, and its tap reloads', async ({ page, clock, touch }) => {
+    const chew = await firstChew(page, clock, await startFight(page, touch))
+    await clock.to(chew.t + 120)
+    await loseContext(page, 'lose')
+    await expect.poll(() => isPaused(page), { message: 'a lost context pauses the game', timeout: 10_000 }).toBe(true)
+    const hit = page.locator('.cbh-pause .cbh-hit')
+    await page.clock.runFor(render.contextGoneMs - 300)
+    expect((await renderInfo(page)).gl, 'a few seconds: still waiting for the restore').toBe('lost')
+    await expect(hit).toHaveAttribute('aria-label', 'Paused. Tap to resume')
+    await page.clock.runFor(600)
+    expect((await renderInfo(page)).gl).toBe('gone')
+    await expect(hit).toHaveAttribute('aria-label', 'Graphics stopped. Tap to reload')
+    await expect(page.locator('.cbh-pause__tap')).toHaveText('Tap to reload')
+    await expect(page.locator('.cbh-pause')).toBeVisible()
+    const reloaded = page.waitForEvent('load')
+    await tapCentre(page, touch)
+    await reloaded
   })
 
   test('the frame loop sleeps while paused: one frame for the pause screen, then no callbacks and no draws', async ({ page, clock, touch }) => {

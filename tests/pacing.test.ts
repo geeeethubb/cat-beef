@@ -239,7 +239,7 @@ describe('dynamic resolution governor', () => {
  * drawn). RefreshMeter and ResolutionGovernor wired as src/game/app.ts wires them. Returns the scale at the end,
  * the drawn fps over the last 10 s and the scale changes.
  */
-function pipeline(o: { vsync?: number; gpu: number; fixed?: number; work?: number; secs?: number; timer?: boolean; bootMs?: number }): { scale: number; fps: number; period: number; changes: string[]; minScale: number } {
+function pipeline(o: { vsync?: number; gpu: number; fixed?: number; work?: number; secs?: number; timer?: boolean; bootMs?: number; spike?: (k: number) => number; load?: (t: number) => number }): { scale: number; fps: number; period: number; changes: string[]; minScale: number } {
   const vsync = o.vsync ?? 1000 / 60
   const work = o.work ?? 4
   const timer = o.timer ?? true
@@ -255,16 +255,19 @@ function pipeline(o: { vsync?: number; gpu: number; fixed?: number; work?: numbe
   let lastGpu = Number.NaN
   let frames = 0
   let minScale = 1
+  let k = 0
   const changes: string[] = []
   while (t < end) {
+    k++
     meter.tick(t, false, lastGpu)
-    const gpuMs = (o.fixed ?? 0) + o.gpu * gov.scale * gov.scale
+    const gpuMs = (o.fixed ?? 0) + o.gpu * (o.load?.(t) ?? 1) * gov.scale * gov.scale
     const mainDone = t + work
     const gpuDone = Math.max(mainDone, gpuFree) + gpuMs
     gpuFree = gpuDone
     if (t >= end - 10000) frames++
     const before = gov.scale
-    gov.frame({ t, intervalMs: t - lastDrawn, workMs: work, gpuMs: timer ? gpuMs : Number.NaN, budgetMs: meter.budgetMs })
+    const read = timer ? gpuMs + (o.spike?.(k) ?? 0) : Number.NaN
+    gov.frame({ t, intervalMs: t - lastDrawn, workMs: work, gpuMs: read, budgetMs: meter.budgetMs })
     if (gov.cadenceNotGpu) {
       gov.cadenceNotGpu = false
       meter.trust()
@@ -272,7 +275,7 @@ function pipeline(o: { vsync?: number; gpu: number; fixed?: number; work?: numbe
     if (gov.scale !== before) changes.push(`${(t / 1000).toFixed(1)}s ${gov.scale} ${gov.lastChange.why}`)
     minScale = Math.min(minScale, gov.scale)
     lastDrawn = t
-    lastGpu = timer ? gpuMs : Number.NaN
+    lastGpu = read
     const ready = Math.max(mainDone, prevGpuDone)
     prevGpuDone = gpuDone
     t = Math.ceil((ready + 1e-9) / vsync) * vsync
@@ -300,6 +303,14 @@ describe('dynamic resolution in a frame pipeline (the meter and the governor tog
     }
   }
 
+  test('GPU readings that spike now and then (one reading in eight, 15 ms high, each held four frames) do not undo steps that work', () => {
+    for (const gpu of [24, 34, 40]) {
+      const r = pipeline({ gpu, spike: (k) => (Math.floor(k / 4) % 8 === 0 ? 15 : 0) })
+      assert.ok(r.scale < 1 && r.fps >= 50, `GPU ${gpu}: ${r.scale}, ${r.fps} fps (${r.changes})`)
+      assert.ok(r.changes.every((c) => !c.includes('undone')), r.changes.join(', '))
+    }
+  })
+
   test('GPU light (14 ms, frames already at 60 fps): full resolution', () => {
     for (const timer of [true, false]) assert.equal(pipeline({ gpu: 14, timer }).minScale, 1)
   })
@@ -311,13 +322,21 @@ describe('dynamic resolution in a frame pipeline (the meter and the governor tog
     }
   })
 
-  test('a GPU whose time does not fall with resolution (vertex or fixed cost): one tenth tried, undone, backing off', () => {
+  test('a GPU whose time does not fall with resolution (vertex or fixed cost): tried, undone, backing off (doubling)', () => {
     const r = pipeline({ gpu: 2, fixed: 30, timer: true, secs: 120 })
     assert.equal(r.scale, 1, r.changes.join(', '))
     const probes = r.changes.filter((c) => c.includes('gpu-bound')).map((c) => Number.parseFloat(c))
-    assert.ok(r.changes.every((c) => !c.includes('still over')), `never a second tenth: ${r.changes}`)
     const gaps = probes.slice(1).map((t, i) => t - probes[i]!)
     assert.ok(gaps.length >= 2 && gaps[1]! > gaps[0]! * 1.5, `backoff doubles: ${r.changes}`)
+  })
+
+  test('the next shot\'s GPU load rising more than a tenth takes off does not stop the steps', () => {
+    // 24 ms of GPU per full frame, then a heavier shot (34 ms) just after the first tenth came off
+    const first = pipeline({ gpu: 24, secs: 30 }).changes[0]!
+    const at = Number.parseFloat(first) * 1000 + 300
+    const r = pipeline({ gpu: 24, load: (t) => (t < at ? 1 : 34 / 24), secs: 40 })
+    assert.ok(r.changes.every((c) => !c.includes('undone')), r.changes.join(', '))
+    assert.ok(r.scale <= 0.7 && r.fps >= 50, `${r.scale}, ${r.fps} fps (${r.changes})`)
   })
 
   test('a 30 Hz display with a light GPU keeps full resolution (its 33 ms frames are on budget)', () => {

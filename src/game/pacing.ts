@@ -173,8 +173,13 @@ export class RefreshMeter {
 export interface GovernorTuning {
   minScale: number
   step: number
-  /** Weight of each judged frame in the interval, work and GPU averages. */
+  /** Weight of each judged frame in the interval and work averages. */
   ema: number
+  /**
+   * The GPU time judged is the median over this many judged frames (the timer's readings spike now and then: an
+   * average moved by one could undo a step that worked).
+   */
+  gpuFrames: number
   /** Intervals longer than this are hitches (a stalled tab, a long task): not judged. */
   judgeMaxMs: number
   /** A GPU timer silent this long (blocked, a lost context) counts as no timer. */
@@ -191,23 +196,22 @@ export interface GovernorTuning {
   upHeldMs: number
   /**
    * GPU-bound: the main thread sat idle (frame interval minus this frame's work) for at least this share of the
-   * budget, and with a GPU timer its EMA reaches this share of the budget too (a starved GPU reads long when the
-   * CPU submits slowly, so the idle gap must agree). A GPU EMA at or under it fits the budget.
+   * budget, and with a GPU timer its time reaches this share of the budget too (a starved GPU reads long when the
+   * CPU submits slowly, so the idle gap must agree). GPU time at or under it fits the budget.
    */
   gpuShare: number
   /**
    * A step down is a probe, judged after probeMs and probeFrames judged frames: kept once the interval EMA has
    * improved by probeGain (or is no longer slow). Frames snap to whole refreshes, so a tenth may not show yet.
-   * With a GPU timer it steps on while each tenth still cuts the GPU EMA by gpuStepGain and the GPU does not fit
-   * yet; if the GPU fits and frames are no faster, the cadence is not the GPU's (cadenceNotGpu). Without a timer
-   * it steps on up to probeSteps tenths. A probe that bought nothing is all undone, and step-downs back off for
-   * backoffMs, doubling.
+   * With a GPU timer it steps on while the GPU does not fit (its time per tenth is no guide: the shots change the
+   * load as much as a tenth does); if the GPU fits and frames are no faster, the cadence is not the GPU's
+   * (cadenceNotGpu). Without a timer it steps on up to probeSteps tenths. A probe that bought nothing is all
+   * undone, and step-downs back off for backoffMs, doubling.
    */
   probeMs: number
   probeSteps: number
   probeFrames: number
   probeGain: number
-  gpuStepGain: number
   backoffMs: number
   backoffMaxMs: number
   /** Frames this soon after a scale change are not judged (the resize itself costs a frame). */
@@ -231,10 +235,11 @@ const tenth = (x: number): number => Math.round(x * 10) / 10
 
 interface Probe {
   at: number
-  /** Interval EMA before the first tenth, GPU EMA before the latest one, the scale before it all. */
+  /** Interval EMA before the first tenth, and the scale before it. */
   before: number
-  stepGpu: number
   origin: number
+  /** The GPU timer was reading when it began. */
+  timed: boolean
   steps: number
   frames: number
 }
@@ -257,7 +262,8 @@ export class ResolutionGovernor {
   private quietUntil = Number.NEGATIVE_INFINITY
   private emaI = Number.NaN
   private emaW = Number.NaN
-  private emaG = Number.NaN
+  /** GPU readings of the latest judged frames (each frame passes the timer's latest). */
+  private readonly gpuW: Window
   private gpuAt = Number.NEGATIVE_INFINITY
   private slowFor = 0
   private fastFor = 0
@@ -270,6 +276,12 @@ export class ResolutionGovernor {
     this.c = c
     this.upWait = c.upWaitMs
     this.backoff = c.backoffMs
+    this.gpuW = new Window(c.gpuFrames)
+  }
+
+  /** GPU time judged: the median of the latest readings. */
+  private get gpu(): number {
+    return percentile(this.gpuW.xs, 50)
   }
 
   /** Do not judge frames before `until`. */
@@ -285,7 +297,7 @@ export class ResolutionGovernor {
     this.emaI = ema(this.emaI, f.intervalMs)
     this.emaW = ema(this.emaW, f.workMs)
     if (Number.isFinite(f.gpuMs)) {
-      this.emaG = ema(this.emaG, f.gpuMs)
+      this.gpuW.push(f.gpuMs)
       this.gpuAt = f.t
     }
     const budget = f.budgetMs
@@ -301,11 +313,11 @@ export class ResolutionGovernor {
       }
       const down = Math.max(c.minScale, tenth(this.scale - c.step))
       let why = 'probe undone'
-      if (hasGpu && Number.isFinite(p.stepGpu)) {
+      if (hasGpu && p.timed) {
         // the GPU timer says how far there is to go
-        const fits = this.emaG <= budget * c.gpuShare
-        if (!fits && this.emaG <= p.stepGpu * (1 - c.gpuStepGain) && this.scale > c.minScale) {
-          const next: Probe = { ...p, at: f.t, stepGpu: this.emaG, steps: p.steps + 1, frames: 0 }
+        const fits = this.gpu <= budget * c.gpuShare
+        if (!fits && this.scale > c.minScale) {
+          const next: Probe = { ...p, at: f.t, steps: p.steps + 1, frames: 0 }
           return this.change(f.t, down, 'probe, gpu still over', () => {
             this.probe = next
           })
@@ -342,10 +354,10 @@ export class ResolutionGovernor {
       this.slowFor = 0
       if (f.t < this.backoffUntil) return this.scale
       const idle = this.emaI - this.emaW >= budget * c.gpuShare
-      const gpuBound = idle && (!hasGpu || this.emaG >= budget * c.gpuShare)
+      const gpuBound = idle && (!hasGpu || this.gpu >= budget * c.gpuShare)
       if (!gpuBound) return this.scale
       if (f.t - this.lastUpAt < c.upHeldMs) this.upWait = Math.min(c.upWaitMaxMs, this.upWait * 2)
-      const probe: Probe = { at: f.t, before: this.emaI, stepGpu: hasGpu ? this.emaG : Number.NaN, origin: this.scale, steps: 1, frames: 0 }
+      const probe: Probe = { at: f.t, before: this.emaI, origin: this.scale, timed: hasGpu, steps: 1, frames: 0 }
       return this.change(f.t, Math.max(c.minScale, tenth(this.scale - c.step)), hasGpu ? 'gpu-bound' : 'idle main thread', () => {
         this.probe = probe
       })
@@ -354,7 +366,7 @@ export class ResolutionGovernor {
       this.fastFor = 0
       const up = Math.min(1, tenth(this.scale + c.step))
       // with a timer, only step up if the bigger frame still fits the GPU budget
-      if (hasGpu && this.emaG * (up / this.scale) ** 2 > budget * c.gpuShare) return this.scale
+      if (hasGpu && this.gpu * (up / this.scale) ** 2 > budget * c.gpuShare) return this.scale
       this.lastUpAt = f.t
       return this.change(f.t, up, 'headroom', () => undefined)
     }

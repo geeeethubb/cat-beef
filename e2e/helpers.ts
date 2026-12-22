@@ -52,7 +52,7 @@ export interface RenderInfo {
   /** Shader programs three.js holds (all of them compile before the title, and again after a lost context). */
   programs: number
   /** WebGL context: a lost one pauses the game until it is restored and recompiled. */
-  gl: 'ok' | 'lost' | 'restoring'
+  gl: 'ok' | 'lost' | 'restoring' | 'gone'
   /** Frame pacing (src/game/pacing.ts): refresh estimate, the ~60 fps stride, late-input hold, loop counters. */
   pacing: { refreshMs: number; stride: number; budgetMs: number; gpuMs: number; holdMs: number; deliverySamples: number; catchUp: string | null; rafs: number; drawn: number }
 }

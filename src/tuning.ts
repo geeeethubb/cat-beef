@@ -243,16 +243,19 @@ export const render = {
    * Dynamic resolution (src/game/pacing.ts ResolutionGovernor): a tenth down only when the frame-interval EMA
    * (weight `ema` per judged frame; intervals over judgeMaxMs are hitches, not judged) is over budget x slow for
    * slowForMs AND the GPU is the bottleneck (the main thread idle, interval minus work, for gpuShare x budget, and
-   * the GPU timer EMA, where there is one, over gpuShare x budget too; a timer silent for gpuStaleMs is none). A
-   * step down must improve the interval by probeGain within probeMs / probeFrames or it steps on (with a timer,
-   * while each tenth cuts the GPU EMA by gpuStepGain and the GPU is still over gpuShare x budget; without one, up
-   * to probeSteps tenths), else it is undone and step-downs back off (backoffMs, doubling). Budget = the display's
-   * measured cadence, not a fixed 16.7 ms. Up again after upWaitMs at or under budget x fast (doubling when a step
-   * down follows a step up within upHeldMs).
+   * the GPU time, where there is a timer, over gpuShare x budget too: the median over gpuFrames judged frames, as
+   * its readings spike; a timer silent for gpuStaleMs is none). A step down must improve the interval by probeGain
+   * within probeMs / probeFrames or it steps on (with a timer, while the GPU is still over gpuShare x budget;
+   * without one, up to probeSteps tenths), else it is undone and step-downs back off (backoffMs, doubling). Budget = the display's measured cadence, not a fixed 16.7 ms. Up again after
+   * upWaitMs at or under budget x fast (doubling when a step down follows a step up within upHeldMs). On the
+   * desktop stand-in for a GPU-bound phone (a 2880 x 6240 canvas drawing every call three times), the timer read a
+   * median 23, 19, 15.5 and 11.5 ms at scales 1, 0.9, 0.8 and 0.7, with single readings up to 38 ms, and in two
+   * runs of four the next shot's load rose as much as a tenth took off (so a tenth is not judged by its GPU time).
    */
   governor: {
     step: 0.1,
     ema: 0.05,
+    gpuFrames: 45,
     judgeMaxMs: 250,
     gpuStaleMs: 2000,
     slow: 1.2,
@@ -266,7 +269,6 @@ export const render = {
     probeFrames: 45,
     probeSteps: 3,
     probeGain: 0.08,
-    gpuStepGain: 0.04,
     backoffMs: 20000,
     backoffMaxMs: 160000,
     settleMs: 300,
