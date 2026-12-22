@@ -22,6 +22,7 @@ import {
   percentile,
   FakeClock,
   Touch,
+  untilRematchOpen,
   type Ev,
   type LoggedEvent,
 } from './helpers.ts'
@@ -47,7 +48,8 @@ function rel(list: readonly LoggedEvent[], t0: number): Rel {
 }
 
 async function rematch(s: Session, end: Ev<'roundEnd'>): Promise<Ev<'roundStart'>> {
-  await s.clock.to(end.t + R.resultLockMs)
+  // Rematch opens once the result is up (the Rematch plate), never before roundEnd + resultLockMs.
+  await untilRematchOpen(s.page, s.clock, end, R.resultLockMs)
   const p = gamePoint(s.page, 0.5, 0.33)
   await s.touch.tap(p.x, p.y)
   await expect.poll(async () => only(await gameEvents(s.page, { since: end.t }), 'roundStart').length, { message: 'rematch tap', timeout: 10_000 }).toBe(1)
