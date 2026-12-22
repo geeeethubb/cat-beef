@@ -166,7 +166,7 @@ describe('syllable window', () => {
 
   test('the glides are wide enough to carry the contour over the recorded voice', () => {
     // the bank's syllables are held on their pitch, so the glide is the whole la-up / wu-down contour;
-    // these widths measured the right way on every beat of the lab chews (captures/audio/tools/contour.py)
+    // these widths measured the right way on every beat of three lab chews (YIN pitch, a line per beat)
     assert.ok(ARTIC.la.semis[1] - ARTIC.la.semis[0] >= 3)
     assert.ok(ARTIC.wu.semis[0] - ARTIC.wu.semis[1] >= 4)
   })

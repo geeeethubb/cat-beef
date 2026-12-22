@@ -31,8 +31,9 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   swipeWhoosh: [{ cue: 'catSpit', dt: 0, params: { who: 'cash', gainDb: -3 } }],
   // Mango's finisher: his own spit inside the big slap
   finisherSlap: [{ cue: 'catSpit', dt: 0, params: { who: 'mango', gainDb: -2 } }],
-  // the win: Mango's smug purr under the sting
-  winSting: [{ cue: 'catPurr', dt: 120, params: { who: 'mango' } }],
+  // the win: Mango's smug purr as the fanfare's chord fades (under the brass it was masked), heard
+  // over the result card
+  winSting: [{ cue: 'catPurr', dt: 1000, params: { who: 'mango' } }],
   // the tie: the alarm makes both cats jump
   carAlarm: [
     { cue: 'catStartle', dt: 70, params: { who: 'mango' } },

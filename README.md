@@ -46,7 +46,7 @@ Inspection pages while `npm run dev` runs:
 - `/lab/set.html`: the street set.
 - `/?capture=1&plan=attract&seed=7`: a seekable capture mode used by `tools/review-pack.mjs` (stills, concept comparisons and a recording with sound).
 
-How it is built: [docs/DESIGN.md](docs/DESIGN.md) (rules, input, timing) and [docs/CUES.md](docs/CUES.md) (sound). The 3D assets are made by headless Blender scripts in `assets-src/`, and every imported texture is listed with its source and licence in `assets-src/textures/PROVENANCE.md`.
+How it is built: [docs/DESIGN.md](docs/DESIGN.md) (rules, input, timing) and [docs/CUES.md](docs/CUES.md) (sound). The 3D assets are made by headless Blender scripts in `assets-src/`, and every imported texture is listed with its source and licence in `assets-src/textures/PROVENANCE.md`. The cats' voices are public-domain recordings of real cats: see [CREDITS.md](CREDITS.md).
 
 ## Concept art
 
