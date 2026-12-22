@@ -698,6 +698,10 @@ const defs = {
       const k = ramp(t, 250, 760, 'inOut')
       const f = ramp(t, 1050, 1330, 'out')
       const settle = Math.sin(Math.min(1, Math.max(0, (t - 760) / 260)) * Math.PI) * (1 - f)
+      // the beat before the sit: he draws himself up (chest back, chin up), which also keeps the muzzle clear of
+      // the victory lens's edge while he still faces where Cash was
+      const proud = ramp(t, 0, 200, 'out') * (1 - k)
+      p.off('chest', 0, 0.004 * proud, -0.024 * proud).rot('neck', -6 * proud).rot('head', -3 * proud)
       sit(p, SIT_DEG * k, 0)
       // slide forward over the front paws so the forelegs stand straight under the shoulders
       p.root.z += 0.05 * k
