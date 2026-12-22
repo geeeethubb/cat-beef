@@ -212,3 +212,142 @@ export const audio = {
     idle: { k: 0.3, capMs: 20 },
   },
 } as const
+
+/**
+ * Impact effects (src/render/fx): in-world comic punctuation on every contact (art 04, 05, 06). Each one is spawned
+ * from the director's audio cue for that contact at the cue's own sim time and animated in show time, so it slows
+ * with the KO slow-mo and plays the same live, in capture seeks, in the anim lab and in the instant replay.
+ * Screen sizes are a share of the frame width; world sizes in metres; times in show ms; colours sRGB.
+ */
+export const fx = {
+  /** Comic impact star at a slap's contact: a flipbook of 4 drawings, each held frameMs (about 2 frames at 60 fps). */
+  star: {
+    frameMs: 34,
+    /**
+     * Sprite width as a share of the frame width (the drawn burst fills about 87% of it). The second counter bursts
+     * bigger than the first (art 05's 2x COUNTER); the timeout swat is the biggest.
+     */
+    size: { counter1: 0.14, counter2: 0.17, struck: 0.155, swat: 0.175 },
+    /** Per drawing: the burst pops in, opens out, breaks up. */
+    scale: [0.9, 1, 1.07, 1.12],
+    opacity: [1, 1, 0.94, 0.78],
+    /** Per drawing, how far the burst has blown outward from the face (star widths). */
+    drift: [0, 0.05, 0.12, 0.2],
+    /**
+     * Placement: the star sits on the line from the struck face's eyes through the contact, tipped up the screen by
+     * upBias, as close to the contact as it can while its disc (coverK of the sprite) stays clear of all four eyes
+     * and most of both mouths (mouthK of its radius), at minAway..maxAway star widths out. Turning off that line
+     * costs turnCost per 90 degrees; when nothing clears, the star shrinks (up to 24%) before it gives up.
+     */
+    upBias: 0.6,
+    minAway: 0.12,
+    maxAway: 1.1,
+    turnCost: 0.5,
+    coverK: 0.92,
+    mouthK: 0.55,
+    /** Drawn this far toward the lens from the contact so the paw and cheek it bursts from never cut it (m). */
+    pullM: 0.12,
+    /** Random tilt per burst and the turn per drawing (degrees). */
+    tiltDeg: 18,
+    spinDeg: 7,
+  },
+  /** White flash on the struck cheek, two frames (none in reduced motion: no flashes over faces). */
+  flash: { ms: 32, size: 0.085, opacity: 0.8, pullM: 0.06 },
+  /**
+   * Faces stay readable: trails, sparks and dust fade out over both cats' eyes and mouths (radius eyeM / mouthM around
+   * each, feathered over featherM, all in metres at the face, plus the mark's own half width).
+   */
+  guard: { eyeM: 0.012, mouthM: 0.012, featherM: 0.012 },
+  /**
+   * BIG SLAP (art 06): a gold smear ribbon along Mango's paw path through the swing and the hit, built from the paw's
+   * recorded positions. It opens on the release (the windup voice stops) and closes followMs after the contact;
+   * each stretch fades lifeMs after the paw passed it and at most lenMs of path shows. Width follows paw speed between
+   * speedMs[0] and speedMs[1] (m/s), so the slow windup and the frozen hit pause leave no smear. A gold flash
+   * (flashSize of the frame width, flashMs) marks the hit.
+   */
+  smear: { halfWidthM: 0.026, lifeMs: 200, lenMs: 120, followMs: 90, speedMs: [2.5, 8], flashSize: 0.15, flashMs: 32 },
+  /**
+   * Gold sparks off the BIG SLAP contact (instanced sprites, ballistic with drag, seeded per hit): sprayed up and out
+   * of the struck cheek (outK along the head-to-cheek line, upK up, swingK along the swing) in a spreadDeg cone, some
+   * toward or away from the lens (depthK). Every 4th is a twinkle, every 4th a round speck, the rest streaks.
+   */
+  sparks: {
+    count: 18,
+    speedMs: [0.6, 1.8],
+    gravityMs2: 2.6,
+    drag: 2.4,
+    lifeMs: [260, 480],
+    sizeM: [0.006, 0.013],
+    streakMs: 22,
+    spreadDeg: 70,
+    outK: 0.8,
+    upK: 1,
+    swingK: 0.15,
+    depthK: 0.45,
+  },
+  /**
+   * Motion lines along a swiping paw (art 04): thin tapered strokes beside the path, each stretch fading lifeMs after
+   * the paw passed it, at most lenMs of path, only where the paw moves faster than speedMs. Cash: three white lines on
+   * his strike and on the swipe over the ducked Mango. Mango: two warm arcs on each counter slap (art 05's motion
+   * arc). Offsets are metres across the path, toward the top of the screen.
+   */
+  lines: {
+    cash: { offsetsM: [0.024, 0.046, -0.018], halfWidthM: [0.0034, 0.0026, 0.0022], lenMs: 70, lifeMs: 100, fadeMs: 80, speedMs: [3, 7] },
+    mango: { offsetsM: [0.02, 0.04], halfWidthM: [0.003, 0.0022], lenMs: 40, lifeMs: 80, fadeMs: 70, speedMs: [5, 12] },
+  },
+  /**
+   * Dust (normal blend) pulled pullM toward the lens so the hood, paws and box walls never bury it. Duck: puffs out
+   * from the outer sides of Mango's front paws on the hood and a few loose tufts of fur. Boxes: puffs out of both ends
+   * of the open box's rim (rimK of its height; rimM of its half width out from the middle) and from its bottom corners
+   * along the ground (baseM out, baseFwd of its half depth toward the lens, groundY high), each kept inside the frame
+   * (inFrame of its half width). Without the set's box the pile is taken to be around Cash (rimUpM above his hips,
+   * fallbackHalfM wide and deep).
+   */
+  dust: {
+    duck: { count: 6, fur: 3, sizeM: [0.05, 0.14], riseM: 0.05, driftM: 0.09, spreadM: 0.05, lifeMs: [380, 560], opacity: 0.75, pullM: 0.1 },
+    boxes: {
+      rim: 6,
+      base: 7,
+      sizeM: [0.09, 0.24],
+      riseM: 0.14,
+      driftM: 0.2,
+      rimK: 0.8,
+      rimM: [0.15, 0.6],
+      baseM: [0.35, 0.8],
+      baseFwd: [0.45, 0.7],
+      groundY: 0.03,
+      rimUpM: 0.1,
+      fallbackHalfM: [0.38, 0.32],
+      inFrame: 0.84,
+      lifeMs: [520, 800],
+      opacity: 0.8,
+      pullM: 0.3,
+    },
+  },
+  colors: {
+    /** Impact yellow (art 05), its pale highlight and the warm white core; the orange rim keeps it off a bright sky. */
+    impact: '#ffd21c',
+    impactHi: '#fff1a6',
+    core: '#fffbec',
+    impactRim: '#e8660c',
+    /** Cash's colour (the HUD's cyan) for the burst on Mango, so a glance tells who got hit. */
+    struck: '#38e4ff',
+    struckHi: '#d4fbff',
+    struckRim: '#0b6f96',
+    gold: '#ffbf1f',
+    goldHot: '#fff2c2',
+    /** Sparks cool from a hot gold through deep gold to an ember. */
+    sparkHot: '#ffe48f',
+    spark: '#ffb31a',
+    ember: '#ff7a12',
+    line: '#fff6e6',
+    arc: '#fff0b8',
+    dust: '#d2bfa2',
+    fur: '#f0a352',
+    boxDust: '#c9b595',
+  },
+  /** Reduced motion: smaller, shorter, fewer sparks and puffs, no flash over a face. */
+  reduced: { size: 0.78, life: 0.7, sparks: 0.4, dust: 0.5, lines: 0.75 },
+  /** Fixed pools (no allocation while playing) and the paw path history (samples; the quarter-speed capture steps 240 Hz). */
+  capacity: { effects: 16, sprites: 64, ribbons: 10, ribbonPoints: 24, history: 160 },
+} as const

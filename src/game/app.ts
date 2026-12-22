@@ -20,6 +20,7 @@ import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
 import { flow, rules, round as R, render as budget } from '../tuning.ts'
 import { poster } from '../boot/poster.ts'
+import { createImpactFx } from '../render/fx/index.ts'
 
 type Mode = 'title' | 'fight' | 'replay'
 
@@ -72,6 +73,8 @@ export async function startApp(): Promise<void> {
     set = null
   }
   boot.loaded()
+  // impact effects: in the scene before the precompile, so their programs and atlas are ready before the first hit
+  const fx = createImpactFx(stage, cast, { reducedMotion: () => settings.reducedMotion })
   await stage.precompile(true)
   boot.hideAfterRender(stage.scene, capture || settings.reducedMotion)
   const cam = new CameraRig(stage.camera, 'intro')
@@ -120,6 +123,8 @@ export async function startApp(): Promise<void> {
   const audioLog: AudioCall[] = []
   const audioPort: AudioPort = capture ? recordingPort(livePort, audioLog, () => (manual ? manualNow : clock())) : livePort
   const director = new Director(cast, cam, { audio: audioPort, hud, set, reducedMotion: settings.reducedMotion })
+  // every contact cue also queues its impact effect at the cue's sim time (calls reach the audio port unchanged)
+  director.audio = fx.port(director.audio)
 
   // ── clock (pause-excluded) ──────────────────────────────────────────────
   const origin = performance.now()
@@ -337,6 +342,7 @@ export async function startApp(): Promise<void> {
     audio.syncClock(rt)
     director.update(rt, aspect())
     showNow = director.show(rt)
+    fx.update(rt, director)
     simShown = rt
     noteSleeper()
   }
@@ -544,6 +550,7 @@ export async function startApp(): Promise<void> {
     audio.syncClock(now)
     director.update(now, aspect())
     showNow = director.show(now)
+    fx.update(now, director)
     simShown = now
     noteSleeper()
     if (mode === 'title' && attractOver(flowView(now))) startAttract(now)
@@ -650,6 +657,8 @@ export async function startApp(): Promise<void> {
         return btoa(bin)
       },
       state: () => round.state,
+      /** Impact effects (probes): live counts, draws, program count, stars' screen discs and both cats' eyes. */
+      fx: () => fx.stats(),
       catchUps: () => catchUps.slice(),
       /** Presentation flags the flow rules read (probes): result, sleeper, and the title demo on screen. */
       director: () => ({

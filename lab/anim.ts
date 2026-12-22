@@ -12,6 +12,7 @@ import { Round } from '../src/sim/round.ts'
 import { Bot, ATTRACT, CLEAN_KO, LOSS, TIE, SPAM, type Plan } from '../src/sim/bot.ts'
 import type { GameEvent } from '../src/sim/types.ts'
 import { addPlaceholderSet } from '../src/render/placeholder.ts'
+import { createImpactFx } from '../src/render/fx/index.ts'
 
 const q = new URLSearchParams(location.search)
 const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM }
@@ -33,6 +34,9 @@ const cast = await createCast(stage.scene, {
 })
 const cam = new CameraRig(stage.camera)
 const director = new Director(cast, cam, { set: setHandles })
+// impact effects (?rm=1: reduced motion): the lab plays no sound, so the decorated port only queues the effects
+const fx = createImpactFx(stage, cast, { reducedMotion: () => q.get('rm') === '1' })
+director.audio = fx.port(director.audio)
 
 // ── debug overlay ─────────────────────────────────────────────────────────
 const hud = document.getElementById('hud')!
@@ -85,6 +89,7 @@ function step(dt: number): void {
 let post: (() => void) | null = null
 function draw(): void {
   director.update(simNow, canvas.clientWidth / Math.max(1, canvas.clientHeight))
+  fx.update(simNow, director)
   if (post) post()
   stage.render()
   log.textContent = `${round.state.phase.padEnd(8)} t=${Math.round(simNow)}  x${speed}  seed ${seed}\n${recent.join('\n')}`
@@ -115,6 +120,7 @@ const lab = {
     while (simNow + h <= ms) {
       step(h)
       director.update(simNow, aspect)
+      fx.update(simNow, director)
     }
     if (ms > simNow) step(ms - simNow)
     draw()
@@ -137,6 +143,7 @@ const lab = {
   camera: stage.camera,
   director,
   cast,
+  fx,
   THREE,
 }
 Object.assign(window, { __lab: lab })
