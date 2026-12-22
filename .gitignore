@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.DS_Store
+.claude/settings.local.json
+playwright-report/
+test-results/
+*.mp4
+*.zip
+*.pem
+*.key
+*.blend*
+coverage/
