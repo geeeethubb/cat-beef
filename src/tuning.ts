@@ -1,8 +1,8 @@
 // Every tunable value lives here. Combat windows come from the shared resolver (combat.mjs)
 // and are re-exported, never duplicated. Presentation values are illustrative and safe to tune.
-import { rules } from '../combat.mjs'
+import { bapRules, rules } from '../combat.mjs'
 
-export { rules }
+export { bapRules, rules }
 
 /** Round controller timing (sim). */
 export const round = {
@@ -25,6 +25,34 @@ export const round = {
   sleeperChance: 0.34,
   /** Rush (Gold Rush) is a fish-market unlock: off for the deli encounter. */
   rushUnlocked: false,
+} as const
+
+/**
+ * The bap (GAME.md rule 1, hold to growl, release to bap): the gold zone and the bar come from combat.mjs bapRules
+ * (ms after the bar opens, at the hold's charge mark) and are re-exported here, never duplicated. The guard and the
+ * cheap shot are round timing (sim ms).
+ */
+export const bap = {
+  zoneStartMs: bapRules.zone,
+  zoneEndMs: bapRules.end,
+  barMs: bapRules.bar,
+  /**
+   * Cash's guard after a landed bap, and again after his cheap shot for a bap into it: his paw up, no chew, for an
+   * irregular length from its own seeded stream. He keeps it up while Mango's paw is cocked (a growl in progress).
+   */
+  guardMinMs: 900,
+  guardMaxMs: 1400,
+  /** When the guard drops he chews on: the rest of the interrupted chew, never less than this (a tell needs a chew). */
+  resumeMinMs: 600,
+  /** Cash's cheap shot lands this long after what earned it (a whiff, a blocked bap or a flinch). */
+  cheapShotMs: 220,
+  /** Beat after a cheap shot before Cash chews again. */
+  recoverCheapMs: 700,
+  /**
+   * A swipe this soon after a chew starts is not read as a flinch: a flick begun in the recovery that crosses its
+   * 32 px just after Cash starts chewing again is not a dodge attempt at this chew.
+   */
+  flinchGraceMs: 120,
 } as const
 
 /** Game flow in the browser driver (src/game/app.ts): result gating, instant replay. */

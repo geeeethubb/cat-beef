@@ -1,8 +1,8 @@
 // Contracts between the pure simulation, the browser driver, the director, HUD and audio.
 // All times are ms on the pause-excluded sim timeline.
-import type { ExchangeInput, ExchangeResult } from '../../combat.mjs'
+import type { BapInput, BapResult, ExchangeInput, ExchangeResult } from '../../combat.mjs'
 
-export type { ExchangeInput, ExchangeResult }
+export type { BapInput, BapResult, ExchangeInput, ExchangeResult }
 
 /** Semantic input produced by the gesture recognizer. `g` identifies the gesture (one press = one gesture). */
 export type Input =
@@ -13,7 +13,11 @@ export type Input =
   /** The gesture was cancelled (pointercancel, lost capture, pause). */
   | { kind: 'cancel'; t: number; g: number }
 
-export type Phase = 'idle' | 'intro' | 'chew' | 'tell' | 'counter' | 'finisher' | 'recover' | 'over'
+/**
+ * guard: Cash's paw is up after a landed bap (no chew; a bap released now lands on it). punish: his cheap shot is
+ * on its way (after a whiff, a blocked bap or a flinch).
+ */
+export type Phase = 'idle' | 'intro' | 'chew' | 'guard' | 'tell' | 'counter' | 'finisher' | 'punish' | 'recover' | 'over'
 
 export type Outcome = 'win' | 'loss' | 'tie'
 
@@ -22,22 +26,52 @@ export interface Nerve {
   cash: number
 }
 
+/** What a bap came to: on Cash's cheek, on his raised paw, or at nothing (out of the zone or held too long). */
+export type BapOutcome = 'hit' | 'blocked' | 'whiff'
+
+/** What earned Cash's cheap shot. */
+export type CheapCause = 'whiff' | 'blocked' | 'flinch'
+
 export type GameEvent =
   | { type: 'roundStart'; t: number; seed: number; introMs: number }
   | { type: 'chewStart'; t: number; ex: number; durationMs: number }
-  /** A hold became an active growl (holding while Cash chews). */
+  /**
+   * Cash drops his guard and chews on: the rest of the chew a landed bap interrupted (the same exchange). The tell
+   * comes at t + durationMs.
+   */
+  | { type: 'chewResume'; t: number; ex: number; durationMs: number }
+  /** A hold became an active growl (holding while Cash chews or guards). */
   | { type: 'growlStart'; t: number }
-  | { type: 'growlStop'; t: number; reason: 'release' | 'cancel' | 'tell' }
+  /** reason bap: the growl ended in a bap (the release, or held until the bar ran out). */
+  | { type: 'growlStop'; t: number; reason: 'release' | 'cancel' | 'tell' | 'bap' }
   | { type: 'charged'; t: number }
+  /**
+   * The growl reached the charge mark: the RELEASE TO BAP bar opens and its marker starts across it (times in ms
+   * after t). Let go before zoneStartMs to keep only the charge, inside [zoneStartMs, zoneEndMs] to bap; at barMs
+   * the bap fires on its own and whiffs.
+   */
+  | { type: 'barOpen'; t: number; zoneStartMs: number; zoneEndMs: number; barMs: number }
+  /**
+   * The bap goes, decided by bap() from combat.mjs: at the release, or at the bar's end (`release` NaN). A hit takes
+   * Cash's nerve now and raises his guard; a whiff or a block earns the cheap shot that follows.
+   */
+  | { type: 'bap'; t: number; outcome: BapOutcome; release: number; input: BapInput; result: BapResult; nerve: Nerve }
+  /**
+   * Cash's paw comes up after a landed bap, and again after his cheap shot for a bap into it. He drops it when he
+   * chews again (guardDown, then chewResume, or chewStart for a fresh chew).
+   */
+  | { type: 'guardUp'; t: number; ms: number }
+  | { type: 'guardDown'; t: number }
   | { type: 'tellStart'; t: number; ex: number }
-  /** A swipe outside the tell window (ignored mechanically). */
+  /** A swipe outside the tell window (ignored by the rules unless it is a flinch). */
   | { type: 'preSwipe'; t: number }
   /**
-   * Cash read a flinch: a pre-swipe stamped inside the chew. Nothing resolves and no nerve changes,
-   * but he keeps chewing; the tell moves to `t + loopMs`, a fresh irregular chew loop after the
-   * flinch. Emitted right after that preSwipe, at the same `t`.
+   * Cash read a flinch: a swipe inside the chew before the tell (after the chew's first flinchGraceMs). His cheap
+   * shot follows. Emitted right after that preSwipe, at the same `t`.
    */
-  | { type: 'chewExtend'; t: number; ex: number; loopMs: number }
+  | { type: 'flinch'; t: number; ex: number }
+  /** Cash's cheap shot lands: Mango loses one nerve. No tell, no dodge. */
+  | { type: 'cheapShot'; t: number; cause: CheapCause; nerve: Nerve }
   | { type: 'dodge'; t: number; dodgeMs: number }
   /** Mango loses one nerve. `late` is true when he swiped after the window. */
   | { type: 'struck'; t: number; late: boolean; nerve: Nerve }
@@ -73,16 +107,18 @@ export interface RoundState {
   readonly phaseStart: number
   /** Latest time the controller has advanced to. */
   readonly now: number
-  /** Exchange index, starting at 0. */
+  /** Exchange index, starting at 0. Every chew opens one (a bap ends its exchange early). */
   readonly ex: number
   readonly nerve: Readonly<Nerve>
   /** Charge banked (carried) right now. */
   readonly charged: boolean
-  /** Growl accumulated in the current chew by the current hold (ms). */
+  /** Growl accumulated by the current hold in this chew or guard (ms). */
   readonly growlMs: number
   /** A press is currently held. */
   readonly holding: boolean
-  /** Planned chew length of the current exchange (ms), valid in `chew`. A flinch can only lengthen it. */
+  /** When the RELEASE TO BAP bar opened for the current hold, NaN while it is closed. */
+  readonly barOpenT: number
+  /** Planned chew length of the current exchange (ms), valid in `chew`. */
   readonly chewMs: number
   /** Sim time the round clock started (first chew), or NaN before. */
   readonly clockStart: number

@@ -1,15 +1,17 @@
 // Round controller: the pure, deterministic rules core of one duel (docs/DESIGN.md §3).
 //
 // Every outcome (dodge success, counter hits, finisher success, charge carry, the finisher offer)
-// is decided by exchange() from combat.mjs. This file only sequences phases, measures
-// phase-relative times, closes windows by deadline (never by frame) and ends the round on zero
-// nerve, so no finisher window opens once the counter alone has emptied Cash's nerve:
+// is decided by exchange() from combat.mjs, and every bap (landed, blocked, whiffed) by bap(). This
+// file only sequences phases, measures phase-relative times, closes windows by deadline (never by
+// frame) and ends the round on zero nerve, so no finisher window opens once the counter alone has
+// emptied Cash's nerve:
 //
 // * Each input is processed at its own timestamp. input() first runs every deadline before it.
 // * advanceTo(t) runs every deadline up to and including t, in time order, however far t is.
-// * Equal timestamps: the timeout, then a growl reaching the charge, then a phase start, then
-//   inputs, then window closes. Windows are closed intervals: an input stamped exactly at a
-//   close time (deadline + graceMs) is still inside, so its outcome is the true-time evaluation.
+// * Equal timestamps: the timeout, then a growl reaching the charge mark (the bar opens), then a
+//   phase start, then inputs, then window closes (the bar's end among them). Windows are closed
+//   intervals: an input stamped exactly at a close time (deadline + graceMs) is still inside, so its
+//   outcome is the true-time evaluation.
 // * An input stamped before the current phase start (delivered late across a transition) is
 //   handled in the current phase: a swipe stamped before tellStart is a pre-swipe, presses,
 //   releases and cancels are clamped to the phase start. A late press still holds (and in a
@@ -17,19 +19,23 @@
 //   must not precede the dodge or the window opening. Nothing already emitted is rewritten.
 // * Malformed input is ignored: non-finite timestamps (input, start, advanceTo) and swipes whose
 //   distance is not a finite number (exchange() would read a NaN distance as a full dodge).
-// * Cash reads the flinch (DESIGN §3.2): a pre-swipe stamped inside the chew resolves nothing and
-//   costs no nerve, but the tell only comes once Mango has held still for a fresh irregular chew
-//   loop (chewMinMs-chewMaxMs, its own seeded stream) since that flinch. A blind masher never gets a
-//   tell; an honest early flick only delays it. Nothing already emitted is rewritten: a pre-swipe
-//   delivered after the tell started stays an ignored pre-swipe.
-import { exchange } from '../../combat.mjs'
-import { round as tuning, rules } from '../tuning.ts'
+// * Hold to growl, release to bap (GAME.md rule 1): a hold growls while Cash chews or guards. At
+//   the charge mark the charge banks and the RELEASE TO BAP bar opens. Let go before its gold zone
+//   and only the charge stays; in the zone, the bap lands (or hits his raised paw if he guards); after
+//   it, or held to the bar's end, it whiffs. A landed bap ends the exchange: Cash raises his guard for
+//   an irregular guardMs, then chews a fresh loop. A whiff or a block ends it with his cheap shot.
+// * Cash reads the flinch (DESIGN §3.2): a swipe stamped inside the chew, before the tell, earns his
+//   cheap shot (the exchange ends; a fresh chew follows the recovery). A blind masher is punished
+//   for every flick. Not read: a swipe in the chew's first flinchGraceMs, one delivered after the tell
+//   started, or one in the tell's grace (a late strike), the counter or the recovery.
+import { bap, exchange } from '../../combat.mjs'
+import { bap as bapTuning, round as tuning, rules } from '../tuning.ts'
 import { Rng } from './rng.ts'
-import type { ExchangeInput, ExchangeResult, GameEvent, Input, Nerve, Outcome, Phase, RoundState } from './types.ts'
+import type { BapInput, BapOutcome, CheapCause, ExchangeInput, ExchangeResult, GameEvent, Input, Nerve, Outcome, Phase, RoundState } from './types.ts'
 
 const CHEW_SALT = 0x63686577 // "chew"
 const SLEEPER_SALT = 0x736c6570 // "slep"
-const FLINCH_SALT = 0x666c6e63 // "flnc"
+const GUARD_SALT = 0x67617264 // "gard"
 
 export interface RoundOptions {
   seed: number
@@ -44,7 +50,7 @@ export interface RoundOptions {
 /**
  * The planned chew lengths a seed produces, in order: chew k of a round with this seed is always
  * planned to last chewDurations(seed, k + 1)[k] ms, whatever the inputs (the stream is consumed once
- * per chew). Only a flinch (a pre-swipe in the chew) lengthens a chew, from its own stream.
+ * per chew, including the fresh chews after a guard or a cheap shot).
  */
 export function chewDurations(seed: number, count: number): number[] {
   const rng = new Rng(seed).fork(CHEW_SALT)
@@ -58,9 +64,12 @@ const clamp0 = (n: number): number => (n > 0 ? n : 0)
 /** Whether a growl of this length banks a charge, as exchange() decides. */
 const banks = (growl: number): boolean => exchange({ growl }).charged
 
+/** Phases in which a hold growls (and can open the bar). */
+const growlPhase = (p: Phase): boolean => p === 'chew' || p === 'guard'
+
 interface Deadline {
   readonly t: number
-  readonly kind: 'timeout' | 'charge' | 'phase'
+  readonly kind: 'timeout' | 'bar' | 'barEnd' | 'phase'
   /** Window close: inputs stamped at exactly `t` are processed before it. */
   readonly close: boolean
 }
@@ -73,8 +82,8 @@ export class Round {
 
   private readonly chewRng: Rng
   private readonly sleeperRng: Rng
-  /** Fresh chew loops after flinches: its own stream, so planned chew lengths never depend on inputs. */
-  private readonly flinchRng: Rng
+  /** Guard lengths after landed baps: its own stream, so chew lengths never depend on baps. */
+  private readonly guardRng: Rng
   private queue: GameEvent[] = []
 
   private phase: Phase = 'idle'
@@ -83,12 +92,16 @@ export class Round {
   private ex = 0
   private nerve: Nerve = { mango: tuning.nerve, cash: tuning.nerve }
   private charged = false
-  private hold: { g: number; t: number } | null = null
-  /** Start of the active growl (overlap of the current hold with this chew), NaN when not growling. */
+  /** The held press. `spent`: its bap already fired (held to the bar's end), so it never growls again. */
+  private hold: { g: number; t: number; spent: boolean } | null = null
+  /** Start of the active growl (overlap of the current hold with chew or guard), NaN when not growling. */
   private growlStart = Number.NaN
-  private chargeChecked = false
+  /** When the RELEASE TO BAP bar opened for this growl (its charge mark), NaN while closed. */
+  private barT = Number.NaN
+  private barChecked = false
   private chewMs = 0
   private chewEnd = Number.NaN
+  private guardEnd = Number.NaN
   private clockStart = Number.NaN
   private timeUp = false
   private recoverMs = 0
@@ -97,6 +110,11 @@ export class Round {
   private sleeper = false
   private rematchSent = false
   private lastSwipeG = Number.NaN
+  /** The rest of the chew a landed bap interrupted: it resumes when the guard drops (NaN: a fresh chew follows). */
+  private resumeMs = Number.NaN
+  /** The cheap shot on its way (phase punish): when it lands and what earned it. */
+  private punishT = Number.NaN
+  private punishCause: CheapCause = 'flinch'
 
   // The current exchange.
   private carried = false
@@ -122,7 +140,7 @@ export class Round {
     const root = new Rng(seed)
     this.chewRng = root.fork(CHEW_SALT)
     this.sleeperRng = root.fork(SLEEPER_SALT)
-    this.flinchRng = root.fork(FLINCH_SALT)
+    this.guardRng = root.fork(GUARD_SALT)
   }
 
   /** Tap to start: opens the intro at t. Ignored unless idle. */
@@ -167,7 +185,7 @@ export class Round {
     this.advance(t, true)
   }
 
-  /** Time of the next scheduled transition (window close, phase change, charge or timeout), NaN if none. */
+  /** Time of the next scheduled transition (window close, phase change, bar, charge or timeout), NaN if none. */
   peekDeadline(): number {
     const d = this.nextDeadline()
     return d ? d.t : Number.NaN
@@ -186,6 +204,7 @@ export class Round {
   get state(): RoundState {
     const now = this.now
     const clockEnd = this.phase === 'over' ? this.endT : now
+    const growlEnd = this.phase === 'chew' ? Math.min(now, this.chewEnd) : now
     return {
       phase: this.phase,
       phaseStart: this.phaseStart,
@@ -193,8 +212,9 @@ export class Round {
       ex: this.ex,
       nerve: { ...this.nerve },
       charged: this.charged,
-      growlMs: this.growling ? clamp0(Math.min(now, this.chewEnd) - this.growlStart) : 0,
+      growlMs: this.growling ? clamp0(growlEnd - this.growlStart) : 0,
       holding: this.hold !== null,
+      barOpenT: this.barT,
       chewMs: this.chewMs,
       clockStart: this.clockStart,
       timeLeftMs: Number.isNaN(this.clockStart) ? tuning.durationMs : clamp0(this.clockStart + tuning.durationMs - clockEnd),
@@ -224,20 +244,19 @@ export class Round {
     if (target > this.now) this.now = target
   }
 
-  /** The earliest pending deadline; ties go to the timeout, then the charge, then the phase. */
+  /** The earliest pending deadline; ties go to the timeout, then the bar opening, then the phase, then the bar's end. */
   private nextDeadline(): Deadline | null {
     const p = this.phase
     if (p === 'idle' || p === 'over') return null
     let best: Deadline | null = null
-    if (!this.timeUp && !Number.isNaN(this.clockStart)) {
-      best = { t: this.clockStart + tuning.durationMs, kind: 'timeout', close: false }
+    const take = (d: Deadline): void => {
+      if (!best || d.t < best.t) best = d
     }
-    if (p === 'chew' && this.growling && !this.charged && !this.chargeChecked) {
-      const t = this.growlStart + rules.charge
-      if (!best || t < best.t) best = { t, kind: 'charge', close: false }
-    }
+    if (!this.timeUp && !Number.isNaN(this.clockStart)) take({ t: this.clockStart + tuning.durationMs, kind: 'timeout', close: false })
+    if (growlPhase(p) && this.growling && Number.isNaN(this.barT) && !this.barChecked) take({ t: this.growlStart + rules.charge, kind: 'bar', close: false })
     const ph = this.phaseDeadline()
-    if (ph && (!best || ph.t < best.t)) best = ph
+    if (ph) take(ph)
+    if (growlPhase(p) && !Number.isNaN(this.barT)) take({ t: this.barT + bapTuning.barMs, kind: 'barEnd', close: true })
     return best
   }
 
@@ -248,12 +267,17 @@ export class Round {
         return { t: this.phaseStart + this.introMs, kind: 'phase', close: false }
       case 'chew':
         return { t: this.chewEnd, kind: 'phase', close: false }
+      case 'guard':
+        // he keeps his paw up while Mango's is cocked (a growl in progress): it drops once the growl ends
+        return this.growling ? null : { t: this.guardEnd, kind: 'phase', close: false }
       case 'tell':
         return { t: this.tellStart + rules.dodge + grace, kind: 'phase', close: true }
       case 'counter':
         return { t: this.dodgeT + rules.counter + grace, kind: 'phase', close: true }
       case 'finisher':
         return { t: this.openT + rules.open + grace, kind: 'phase', close: true }
+      case 'punish':
+        return { t: this.punishT, kind: 'phase', close: false }
       case 'recover':
         return { t: this.phaseStart + this.recoverMs, kind: 'phase', close: false }
       default:
@@ -263,11 +287,15 @@ export class Round {
 
   private fire(d: Deadline): void {
     if (d.kind === 'timeout') return this.onTimeout(d.t)
-    if (d.kind === 'charge') return this.onCharge(d.t)
+    if (d.kind === 'bar') return this.onBar(d.t)
+    if (d.kind === 'barEnd') return this.resolveBap(d.t, Number.NaN)
     switch (this.phase) {
       case 'intro':
       case 'recover':
         return this.startChew(d.t)
+      case 'guard':
+        this.emit({ type: 'guardDown', t: d.t })
+        return Number.isNaN(this.resumeMs) ? this.startChew(d.t) : this.resumeChew(d.t)
       case 'chew':
         return this.startTell(d.t)
       case 'tell':
@@ -276,6 +304,8 @@ export class Round {
         return this.endCounter(d.t)
       case 'finisher':
         return this.expireFinisher(d.t)
+      case 'punish':
+        return this.cheapShot(d.t)
       default:
         return
     }
@@ -307,12 +337,34 @@ export class Round {
     this.openT = Number.NaN
     this.pressT = Number.NaN
     this.pressG = Number.NaN
+    this.resumeMs = Number.NaN
     this.chewMs = this.chewRng.int(tuning.chewMinMs, tuning.chewMaxMs)
     this.chewEnd = t + this.chewMs
+    const wasGrowling = this.growling
     this.enter('chew', t)
     this.emit({ type: 'chewStart', t, ex: this.ex, durationMs: this.chewMs })
-    // A hold that started during intro/recover growls from chew start.
-    if (this.hold) this.startGrowl(t)
+    // A hold that started during intro/recover/punish growls from chew start; one carried from the guard
+    // growls on (the guard dropping changes nothing for it).
+    if (this.hold && !this.hold.spent && !wasGrowling) this.startGrowl(t)
+  }
+
+  /**
+   * The guard drops and Cash chews on: the rest of the chew the landed bap interrupted, in the same exchange. Its
+   * record starts again from here (the nerve, the charge carried in, the growl), since the bap and any cheap shot
+   * already moved the nerve.
+   */
+  private resumeChew(t: number): void {
+    const ms = this.resumeMs
+    this.resumeMs = Number.NaN
+    this.carried = this.charged
+    this.exStart = { ...this.nerve }
+    this.growlBest = 0
+    this.chewMs = ms
+    this.chewEnd = t + ms
+    const wasGrowling = this.growling
+    this.enter('chew', t)
+    this.emit({ type: 'chewResume', t, ex: this.ex, durationMs: ms })
+    if (this.hold && !this.hold.spent && !wasGrowling) this.startGrowl(t)
   }
 
   private startTell(t: number): void {
@@ -324,13 +376,16 @@ export class Round {
 
   private startGrowl(t: number): void {
     this.growlStart = t
-    this.chargeChecked = false
+    this.barT = Number.NaN
+    this.barChecked = false
     this.emit({ type: 'growlStart', t })
   }
 
-  private stopGrowl(t: number, reason: 'release' | 'cancel' | 'tell'): void {
+  private stopGrowl(t: number, reason: 'release' | 'cancel' | 'tell' | 'bap'): void {
     const growl = t - this.growlStart
     this.growlStart = Number.NaN
+    this.barT = Number.NaN
+    if (this.phase === 'guard' && t > this.guardEnd) this.guardEnd = t
     // A cancel discards the partial growl. A charge that already banked stays banked.
     if (reason !== 'cancel') {
       this.growlBest = Math.max(this.growlBest, growl)
@@ -340,19 +395,74 @@ export class Round {
   }
 
   /**
-   * This deadline is the growl's 400 ms mark itself. Re-deriving the hold as t − growlStart is not
-   * safe: on the fractional driver clock growlStart + 400 can round down (just below a power of
-   * two), giving 399.99999999999994. So exchange() is asked about the mark, not the difference.
+   * The growl's charge mark (this deadline is the mark itself: re-deriving the hold as t − growlStart is
+   * not safe on the fractional driver clock, where growlStart + 400 can round down to 399.99999999999994,
+   * so exchange() is asked about the mark, not the difference). The charge banks and the bar opens.
    */
-  private onCharge(t: number): void {
-    this.chargeChecked = true
+  private onBar(t: number): void {
+    this.barChecked = true
     if (!this.charged && banks(rules.charge)) this.bank(t, rules.charge)
+    this.barT = t
+    this.emit({ type: 'barOpen', t, zoneStartMs: bapTuning.zoneStartMs, zoneEndMs: bapTuning.zoneEndMs, barMs: bapTuning.barMs })
   }
 
   private bank(t: number, growl: number): void {
     this.charged = true
     this.growlBest = Math.max(this.growlBest, growl)
     this.emit({ type: 'charged', t })
+  }
+
+  /**
+   * The bap goes at t: a release `release` ms after the bar opened, or (NaN) held to the bar's end. bap()
+   * decides. Landed: Cash's nerve now, his guard goes up (or the round ends on zero). Blocked or whiffed: his
+   * cheap shot is on its way (punish), so Mango's nerve drops when it lands.
+   */
+  private resolveBap(t: number, release: number): void {
+    const guard = this.phase === 'guard'
+    const input: BapInput = Number.isFinite(release) ? { charged: this.charged, release, guard } : { charged: this.charged, guard }
+    const result = bap(input)
+    this.stopGrowl(t, 'bap')
+    if (this.hold && !Number.isFinite(release)) this.hold.spent = true
+    this.charged = result.charged
+    this.nerve = { ...this.nerve, cash: clamp0(this.nerve.cash - result.dealt) }
+    // Any bap into the raised paw is a block (the guard is the lesson); out of the zone otherwise, a whiff.
+    const outcome: BapOutcome = result.landed ? 'hit' : guard ? 'blocked' : 'whiff'
+    this.emit({ type: 'bap', t, outcome, release, input, result: { ...result }, nerve: { ...this.nerve } })
+    if (result.landed) {
+      if (this.nerve.cash <= 0) return this.endRound(t, 'ko')
+      // landed baps only happen in a chew: the rest of it waits behind the guard
+      this.resumeMs = Math.max(this.chewEnd - t, bapTuning.resumeMinMs)
+      return this.raiseGuard(t)
+    }
+    this.punish(t, outcome === 'blocked' ? 'blocked' : 'whiff')
+  }
+
+  /** Cash's paw comes up for an irregular guardMs (its own seeded stream). */
+  private raiseGuard(t: number): void {
+    const ms = this.guardRng.int(bapTuning.guardMinMs, bapTuning.guardMaxMs)
+    this.guardEnd = t + ms
+    this.enter('guard', t)
+    this.emit({ type: 'guardUp', t, ms })
+  }
+
+  /** Cash's cheap shot is on its way: it lands cheapShotMs after t (no tell, no dodge). */
+  private punish(t: number, cause: CheapCause): void {
+    this.punishT = t + bapTuning.cheapShotMs
+    this.punishCause = cause
+    this.enter('punish', t)
+  }
+
+  private cheapShot(t: number): void {
+    this.nerve = { ...this.nerve, mango: clamp0(this.nerve.mango - 1) }
+    this.emit({ type: 'cheapShot', t, cause: this.punishCause, nerve: { ...this.nerve } })
+    if (this.nerve.mango <= 0) this.endRound(t, 'ko')
+    else if (this.timeUp) this.endRound(t, 'timeout')
+    else if (this.punishCause === 'blocked') this.raiseGuard(t)
+    else {
+      this.resumeMs = Number.NaN
+      this.recoverMs = bapTuning.recoverCheapMs
+      this.enter('recover', t)
+    }
   }
 
   /** Mango is hit: no swipe by the close, or a swipe exchange() rejects (late or short). */
@@ -424,16 +534,21 @@ export class Round {
     }
   }
 
-  /** Clock out: ends now in chew/recover/intro; in tell/counter/finisher the exchange finishes first. */
+  /**
+   * Clock out: ends now in chew/guard/recover/intro; in tell/counter/finisher the exchange finishes first,
+   * and a cheap shot on its way still lands.
+   */
   private onTimeout(t: number): void {
     this.timeUp = true
     this.emit({ type: 'timeUp', t })
-    if (this.phase === 'chew' || this.phase === 'recover' || this.phase === 'intro') this.endRound(t, 'timeout')
+    const p = this.phase
+    if (p === 'chew' || p === 'guard' || p === 'recover' || p === 'intro') this.endRound(t, 'timeout')
   }
 
   private endRound(t: number, reason: 'ko' | 'timeout'): void {
     if (this.growling) {
       this.growlStart = Number.NaN
+      this.barT = Number.NaN
       this.emit({ type: 'growlStop', t, reason: 'cancel' })
     }
     const { mango, cash } = this.nerve
@@ -467,10 +582,11 @@ export class Round {
       // A new press while another is held means its release was lost: end that hold first.
       this.onRelease(this.hold.g, t)
     }
-    this.hold = { g, t }
+    this.hold = { g, t, spent: false }
     switch (this.phase) {
       case 'chew':
-        // Growl is the overlap of the hold with the chew, so a late press growls from chew start.
+      case 'guard':
+        // Growl is the overlap of the hold with the chew (or guard), so a late press growls from its start.
         this.startGrowl(t)
         break
       case 'counter':
@@ -497,15 +613,19 @@ export class Round {
     if (!hold || hold.g !== g) return
     const t = Math.max(te, hold.t)
     this.hold = null
-    if (this.growling) this.stopGrowl(t, 'release')
-    else if (this.phase === 'finisher' && g === this.pressG) {
+    if (this.growling) {
+      // Before the bar opens, or before its gold zone: only the growl (and any charge it banked).
+      const rel = t - this.barT
+      if (!Number.isNaN(this.barT) && rel >= bapTuning.zoneStartMs) this.resolveBap(t, rel)
+      else this.stopGrowl(t, 'release')
+    } else if (this.phase === 'finisher' && g === this.pressG) {
       const base = this.baseInput()
       const input: ExchangeInput = { ...base, press: this.pressT - this.openT, release: t - this.openT }
       this.resolveFinisher(t, base, input, t - this.pressT)
     }
   }
 
-  /** Cancel (pointercancel, lost capture, pause, blur): the hold and any finisher press are discarded. */
+  /** Cancel (pointercancel, lost capture, pause, blur): the hold, any open bar and any finisher press are discarded. */
   private onCancel(g: number, te: number): void {
     const hold = this.hold
     if (!hold || hold.g !== g) return
@@ -524,8 +644,8 @@ export class Round {
     this.lastSwipeG = g
     if (this.phase !== 'tell' || t < this.tellStart) {
       this.emit({ type: 'preSwipe', t: te })
-      // Stamped inside the chew (not delivered late across its start): Cash reads the flinch.
-      if (this.phase === 'chew' && t >= this.phaseStart) this.readFlinch(t)
+      // Stamped inside the chew (not delivered late across its start), past its first flinchGraceMs: a flinch.
+      if (this.phase === 'chew' && t >= this.phaseStart + bapTuning.flinchGraceMs) this.flinch(t)
       return
     }
     // Evaluated with the true timestamp: a swipe inside the grace fails as late.
@@ -540,17 +660,11 @@ export class Round {
     }
   }
 
-  /**
-   * Cash reads a flinch at `t` (in the chew): he keeps chewing until Mango has held still for a fresh
-   * irregular chew loop. The tell moves to t + loop when that is later than it was; it never comes
-   * sooner. One draw per flinch from the flinch stream, so replays of the same inputs agree.
-   */
-  private readFlinch(t: number): void {
-    const loopMs = this.flinchRng.int(tuning.chewMinMs, tuning.chewMaxMs)
-    if (!(t + loopMs > this.chewEnd)) return
-    this.chewEnd = t + loopMs
-    this.chewMs = this.chewEnd - this.phaseStart
-    this.emit({ type: 'chewExtend', t, ex: this.ex, loopMs })
+  /** Cash reads a flinch at `t` (in the chew): any growl stops, and his cheap shot follows. */
+  private flinch(t: number): void {
+    this.emit({ type: 'flinch', t, ex: this.ex })
+    if (this.growling) this.stopGrowl(t, 'cancel')
+    this.punish(t, 'flinch')
   }
 
   /** A new press in the counter window. Never the swipe gesture's own press or release. */

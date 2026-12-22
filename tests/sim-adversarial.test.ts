@@ -9,7 +9,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { exchange } from '../combat.mjs'
-import { rules, round as tuning } from '../src/tuning.ts'
+import { bap as bapTuning, rules, round as tuning } from '../src/tuning.ts'
 import { Round, chewDurations } from '../src/sim/round.ts'
 import { GestureRecognizer } from '../src/sim/gestures.ts'
 import { Rng } from '../src/sim/rng.ts'
@@ -93,9 +93,11 @@ function align(pick: (tell: number, tOut: number) => number | null, charged: boo
 /**
  * An event-aware adversarial player. It aims inputs at exact window edges, the charge mark, the
  * buzzer and the rematch lock. It fires same-ms bursts (release + press, swipe + press, duplicate
- * presses), cancels mid-hold, holds across phases and presses again while holding, and flinches
- * before the tell (then mostly re-aims at the tell Cash moved). Every input is stamped at least
- * 1 ms after the event it reacts to, so playOut() never delivers anything late.
+ * presses), cancels mid-hold, holds across phases and presses again while holding, flinches before
+ * the tell (and flicks in the chew's first flinchGraceMs), holds to the bar's gold zone edges, into
+ * Cash's guard and through its end, and re-aims at the tell when the chew resumes after a guard.
+ * Every input is stamped at least 1 ms after the event it reacts to, so playOut() never delivers
+ * anything late.
  */
 class Adversary implements Player {
   /** timeLeftMs seen at every step. */
@@ -106,9 +108,6 @@ class Adversary implements Player {
   private tOut = Number.NaN
   /** This chew's growl hold, if any (a swipe while it is held belongs to it). */
   private growl: { g: number; until: number } | null = null
-  /** The tell announced at chewStart, and whether a flinch is queued before it. */
-  private plannedTell = Number.NaN
-  private flinched = false
 
   constructor(seed: number) {
     this.rng = new Rng(seed)
@@ -166,29 +165,36 @@ class Adversary implements Player {
     }
   }
 
+  /** A hold length aimed at the charge mark or at an edge of the bar's gold zone and end, or a random one. */
+  private holdMs(): number {
+    const r = this.rng
+    const c = rules.charge
+    const edges = [c - 1, c, c + 1, 450, c + bapTuning.zoneStartMs - 1, c + bapTuning.zoneStartMs, c + bapTuning.zoneEndMs, c + bapTuning.zoneEndMs + 1]
+    return this.one([...edges, c + bapTuning.barMs - 1, c + bapTuning.barMs, r.int(30, 900), r.int(600, 1200), 4000])
+  }
+
   private react(e: GameEvent): void {
     const r = this.rng
-    if (e.type === 'chewStart') {
-      if (e.ex === 0) this.tOut = e.t + tuning.durationMs
+    if (e.type === 'chewStart' || e.type === 'chewResume') {
+      if (e.type === 'chewStart' && e.ex === 0) this.tOut = e.t + tuning.durationMs
       const tell = e.t + e.durationMs
       this.growl = null
       if (r.chance(0.65)) {
         const at = r.chance(0.35) ? tell - this.one([rules.charge + 1, rules.charge, rules.charge - 1, 1]) : e.t + r.int(1, 600)
-        const ms = this.one([rules.charge - 1, rules.charge, rules.charge + 1, 450, r.int(30, 900), 4000])
+        const ms = this.holdMs()
         this.growl = { g: this.hold(at, ms, r.chance(0.25) ? 'cancel' : 'release'), until: at + ms }
       }
-      this.plannedTell = tell
-      // A flinch: the tell part waits for the chewExtend it causes (Cash keeps chewing).
-      this.flinched = r.chance(0.2)
-      if (this.flinched) this.push({ kind: 'swipe', t: tell - this.one([1, 2, r.int(3, 300)]), g: ++this.lastG, left: 48 })
+      // A flick in the chew's first flinchGraceMs is noise; a flinch before the tell earns the cheap shot (the
+      // tell part of the plan then goes nowhere: no tell follows).
+      if (r.chance(0.1)) this.push({ kind: 'swipe', t: e.t + this.one([1, bapTuning.flinchGraceMs - 1, bapTuning.flinchGraceMs]), g: ++this.lastG, left: 48 })
+      if (r.chance(0.2)) this.push({ kind: 'swipe', t: tell - this.one([1, 2, r.int(3, 300)]), g: ++this.lastG, left: 48 })
       else this.planTell(tell)
       if (this.tOut > e.t && this.tOut < tell + MAX_OVERRUN && r.chance(0.5)) this.hold(this.tOut, r.int(0, 500))
-    } else if (e.type === 'chewExtend') {
-      // Mostly aim at the moved tell; sometimes keep the stale plan, whose swipe then lands in the
-      // chew as another flinch.
-      if (this.flinched) {
-        this.flinched = false
-        this.planTell(r.chance(0.75) ? e.t + e.loopMs : this.plannedTell)
+    } else if (e.type === 'guardUp') {
+      // into the paw, or across the moment it should drop
+      if (r.chance(0.5)) {
+        const at = e.t + this.one([1, 100, r.int(1, e.ms), e.ms - rules.charge - bapTuning.zoneStartMs, e.ms - 1, e.ms])
+        this.hold(Math.max(e.t + 1, at), this.holdMs(), r.chance(0.2) ? 'cancel' : 'release')
       }
     } else if (e.type === 'finisherOpen') {
       const at = e.t + this.one([1, 200, 900, rules.open - rules.min, rules.open, rules.open + 1, FINISHER_CLOSE, r.int(1, 1250)])
@@ -350,8 +356,9 @@ describe('same-millisecond inputs', () => {
     const chew = h.until('chewStart').t
     const g = h.press(chew + 100)
     h.cancel(chew + 100 + rules.charge, g)
-    assert.deepEqual(pairs(h.events.slice(-2)), [
+    assert.deepEqual(pairs(h.events.slice(-3)), [
       ['charged', chew + 500],
+      ['barOpen', chew + 500],
       ['growlStop', chew + 500],
     ])
     assert.equal(h.last('growlStop')?.reason, 'cancel')
@@ -366,8 +373,9 @@ describe('same-millisecond inputs', () => {
     const tell = chew + h.state.chewMs
     const g = h.press(tell - rules.charge)
     h.swipe(tell + 100, 48, g)
-    assert.deepEqual(pairs(h.events.slice(-4)), [
+    assert.deepEqual(pairs(h.events.slice(-5)), [
       ['charged', tell],
+      ['barOpen', tell],
       ['growlStop', tell],
       ['tellStart', tell],
       ['dodge', tell + 100],
@@ -381,10 +389,11 @@ describe('same-millisecond inputs', () => {
     const h = harness()
     const chew = h.until('chewStart').t
     const tell = chew + h.state.chewMs
-    const g = h.press(chew + 200)
+    const g = h.press(tell - 600)
     h.swipe(tell, 48, g) // no advanceTo first: this one input crosses the chew -> tell transition
-    assert.deepEqual(pairs(h.events.slice(-4)), [
-      ['charged', chew + 600],
+    assert.deepEqual(pairs(h.events.slice(-5)), [
+      ['charged', tell - 200],
+      ['barOpen', tell - 200],
       ['growlStop', tell],
       ['tellStart', tell],
       ['dodge', tell],
@@ -426,10 +435,10 @@ describe('holds across phases', () => {
     assert.equal(h.state.charged, true)
   })
 
-  test('releasing a growl during the tell: one growlStop (tell), no tap, and a new gesture still dodges', () => {
+  test('releasing a growl during the tell: one growlStop (tell), no tap, no bap, and a new gesture still dodges', () => {
     const h = harness()
     const chew = h.until('chewStart').t
-    const g = h.press(chew + 100)
+    const g = h.press(chew + h.state.chewMs - 600)
     const tell = h.until('tellStart').t
     h.release(tell + 60, g)
     assert.deepEqual(h.all('growlStop'), [{ type: 'growlStop', t: tell, reason: 'tell' }])
@@ -438,12 +447,13 @@ describe('holds across phases', () => {
     h.advanceTo(tell + 200 + COUNTER_CLOSE)
     assert.deepEqual(h.all('counterTap'), [])
     assert.deepEqual(h.last('exchangeEnd')?.result, { taken: 0, dealt: 0, charged: true })
+    assert.equal(h.all('bap').length, 0)
   })
 
   test('a growl held through the tell dodges by swiping; held on through counter and recover it growls again in the next chew', () => {
     const h = harness()
     const chew = h.until('chewStart').t
-    const g = h.press(chew + 100)
+    const g = h.press(chew + h.state.chewMs - 600)
     const tell = h.until('tellStart').t
     h.swipe(tell + 90, 48, g)
     assert.equal(h.last('dodge')?.t, tell + 90)
@@ -701,9 +711,9 @@ describe('charge carry', () => {
     // Exchange 1: a swipe on time but 1 px short.
     let tell = h.until('tellStart').t
     h.swipe(tell + 100, rules.swipe - 1)
-    // Exchange 2: a pre-swipe, then another gesture swiping inside the grace.
+    // Exchange 2: a flick in the chew's first flinchGraceMs (not read), then another gesture swiping inside the grace.
     const chew2 = h.until('chewStart').t
-    h.swipe(chew2 + h.state.chewMs - 30)
+    h.swipe(chew2 + 30)
     tell = h.until('tellStart').t
     h.swipe(tell + rules.dodge + 15)
     // Exchange 3: dodge and double counter with the carried charge.
@@ -921,11 +931,15 @@ describe('event log invariants', () => {
         else if (e.type === 'finisherRelease') seen.add(e.success ? 'finisher hit' : 'finisher miss')
         else if (e.type === 'finisherExpire') seen.add(e.pressed ? 'expired pressed' : 'expired unpressed')
         else if (e.type === 'roundEnd') seen.add(`${e.reason} ${e.outcome}`)
+        else if (e.type === 'bap') seen.add(`bap ${e.outcome}${Number.isNaN(e.release) ? ' held out' : ''}`)
+        else if (e.type === 'cheapShot') seen.add(`cheapShot ${e.cause}`)
         else seen.add(e.type)
       }
     }
-    const paths = ['struck late', 'growlStop cancel', 'growlStop tell', 'charged', 'preSwipe', 'chewExtend', 'counterTap 2', 'finisher hit']
-    paths.push('finisher miss', 'expired pressed', 'expired unpressed', 'timeUp', 'rematch', 'ko loss')
+    const paths = ['struck late', 'growlStop cancel', 'growlStop tell', 'growlStop bap', 'charged', 'barOpen', 'preSwipe', 'flinch', 'counterTap 2', 'finisher hit']
+    paths.push('finisher miss', 'expired pressed', 'expired unpressed', 'timeUp', 'rematch', 'ko loss', 'ko win')
+    paths.push('bap hit', 'bap blocked', 'bap whiff', 'bap whiff held out', 'bap blocked held out', 'cheapShot whiff', 'cheapShot blocked', 'cheapShot flinch')
+    paths.push('guardUp', 'guardDown', 'chewResume')
     for (const path of paths) assert.ok(seen.has(path), `the adversary never produced ${path} (saw ${[...seen].join(', ')})`)
   })
 
@@ -1155,9 +1169,10 @@ describe('gesture recognizer', () => {
     }
     const chew = h.until('chewStart').t
     const tell = chew + h.state.chewMs
-    feed(r.keyDown('Space', chew + 40))
+    // Space held late enough in the chew that the tell, not the bar's end, stops the growl
+    feed(r.keyDown('Space', tell - 600))
     // A finger while Space is held: no press, no swipe, no release, before or during the tell.
-    feed(r.pointerDown(1, chew + 100, 200, 600), r.pointerMove(1, chew + 120, 100, 600), r.pointerUp(1, chew + 140, 100, 600))
+    feed(r.pointerDown(1, tell - 500, 200, 600), r.pointerMove(1, tell - 480, 100, 600), r.pointerUp(1, tell - 460, 100, 600))
     feed(r.pointerDown(2, tell + 50, 200, 600), r.pointerMove(2, tell + 60, 120, 600))
     feed(r.keyDown('ArrowLeft', tell + 100))
     assert.deepEqual(h.all('dodge'), [{ type: 'dodge', t: tell + 100, dodgeMs: 100 }])

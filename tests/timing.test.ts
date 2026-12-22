@@ -45,6 +45,8 @@ function assertGridFree(seed: number, inputs: readonly Input[], label: string, e
 /** A scripted player that reacts to events with inputs at absolute times (like the Bot, plus cancels). */
 class Script implements Player {
   ex = 0
+  /** The rich script's one bap into the guard is planned. */
+  guarded = false
   private queue: Input[] = []
   private lastG = 0
   private readonly react: (e: GameEvent, s: Script) => void
@@ -77,13 +79,18 @@ class Script implements Player {
 }
 
 /**
- * Touches every rule: a cancelled growl then a banked one, a late strike inside the grace, a
- * double counter with a missed finisher, a flinch (a pre-swipe in the chew: Cash keeps chewing and
- * the tell moves), a swipe gesture lifting in the counter, a tap in the counter grace, a hold
- * carried from recover into the chew, a swipe after the close, then plain dodges with a tap until
- * the clock runs out (or a KO, depending on the seed).
+ * Touches every rule: a cancelled growl then a banked one (let go before the gold zone), a late strike inside the
+ * grace, a double counter with a missed finisher, a swipe gesture lifting in the counter, a tap in the counter
+ * grace, a hold carried from recover into the chew, a flinch (Cash's cheap shot), a landed bap, a bap into the
+ * raised guard (blocked, his cheap shot), the tell of the resumed chew and a swipe after its close (Mango is
+ * struck at the close on his last nerve: a KO loss, so that swipe finds the round over).
  */
 function rich(e: GameEvent, s: Script): void {
+  const bapAt = (t: number): void => {
+    const g = s.gesture()
+    s.at(t, 'press', g)
+    s.at(t + rules.charge + 300, 'release', g)
+  }
   if (e.type === 'chewStart') {
     const tell = e.t + e.durationMs
     if (e.ex === 0) {
@@ -95,18 +102,21 @@ function rich(e: GameEvent, s: Script): void {
       s.at(e.t + 800, 'release', b)
       s.swipe(tell + 430)
     } else if (e.ex === 1) s.swipe(tell + 200)
-    else if (e.ex === 2) s.swipe(tell - 50)
-    else if (e.ex === 3) s.swipe(tell + 461)
+    else if (e.ex === 2) {
+      // the dodge with a gesture that pressed first, lifting in the counter (no tap)
+      const k = s.gesture()
+      s.at(tell + 150, 'press', k)
+      s.swipe(tell + 200, k)
+      s.at(tell + 280, 'release', k)
+    } else if (e.ex === 3) s.swipe(tell - 50)
+    else if (e.ex === 4) bapAt(e.t + 40)
     else s.swipe(tell + 160 + (e.ex % 3) * 70)
   }
-  if (e.type === 'chewExtend' && e.ex === 2) {
-    // The flinch moved the tell: dodge the new one with a gesture that pressed first.
-    const tell = e.t + e.loopMs
-    const k = s.gesture()
-    s.at(tell + 250, 'press', k)
-    s.swipe(tell + 300, k)
-    s.at(tell + 380, 'release', k)
+  if (e.type === 'guardUp' && s.ex === 4 && !s.guarded) {
+    s.guarded = true
+    bapAt(e.t + 30)
   }
+  if (e.type === 'chewResume' && e.ex === 4) s.swipe(e.t + e.durationMs + 461)
   if (e.type === 'dodge') {
     const tapAt = (dt: number): void => {
       const g = s.gesture()
@@ -115,7 +125,7 @@ function rich(e: GameEvent, s: Script): void {
     }
     if (s.ex === 1) [100, 250].forEach(tapAt)
     else if (s.ex === 2) tapAt(601)
-    else if (s.ex >= 4 && s.ex % 2 === 0) tapAt(300)
+    else if (s.ex >= 5 && s.ex % 2 === 0) tapAt(300)
   }
   if (e.type === 'finisherOpen' && s.ex === 1) {
     const g = s.gesture()
@@ -137,16 +147,22 @@ function rich(e: GameEvent, s: Script): void {
 function chaos(seed: number): Script {
   const rng = new Rng(seed)
   return new Script((e, s) => {
-    if (e.type === 'chewStart') {
+    if (e.type === 'chewStart' || e.type === 'chewResume') {
       const tell = e.t + e.durationMs
       if (rng.chance(0.7)) {
         const g = s.gesture()
-        const at = e.t + rng.int(-200, 600)
+        // from the chew start (baps, whiffs, growls) or late in it (held into the tell)
+        const at = rng.chance(0.6) ? e.t + rng.int(-200, 600) : tell - rng.int(100, 900)
         s.at(at, 'press', g)
-        s.at(at + rng.int(100, 900), rng.chance(0.2) ? 'cancel' : 'release', g)
+        s.at(at + rng.int(100, 1300), rng.chance(0.2) ? 'cancel' : 'release', g)
       }
       if (rng.chance(0.25)) s.swipe(tell - rng.int(1, 200))
       if (rng.chance(0.85)) s.swipe(tell + rng.int(0, 480))
+    } else if (e.type === 'guardUp' && rng.chance(0.4)) {
+      const g = s.gesture()
+      const at = e.t + rng.int(1, e.ms)
+      s.at(at, 'press', g)
+      s.at(at + rng.int(100, 1300), 'release', g)
     } else if (e.type === 'dodge') {
       let at = e.t
       for (let n = rng.int(0, 3); n > 0; n--) {
@@ -199,9 +215,16 @@ describe('frame-rate independence', () => {
       assert.equal(eventsOf(events, 'growlStop')[0]?.reason, 'cancel')
       assert.equal(eventsOf(events, 'charged').length >= 2, true)
       assert.equal(eventsOf(events, 'finisherRelease')[0]?.success, false)
-      assert.ok(eventsOf(events, 'preSwipe').length >= 2)
-      assert.equal(eventsOf(events, 'chewExtend').filter((c) => c.ex === 2).length, 1, 'the ex-2 flinch moved the tell once')
-      assert.ok(eventsOf(events, 'roundEnd').length === 1)
+      assert.ok(eventsOf(events, 'preSwipe').length >= 1)
+      assert.deepEqual(eventsOf(events, 'flinch').map((f) => f.ex), [3])
+      // the resumed chew's tell: the swipe after its close finds Mango already struck at the close, on his last nerve
+      assert.equal(struck[struck.length - 1]?.late, false)
+      assert.deepEqual(eventsOf(events, 'bap').map((b) => b.outcome), ['hit', 'blocked'])
+      assert.deepEqual(eventsOf(events, 'cheapShot').map((c) => c.cause), ['flinch', 'blocked'])
+      assert.equal(eventsOf(events, 'chewResume').length, 1)
+      const end = eventsOf(events, 'roundEnd')
+      assert.equal(end.length, 1)
+      assert.deepEqual([end[0]?.outcome, end[0]?.reason], ['loss', 'ko'])
     }
   })
 
@@ -241,10 +264,20 @@ describe('frame-rate independence', () => {
         else if (e.type === 'finisherExpire') seen.add(e.pressed ? 'finisher expired pressed' : 'finisher expired unpressed')
         else if (e.type === 'roundEnd') seen.add(`${e.reason} ${e.outcome}`)
         else if (e.type === 'counterTap') seen.add(`counterTap ${e.n}`)
+        else if (e.type === 'bap') seen.add(`bap ${e.outcome}`)
+        else if (e.type === 'cheapShot') seen.add(`cheapShot ${e.cause}`)
         else seen.add(e.type)
       }
     }
     for (const path of [
+      'bap hit',
+      'bap blocked',
+      'bap whiff',
+      'cheapShot whiff',
+      'cheapShot blocked',
+      'cheapShot flinch',
+      'guardDown',
+      'chewResume',
       'struck late',
       'growlStop cancel',
       'growlStop tell',
@@ -359,7 +392,7 @@ describe('late delivery', () => {
   test('a release stamped before the tell but delivered after it is clamped; the growl stopped at the tell', () => {
     const h = new Harness({ seed: 5, introMs: 900 })
     const chew = h.until('chewStart').t
-    const g = h.press(chew + 100)
+    const g = h.press(chew + h.state.chewMs - 600)
     const tell = h.until('tellStart').t
     h.advanceTo(tell + 10)
     h.release(tell - 15, g)

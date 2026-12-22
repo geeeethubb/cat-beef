@@ -1,14 +1,15 @@
 // Deterministic scripted player for attract mode, captures and tests. It emits semantic Inputs
 // (no pointers) scheduled from event timestamps, never from frame times, so a run is identical at
-// any frame rate whose step is shorter than its earliest reaction (growlAt, default 40 ms) and than
-// the gap between a flinch and the next action aimed at the tell.
+// any frame rate whose step is shorter than its earliest reaction (growlAt, default 40 ms).
 //
-// Scheduling: on chewStart it plans the whole exchange (growl, flinch, swipe, taps) from the chew
-// start and the announced chew length; on finisherOpen it plans the finisher. When Cash reads a
-// flinch (chewExtend) the tell moves, and the swipe and taps still pending re-aim at the new tell
-// (a tap hold that already went down keeps its release). One thumb: a press while another is held
-// lifts the held one first; a swipe while holding belongs to the held gesture.
-import { rules } from '../tuning.ts'
+// Scheduling: on chewStart it plans the whole exchange (growl or bap hold, flinch, swipe, taps) from
+// the chew start and the announced chew length; on the first guardUp of an exchange the hold it makes
+// into Cash's guard; on finisherOpen the finisher. A bap or a flinch moves or cancels the tell: the
+// swipe and taps still pending for it are dropped (a tap hold that already went down keeps its
+// release), and re-aimed at the new tell when the chew resumes after the guard.
+// One thumb: a press while another is held lifts the held one first; a swipe while holding belongs
+// to the held gesture.
+import { bap as bapTuning, rules } from '../tuning.ts'
 import type { GameEvent, Input, RoundState } from './types.ts'
 
 export interface FinisherPlan {
@@ -18,20 +19,32 @@ export interface FinisherPlan {
   readonly holdMs: number
 }
 
+/** A hold made into Cash's guard: press `at` ms after guardUp, held `ms`. */
+export interface GuardPlan {
+  readonly at: number
+  readonly ms: number
+}
+
+/**
+ * The hold that lets go in the middle of the gold zone: the charge mark, then the bar to the zone's middle (770 ms
+ * at the current rules). Shorter than rules.charge + zoneStartMs is a growl that keeps the charge.
+ */
+export const BAP_HOLD = rules.charge + (bapTuning.zoneStartMs + bapTuning.zoneEndMs) / 2
+
 /** One exchange's actions. */
 export interface ExchangePlan {
   /** Growl hold start, ms after chewStart (default 40). */
   readonly growlAt?: number
-  /** Growl hold length (ms). Omit for no growl. */
-  readonly growlMs?: number
   /**
-   * A flinch, ms after chewStart: a swipe during the chew (the held gesture's, if one is held). Cash
-   * reads it and keeps chewing (the tell moves); the swipe and taps below re-aim at the new tell.
+   * Hold length (ms). Omit for no hold. Below rules.charge + bap.zoneStartMs it is a growl (the charge banks at
+   * rules.charge and stays); inside the gold zone it baps (BAP_HOLD); held past the bar it whiffs.
    */
+  readonly growlMs?: number
+  /** A flinch, ms after chewStart: a swipe during the chew (the held gesture's, if one is held). Cash's cheap shot follows. */
   readonly flinchAt?: number
   /**
    * Swipe time, ms after tellStart. null or omitted = never dodge; negative = a pre-swipe before the
-   * tell announced at chewStart (a flinch: the tell moves and the taps re-aim, the swipe is spent).
+   * tell announced at chewStart (a flinch when it lands inside the chew: no tell follows).
    */
   readonly swipeAt?: number | null
   /** Swipe distance in CSS px (default 48). */
@@ -40,6 +53,8 @@ export interface ExchangePlan {
   readonly taps?: readonly number[]
   /** Finisher press, relative to finisherOpen. */
   readonly finisher?: FinisherPlan
+  /** After this exchange's bap lands: one hold into Cash's raised guard (released in the zone: blocked). */
+  readonly guardHold?: GuardPlan
 }
 
 /** Per-exchange actions: exchange k uses plan[k]; the last entry repeats for later exchanges. */
@@ -53,16 +68,16 @@ export interface BotOptions {
 }
 
 /**
- * Attract loop. Exchange 0: growl 520 ms (banks), then swipe 60 ms after the dodge window, so Mango
- * eats the slap and flinches late (struck at the close, then a preSwipe). Exchange 1 carries the
- * charge: dodge at 180, taps at +70 and +230, finisher press +240 held 470 ms: KO win.
+ * Attract loop: both sides of the bap, then the exchange, in one chew. A bap in the gold zone lands (Cash 3) and
+ * his paw comes up; Mango winds up another one straight into it: BLOCKED, and Cash's cheap shot (Mango 3) with
+ * the paw up again. When he chews on, the tell: dodge at 180, taps at +70 and +230, the kept charge's finisher
+ * press +240 held 470 ms: KO win.
  */
 export const ATTRACT: Plan = [
-  { growlMs: 520, swipeAt: rules.dodge + 60 },
-  { growlMs: 500, swipeAt: 180, taps: [70, 230], finisher: { pressAt: 240, holdMs: 470 } },
+  { growlMs: BAP_HOLD, guardHold: { at: 60, ms: BAP_HOLD }, swipeAt: 180, taps: [70, 230], finisher: { pressAt: 240, holdMs: 470 } },
 ]
 
-/** A clean first exchange: growl, dodge, double counter, perfect finisher: 4 damage, KO. */
+/** A clean first exchange: growl (let go before the gold zone), dodge, double counter, perfect finisher: 4 damage, KO. */
 export const CLEAN_KO: Plan = [{ growlMs: 450, swipeAt: 150, taps: [80, 210], finisher: { pressAt: 200, holdMs: 420 } }]
 
 /** Never dodges: struck every exchange, KO loss. */
@@ -75,18 +90,18 @@ export const LOSS: Plan = [{ swipeAt: null }]
 export const TIE: Plan = [{ swipeAt: null }, { swipeAt: 150, taps: [90] }, { swipeAt: 160 }]
 
 /**
- * Jumps the gun and mashes: a pre-swipe 90 ms before every announced tell and taps all around it.
- * Cash reads each flinch and keeps chewing; the taps still pending follow the tell he moves, the
- * swipe is spent. Never dodges and never banks a charge, so it loses by KO: restraint is what wins.
+ * Jumps the gun and mashes: a pre-swipe 90 ms before every announced tell and taps all around it. Cash reads
+ * each flinch and cheap-shots him (the taps still pending for that tell are dropped), so no tell ever comes:
+ * never a dodge, never a charge, a KO loss on four cheap shots. Restraint is what wins.
  */
 export const SPAM: Plan = [{ swipeAt: -90, taps: [-300, -230, -160, -100, -20, 50, 120, 190, 260, 330, 400] }]
 
 /**
- * The attract demo of Cash reading a flinch: a growl, then Mango flinches early (1 s into the
- * chew). Cash smirks and keeps chewing a fresh loop; Mango holds still, dodges the real tell, lands
- * both counter slaps and the finisher: KO in one exchange.
+ * The attract demo of Cash reading a flinch: a growl, then Mango flinches early (1 s into the chew) and Cash's
+ * cheap shot catches him (Mango 3). Next chew Mango holds still, dodges the real tell, lands both counter slaps
+ * and the finisher: KO.
  */
-export const FLINCH: Plan = [{ growlMs: 480, flinchAt: 1000, swipeAt: 170, taps: [80, 240], finisher: { pressAt: 220, holdMs: 450 } }]
+export const FLINCH: Plan = [{ growlMs: 480, flinchAt: 1000 }, { swipeAt: 170, taps: [80, 240], finisher: { pressAt: 220, holdMs: 450 } }]
 
 type Op = 'up' | 'swipe' | 'down'
 const ORDER: Readonly<Record<Op, number>> = { up: 0, swipe: 1, down: 2 }
@@ -98,7 +113,7 @@ interface Action {
   /** Hold token linking a down to its up. */
   readonly hold: number
   readonly left: number
-  /** Aimed at the tell of this exchange (re-aimed when Cash moves it), or -1. */
+  /** Aimed at the tell of this exchange (dropped when a bap or a flinch cancels it), or -1. */
   readonly aim: number
 }
 
@@ -109,8 +124,8 @@ export class Bot {
   private seq = 0
   private holds = 0
   private ex = 0
-  /** The tell the pending actions of exchange `ex` are aimed at. */
-  private tellT = Number.NaN
+  /** The exchange whose guard hold was already planned (one per exchange), or -1. */
+  private guardEx = -1
   private queue: Action[] = []
   private held: { g: number; hold: number } | null = null
 
@@ -142,15 +157,32 @@ export class Bot {
         this.queue = []
         this.held = null
         this.ex = 0
+        this.guardEx = -1
         break
-      case 'chewStart':
+      case 'chewStart': {
         this.ex = e.ex
-        this.tellT = e.t + e.durationMs
-        this.planExchange(e.t, this.tellT, this.entry(e.ex))
+        const p = this.entry(e.ex)
+        if (p?.growlMs !== undefined && p.growlMs > 0) this.holdFor(e.t + (p.growlAt ?? 40), p.growlMs)
+        if (typeof p?.flinchAt === 'number') this.push(e.t + p.flinchAt, 'swipe', 0, p.swipePx ?? 48)
+        this.planTell(e.t + e.durationMs, p)
         break
-      case 'chewExtend':
-        if (e.ex === this.ex) this.reaim(e.t + e.loopMs)
+      }
+      case 'chewResume':
+        this.planTell(e.t + e.durationMs, this.entry(e.ex))
         break
+      case 'bap':
+      case 'flinch':
+        // the tell moves (a landed bap) or never comes (a cheap shot): nothing aimed at it happens
+        this.dropAimed(this.ex)
+        break
+      case 'guardUp': {
+        const gh = this.entry(this.ex)?.guardHold
+        if (gh && this.guardEx !== this.ex) {
+          this.guardEx = this.ex
+          this.holdFor(e.t + gh.at, gh.ms)
+        }
+        break
+      }
       case 'finisherOpen': {
         const f = this.entry(this.ex)?.finisher
         if (f) this.holdFor(e.t + f.pressAt, f.holdMs)
@@ -164,10 +196,9 @@ export class Bot {
     }
   }
 
-  private planExchange(chewT: number, tellT: number, p: ExchangePlan | undefined): void {
+  /** The swipe and taps aimed at the tell expected at tellT. */
+  private planTell(tellT: number, p: ExchangePlan | undefined): void {
     if (!p) return
-    if (p.growlMs !== undefined && p.growlMs > 0) this.holdFor(chewT + (p.growlAt ?? 40), p.growlMs)
-    if (typeof p.flinchAt === 'number') this.push(chewT + p.flinchAt, 'swipe', 0, p.swipePx ?? 48)
     const aim = this.ex
     const swipeAt = typeof p.swipeAt === 'number' ? p.swipeAt : null
     if (swipeAt !== null) this.push(tellT + swipeAt, 'swipe', 0, p.swipePx ?? 48, aim)
@@ -179,18 +210,10 @@ export class Bot {
     })
   }
 
-  /**
-   * Cash read a flinch and moved the tell: every pending action aimed at it moves by the same amount.
-   * A tap whose press already went down keeps its release, so a tap never turns into a long hold.
-   */
-  private reaim(tellT: number): void {
-    const dt = tellT - this.tellT
-    this.tellT = tellT
-    if (!(dt > 0)) return
-    const aim = this.ex
+  /** Drop every pending action aimed at exchange `aim`; a tap whose press already went down keeps its release. */
+  private dropAimed(aim: number): void {
     const pendingDown = new Set(this.queue.filter((a) => a.op === 'down').map((a) => a.hold))
-    this.queue = this.queue.map((a) => (a.aim === aim && (a.op !== 'up' || pendingDown.has(a.hold)) ? { ...a, t: a.t + dt } : a))
-    this.sortQueue()
+    this.queue = this.queue.filter((a) => a.aim !== aim || (a.op === 'up' && !pendingDown.has(a.hold)))
   }
 
   private holdFor(t: number, ms: number, aim = -1): void {

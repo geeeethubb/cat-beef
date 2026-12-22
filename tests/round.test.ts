@@ -1,11 +1,11 @@
 // Round controller rules (docs/DESIGN.md §3): every boundary at its edge and 1 ms beyond.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rules, round as tuning } from '../src/tuning.ts'
+import { bap as bapTuning, rules, round as tuning } from '../src/tuning.ts'
 import { Round, chewDurations } from '../src/sim/round.ts'
 import type { RoundOptions } from '../src/sim/round.ts'
 import { Harness, auditEvents, eventsOf, firstOf, simulate } from '../src/sim/simulate.ts'
-import { ATTRACT, Bot, CLEAN_KO, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
+import { ATTRACT, Bot, CLEAN_KO, FLINCH, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
 import type { GameEvent } from '../src/sim/types.ts'
 
 const SEED = 7
@@ -294,45 +294,45 @@ describe('tell and dodge', () => {
     assert.deepEqual(h.last('dodge'), { type: 'dodge', t: tell, dodgeMs: 0 })
   })
 
-  test('a pre-swipe at -1 ms is a flinch: ignored by the rules, the tell moves one fresh chew loop on, a new gesture can still dodge it', () => {
+  test("a pre-swipe at -1 ms is a flinch: no tell, Cash's cheap shot lands cheapShotMs later, a fresh chew follows the recovery", () => {
     const a = harness()
     const chew = a.until('chewStart').t
     const tell = chew + a.state.chewMs
     a.swipe(tell - 1)
     assert.deepEqual(a.last('preSwipe'), { type: 'preSwipe', t: tell - 1 })
-    const ext = a.last('chewExtend')
-    assert.ok(ext && ext.t === tell - 1 && ext.ex === 0)
-    assert.ok(ext.loopMs >= tuning.chewMinMs && ext.loopMs <= tuning.chewMaxMs)
-    const moved = tell - 1 + ext.loopMs
-    // Nothing resolved: Cash keeps chewing, nerve and charge untouched.
-    assert.equal(a.state.phase, 'chew')
-    assert.equal(a.state.chewMs, moved - chew)
+    assert.deepEqual(a.last('flinch'), { type: 'flinch', t: tell - 1, ex: 0 })
+    assert.equal(a.state.phase, 'punish')
     assert.deepEqual(a.state.nerve, { mango: 4, cash: 4 })
-    assert.deepEqual(a.until('tellStart'), { type: 'tellStart', t: moved, ex: 0 })
-    assert.deepEqual(a.until('struck'), { type: 'struck', t: moved + TELL_CLOSE, late: false, nerve: { mango: 3, cash: 4 } })
-    assert.equal(a.last('exchangeEnd')?.input.dodge, undefined)
+    const shot = tell - 1 + bapTuning.cheapShotMs
+    assert.deepEqual(a.until('cheapShot'), { type: 'cheapShot', t: shot, cause: 'flinch', nerve: { mango: 3, cash: 4 } })
+    assert.deepEqual(a.until('chewStart'), { type: 'chewStart', t: shot + bapTuning.recoverCheapMs, ex: 1, durationMs: chewDurations(SEED, 2)[1] })
+    // that chew never had a tell, and nothing resolved through exchange()
+    assert.equal(a.all('tellStart').length, 0)
+    assert.equal(a.all('exchangeEnd').length, 0)
     clean(a)
 
+    // a new gesture still dodges the next tell
     const b = harness()
     b.until('chewStart')
     b.swipe(tell - 1)
-    b.swipe(moved + 200)
-    assert.deepEqual(b.last('dodge'), { type: 'dodge', t: moved + 200, dodgeMs: 200 })
+    const next = b.until('tellStart').t
+    b.swipe(next + 200)
+    assert.deepEqual(b.last('dodge'), { type: 'dodge', t: next + 200, dodgeMs: 200 })
     clean(b)
   })
 
-  test('one swipe per gesture: a gesture that pre-swiped cannot dodge the tell it moved', () => {
+  test('one swipe per gesture: the flinching gesture swipes once; its next flick is ignored', () => {
     const h = harness()
     const chew = h.until('chewStart').t
     const tell = chew + h.state.chewMs
-    const g = h.press(chew + 100)
+    const g = h.press(tell - 300)
     h.swipe(tell - 50, 48, g)
-    const moved = tell - 50 + (h.last('chewExtend')?.loopMs ?? Number.NaN)
-    h.swipe(moved + 100, 48, g)
+    h.swipe(tell - 10, 48, g)
+    h.release(tell + 100, g)
     assert.equal(h.all('preSwipe').length, 1)
-    assert.equal(h.all('chewExtend').length, 1)
-    assert.equal(h.all('dodge').length, 0)
-    assert.equal(h.until('struck').t, moved + TELL_CLOSE)
+    assert.equal(h.all('flinch').length, 1)
+    assert.deepEqual(h.last('growlStop'), { type: 'growlStop', t: tell - 50, reason: 'cancel' })
+    assert.equal(h.until('cheapShot').t, tell - 50 + bapTuning.cheapShotMs)
     clean(h)
   })
 })
@@ -786,10 +786,11 @@ describe('seeded streams', () => {
     }
     const spread = chewDurations(5, 400)
     assert.ok(Math.min(...spread) < tuning.chewMinMs + 30 && Math.max(...spread) > tuning.chewMaxMs - 30)
-    for (const bot of [undefined, new Bot(TIE), new Bot(SPAM), new Bot(ATTRACT)]) {
+    // ATTRACT's baps and guard, SPAM's flinches and cheap shots never shift the stream (ATTRACT plays one chew)
+    for (const bot of [undefined, new Bot(TIE), new Bot(SPAM), new Bot(ATTRACT), new Bot(FLINCH)]) {
       const run = simulate({ seed: 42, stepMs: 16, endT: 40000, bot })
       const seen = eventsOf(run.events, 'chewStart').map((e) => e.durationMs)
-      assert.ok(seen.length >= 2)
+      assert.ok(seen.length >= (bot?.plan === ATTRACT ? 1 : 2))
       assert.deepEqual(seen, a.slice(0, seen.length))
     }
   })

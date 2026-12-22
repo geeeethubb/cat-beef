@@ -1,8 +1,8 @@
 // Deterministic batch runner for tests, replays and captures. It feeds time-sorted inputs to a
 // Round and advances it on a frame grid; outcomes must never depend on that grid
 // (docs/DESIGN.md §3). Also: a deadline-stepping Harness for scripted tests and an event audit.
-import { exchange } from '../../combat.mjs'
-import { round as tuning } from '../tuning.ts'
+import { bap, exchange } from '../../combat.mjs'
+import { bap as bapTuning, round as tuning } from '../tuning.ts'
 import { Round } from './round.ts'
 import type { RoundOptions } from './round.ts'
 import type { GameEvent, Input, RoundState } from './types.ts'
@@ -234,10 +234,12 @@ export class Harness {
 
 /**
  * Consistency checks over an event log; returns human-readable violations (empty = consistent).
- * Event times never decrease; every exchangeEnd result equals exchange(input) and its nerve follows
- * from the previous one; growls pair up; one roundStart first and at most one roundEnd. Every tell
- * starts exactly when its chew was planned to end: chewStart + durationMs, or the last chewExtend,
- * which only follows a pre-swipe in that chew and sets the tell one fresh chew loop after it.
+ * Event times never decrease; every exchangeEnd result equals exchange(input) and every bap result
+ * bap(input); the nerve follows from them and from each cheap shot; growls pair up; one roundStart
+ * first and at most one roundEnd. Every tell starts exactly when its chew was planned to end
+ * (chewStart + durationMs) unless a bap or a flinch ended that chew first. A guard follows each
+ * landed bap (and each block's cheap shot) and drops guardUp.ms later, or when a growl under it ends, as
+ * the chew resumes; a cheap shot lands cheapShotMs after the whiff, block or flinch that earned it.
  */
 export function auditEvents(events: readonly GameEvent[]): string[] {
   const bad: string[] = []
@@ -247,6 +249,14 @@ export function auditEvents(events: readonly GameEvent[]): string[] {
   let ended = false
   /** Planned tell of the chew in progress, NaN outside a chew. */
   let tellAt = Number.NaN
+  /** A cheap shot due at this time (NaN: none), and its cause. */
+  let cheapAt = Number.NaN
+  let cheapCause = ''
+  /** A guard that must drop at this time (NaN: none). */
+  let guardUntil = Number.NaN
+  let bar = Number.NaN
+  /** When the last growl ended: a growl under the guard keeps it up until then. */
+  let growlEndT = Number.NaN
   events.forEach((e, k) => {
     const at = `#${k} ${e.type}@${e.t}`
     if (e.t < prevT) bad.push(`${at}: time goes back from ${prevT}`)
@@ -259,29 +269,92 @@ export function auditEvents(events: readonly GameEvent[]): string[] {
         break
       case 'chewStart':
         if (!nerve) nerve = { mango: tuning.nerve, cash: tuning.nerve }
+        if (!Number.isNaN(guardUntil)) bad.push(`${at}: chew starts while the guard is up`)
+        if (!Number.isNaN(cheapAt)) bad.push(`${at}: chew starts before the cheap shot due at ${cheapAt}`)
         tellAt = e.t + e.durationMs
         break
-      case 'chewExtend': {
+      case 'chewResume': {
         const prev = events[k - 1]
-        const tell = e.t + e.loopMs
-        if (Number.isNaN(tellAt)) bad.push(`${at}: chewExtend outside a chew`)
-        else if (!(tell > tellAt)) bad.push(`${at}: chewExtend does not move the tell later (${tellAt} -> ${tell})`)
-        if (!prev || prev.type !== 'preSwipe' || prev.t !== e.t) bad.push(`${at}: chewExtend without its preSwipe`)
-        if (!(e.loopMs >= tuning.chewMinMs && e.loopMs <= tuning.chewMaxMs)) bad.push(`${at}: fresh chew loop ${e.loopMs} ms out of range`)
-        tellAt = tell
+        if (!prev || prev.type !== 'guardDown' || prev.t !== e.t) bad.push(`${at}: the chew resumes without the guard dropping`)
+        if (!Number.isNaN(cheapAt)) bad.push(`${at}: chew resumes before the cheap shot due at ${cheapAt}`)
+        if (!(e.durationMs > 0)) bad.push(`${at}: resumes ${e.durationMs} ms of chew`)
+        tellAt = e.t + e.durationMs
         break
       }
       case 'tellStart':
         if (e.t !== tellAt) bad.push(`${at}: tell starts at ${e.t}, its chew was planned to end at ${tellAt}`)
         tellAt = Number.NaN
         break
+      case 'barOpen':
+        if (!growling) bad.push(`${at}: the bar opens without a growl`)
+        if (e.zoneStartMs !== bapTuning.zoneStartMs || e.zoneEndMs !== bapTuning.zoneEndMs || e.barMs !== bapTuning.barMs) bad.push(`${at}: bar timing differs from tuning`)
+        bar = e.t
+        break
+      case 'bap': {
+        const expect = bap(e.input)
+        if (expect.taken !== e.result.taken || expect.dealt !== e.result.dealt || expect.charged !== e.result.charged || expect.landed !== e.result.landed) {
+          bad.push(`${at}: result ${JSON.stringify(e.result)} != bap(input) ${JSON.stringify(expect)}`)
+        }
+        if (Number.isNaN(bar)) bad.push(`${at}: a bap without an open bar`)
+        else if (Number.isFinite(e.release) ? e.release !== e.t - bar : e.t - bar !== bapTuning.barMs) bad.push(`${at}: release ${e.release} does not match the bar opened at ${bar}`)
+        if ((e.outcome === 'hit') !== e.result.landed || (e.outcome === 'blocked') !== (!e.result.landed && Boolean(e.input.guard))) bad.push(`${at}: outcome ${e.outcome} does not match the result`)
+        bar = Number.NaN
+        if (nerve) {
+          const cash = Math.max(0, nerve.cash - e.result.dealt)
+          if (cash !== e.nerve.cash || nerve.mango !== e.nerve.mango) bad.push(`${at}: nerve ${JSON.stringify(e.nerve)} does not follow`)
+          nerve = { ...e.nerve }
+        }
+        tellAt = Number.NaN
+        if (!e.result.landed) {
+          cheapAt = e.t + bapTuning.cheapShotMs
+          cheapCause = e.outcome
+        }
+        break
+      }
+      case 'guardUp': {
+        const prev = events[k - 1]
+        const earned = prev && prev.t === e.t && ((prev.type === 'bap' && prev.outcome === 'hit') || (prev.type === 'cheapShot' && prev.cause === 'blocked'))
+        if (!earned) bad.push(`${at}: guard without a landed bap or a block's cheap shot`)
+        if (!(e.ms >= bapTuning.guardMinMs && e.ms <= bapTuning.guardMaxMs)) bad.push(`${at}: guard ${e.ms} ms out of range`)
+        guardUntil = e.t + e.ms
+        break
+      }
+      case 'guardDown': {
+        // on time, or later when a growl under it ended later (his paw stays up while Mango's is cocked)
+        if (e.t !== guardUntil && !(e.t > guardUntil && e.t === growlEndT)) bad.push(`${at}: guard drops at ${e.t}, planned ${guardUntil}`)
+        const next = events[k + 1]
+        if (!next || (next.type !== 'chewStart' && next.type !== 'chewResume') || next.t !== e.t) bad.push(`${at}: the guard drops without a chew`)
+        guardUntil = Number.NaN
+        break
+      }
+      case 'flinch': {
+        const prev = events[k - 1]
+        if (!prev || prev.type !== 'preSwipe' || prev.t !== e.t) bad.push(`${at}: flinch without its preSwipe`)
+        if (Number.isNaN(tellAt)) bad.push(`${at}: flinch outside a chew`)
+        tellAt = Number.NaN
+        cheapAt = e.t + bapTuning.cheapShotMs
+        cheapCause = 'flinch'
+        break
+      }
+      case 'cheapShot':
+        if (e.t !== cheapAt) bad.push(`${at}: cheap shot at ${e.t}, due at ${cheapAt}`)
+        if (e.cause !== cheapCause) bad.push(`${at}: cause ${e.cause}, earned by ${cheapCause}`)
+        cheapAt = Number.NaN
+        if (nerve) {
+          if (Math.max(0, nerve.mango - 1) !== e.nerve.mango || nerve.cash !== e.nerve.cash) bad.push(`${at}: nerve ${JSON.stringify(e.nerve)} does not follow`)
+          nerve = { ...e.nerve }
+        }
+        break
       case 'growlStart':
         if (growling) bad.push(`${at}: growlStart while growling`)
         growling = true
+        bar = Number.NaN
         break
       case 'growlStop':
         if (!growling) bad.push(`${at}: growlStop without growlStart`)
         growling = false
+        growlEndT = e.t
+        if (e.reason !== 'bap') bar = Number.NaN
         break
       case 'exchangeEnd': {
         const expect = exchange(e.input)
@@ -298,6 +371,8 @@ export function auditEvents(events: readonly GameEvent[]): string[] {
       }
       case 'roundEnd':
         if (growling) bad.push(`${at}: round ended while growling`)
+        if (!Number.isNaN(cheapAt)) bad.push(`${at}: round ended before the cheap shot due at ${cheapAt}`)
+        if (nerve && (nerve.mango !== e.nerve.mango || nerve.cash !== e.nerve.cash)) bad.push(`${at}: final nerve ${JSON.stringify(e.nerve)} does not follow ${JSON.stringify(nerve)}`)
         ended = true
         break
       default:

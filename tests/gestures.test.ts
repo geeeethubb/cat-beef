@@ -218,15 +218,18 @@ describe('recognizer into the round', () => {
     h.input(...inputs)
   }
 
-  test('keyboard: hold Space through the chew, ArrowLeft in the tell, the release is no tap, a new press is', () => {
+  test('keyboard: hold Space into the tell (it closes the bar, no bap), ArrowLeft dodges, the release is no tap, a new press is', () => {
     const h = new Harness({ seed: 11, introMs: 800 })
     const r = new GestureRecognizer()
     const chew = h.until('chewStart').t
-    feed(h, r.keyDown('Space', chew + 30))
     const tell = chew + h.state.chewMs
-    feed(h, r.keyDown('Space', chew + 300, true))
+    feed(h, r.keyDown('Space', tell - 600))
+    feed(h, r.keyDown('Space', tell - 300, true))
     h.until('tellStart')
     assert.equal(h.all('charged').length, 1)
+    assert.equal(h.all('barOpen').length, 1)
+    assert.deepEqual(h.last('growlStop'), { type: 'growlStop', t: tell, reason: 'tell' })
+    assert.equal(h.all('bap').length, 0)
     feed(h, r.keyDown('ArrowLeft', tell + 120))
     assert.deepEqual(h.last('dodge'), { type: 'dodge', t: tell + 120, dodgeMs: 120 })
     feed(h, r.keyUp('Space', tell + 150))
@@ -256,9 +259,10 @@ describe('recognizer into the round', () => {
     const chew = h.until('chewStart').t
     const tell = chew + h.state.chewMs
     let x = 300
-    feed(h, r.pointerDown(1, chew + 20, x, 700))
-    // 0.9 px per 16 ms of drift through the whole chew and into the tell
-    for (let t = chew + 36; t <= tell + 48; t += 16) {
+    // held late enough in the chew that the tell, not the bar's end, stops the growl
+    feed(h, r.pointerDown(1, tell - 650, x, 700))
+    // 0.9 px per 16 ms of drift through the rest of the chew and into the tell
+    for (let t = tell - 634; t <= tell + 48; t += 16) {
       feed(h, r.pointerMove(1, t, (x -= 0.9), 700))
       h.advanceTo(t)
     }
@@ -287,13 +291,14 @@ describe('recognizer into the round', () => {
     assert.equal(end?.result.dealt, 2)
   })
 
-  test('mouse: hold through the chew to bank, ArrowLeft in the tell dodges, lifting the mouse is no tap', () => {
+  test('mouse: hold into the tell to bank, ArrowLeft in the tell dodges, lifting the mouse is no tap', () => {
     const h = new Harness({ seed: 14, introMs: 800 })
     const r = new GestureRecognizer()
     const chew = h.until('chewStart').t
-    feed(h, r.pointerDown(1, chew + 30, 200, 700))
+    feed(h, r.pointerDown(1, chew + h.state.chewMs - 500, 200, 700))
     const tell = h.until('tellStart').t
     assert.equal(h.all('charged').length, 1)
+    assert.equal(h.all('bap').length, 0)
     feed(h, r.keyDown('ArrowLeft', tell + 110))
     assert.deepEqual(h.last('dodge'), { type: 'dodge', t: tell + 110, dodgeMs: 110 })
     feed(h, r.pointerUp(1, tell + 160, 200, 700))
@@ -304,6 +309,25 @@ describe('recognizer into the round', () => {
     h.advanceTo(tell + 110 + rules.counter + tuning.graceMs)
     assert.deepEqual(h.last('exchangeEnd')?.input.taps, [140])
     assert.deepEqual(h.last('exchangeEnd')?.result, { taken: 0, dealt: 1, charged: true })
+  })
+
+  test('touch: hold, then lift in the gold zone: the bap lands; a second thumb held past the bar whiffs', () => {
+    const h = new Harness({ seed: 12, introMs: 800 })
+    const r = new GestureRecognizer()
+    const chew = h.until('chewStart').t
+    feed(h, r.pointerDown(1, chew + 40, 200, 700))
+    feed(h, r.pointerMove(1, chew + 300, 196, 703))
+    feed(h, r.pointerUp(1, chew + 40 + rules.charge + 300, 195, 703))
+    assert.equal(h.last('bap')?.outcome, 'hit')
+    assert.deepEqual(h.state.nerve, { mango: 4, cash: 3 })
+    // the guard drops, the chew resumes: Space held from its start runs the bar out unless the tell comes first
+    const resume = h.until('chewResume')
+    feed(h, r.keyDown('Space', resume.t + 20))
+    h.advanceTo(resume.t + 20 + rules.charge + 700)
+    const runsOut = 20 + rules.charge + 700 < resume.durationMs
+    assert.equal(h.last('growlStop')?.reason, runsOut ? 'bap' : 'tell')
+    assert.equal(h.all('bap').length, runsOut ? 2 : 1)
+    if (runsOut) assert.equal(h.last('bap')?.outcome, 'whiff')
   })
 
   test('blur mid-finisher cancels the press; the window stays open for a new one', () => {

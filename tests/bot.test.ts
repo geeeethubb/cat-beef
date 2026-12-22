@@ -1,8 +1,8 @@
 // Scripted player: each plan produces its intended outcome for any seed, with well-formed inputs.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { rules, round as tuning } from '../src/tuning.ts'
-import { ATTRACT, Bot, CLEAN_KO, FLINCH, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
+import { bap as bapTuning, rules, round as tuning } from '../src/tuning.ts'
+import { ATTRACT, BAP_HOLD, Bot, CLEAN_KO, FLINCH, LOSS, SPAM, TIE } from '../src/sim/bot.ts'
 import type { Plan } from '../src/sim/bot.ts'
 import { auditEvents, eventsOf, firstOf, simulate } from '../src/sim/simulate.ts'
 import type { Input } from '../src/sim/types.ts'
@@ -39,28 +39,30 @@ function assertWellFormed(inputs: readonly Input[]): void {
 }
 
 describe('bot plans', () => {
-  test('ATTRACT: growl, a late duck that eats the slap, then a dodge, double counter and finisher: KO win', () => {
+  test('ATTRACT: a landed bap, a bap into the guard (blocked, cheap shot), then dodge, double counter and finisher: KO win', () => {
     for (const seed of SEEDS) {
       const { events, inputs } = run(ATTRACT, seed)
       assert.deepEqual(auditEvents(events), [])
       assertWellFormed(inputs)
-      const ends = eventsOf(events, 'exchangeEnd')
-      assert.equal(ends.length, 2)
-      const [first, second] = ends
-      // Exchange 0: banked a charge, swiped 60 ms after the window: struck at the close, flinch after.
-      const tell0 = eventsOf(events, 'tellStart')[0]?.t ?? Number.NaN
-      assert.equal(eventsOf(events, 'charged').length, 1)
-      assert.deepEqual(eventsOf(events, 'struck')[0], {
-        type: 'struck',
-        t: tell0 + rules.dodge + tuning.graceMs,
-        late: false,
-        nerve: { mango: 3, cash: 4 },
-      })
-      assert.deepEqual(eventsOf(events, 'preSwipe')[0], { type: 'preSwipe', t: tell0 + rules.dodge + 60 })
-      assert.deepEqual(first?.result, { taken: 1, dealt: 0, charged: true })
-      // Exchange 1: the plan's exact timings.
-      const tell1 = eventsOf(events, 'tellStart')[1]?.t ?? Number.NaN
-      const d = tell1 + 180
+      const chew = firstOf(events, 'chewStart')
+      assert.ok(chew)
+      const [hit, block, ...rest] = eventsOf(events, 'bap')
+      assert.equal(rest.length, 0)
+      assert.equal(hit?.t, chew.t + 40 + BAP_HOLD)
+      assert.equal(hit?.outcome, 'hit')
+      assert.deepEqual(hit?.nerve, { mango: 4, cash: 3 })
+      const up = eventsOf(events, 'guardUp')
+      assert.equal(up.length, 2)
+      assert.equal(block?.t, (up[0]?.t ?? Number.NaN) + 60 + BAP_HOLD)
+      assert.equal(block?.outcome, 'blocked')
+      const shot = firstOf(events, 'cheapShot')
+      assert.deepEqual(shot, { type: 'cheapShot', t: (block?.t ?? Number.NaN) + bapTuning.cheapShotMs, cause: 'blocked', nerve: { mango: 3, cash: 3 } })
+      assert.equal(up[1]?.t, shot?.t)
+      // both sides of the bap inside the first eight seconds of the demo (the round starts at 0)
+      assert.ok((shot?.t ?? Infinity) < 8000)
+      const tell = eventsOf(events, 'tellStart')
+      assert.equal(tell.length, 1)
+      const d = (tell[0]?.t ?? Number.NaN) + 180
       assert.deepEqual(firstOf(events, 'dodge'), { type: 'dodge', t: d, dodgeMs: 180 })
       assert.deepEqual(
         eventsOf(events, 'counterTap').map((e) => [e.t - d, e.n]),
@@ -72,7 +74,7 @@ describe('bot plans', () => {
       const open = firstOf(events, 'finisherOpen')?.t ?? Number.NaN
       assert.equal(open, d + 230)
       assert.deepEqual(firstOf(events, 'finisherRelease'), { type: 'finisherRelease', t: open + 710, heldMs: 470, success: true })
-      assert.deepEqual(second?.result, { taken: 0, dealt: 4, charged: false })
+      assert.equal(eventsOf(events, 'charged').length, 1)
       const end = firstOf(events, 'roundEnd')
       assert.equal(end?.outcome, 'win')
       assert.equal(end?.reason, 'ko')
@@ -119,46 +121,46 @@ describe('bot plans', () => {
     }
   })
 
-  test('SPAM: pre-swipes and mashing never dodge and never charge, KO loss', () => {
+  test('SPAM: every flick is a flinch and earns the cheap shot: no tell, no dodge, no charge, KO loss', () => {
     for (const seed of SEEDS) {
       const { events, inputs } = run(SPAM, seed)
       assert.deepEqual(auditEvents(events), [])
       assertWellFormed(inputs)
       assert.equal(eventsOf(events, 'dodge').length, 0)
+      assert.equal(eventsOf(events, 'tellStart').length, 0)
       assert.equal(eventsOf(events, 'charged').length, 0)
-      assert.ok(eventsOf(events, 'preSwipe').length >= tuning.nerve)
-      assert.ok(inputs.filter((i) => i.kind === 'press').length > 20)
-      // Cash reads every flinch: each chew is extended once and its tell comes one fresh loop later.
+      assert.ok(inputs.filter((i) => i.kind === 'press').length > 12)
       const chews = eventsOf(events, 'chewStart')
-      const exts = eventsOf(events, 'chewExtend')
-      assert.equal(exts.length, chews.length)
+      const flinches = eventsOf(events, 'flinch')
+      assert.equal(flinches.length, tuning.nerve)
       assert.deepEqual(
-        eventsOf(events, 'tellStart').map((e) => e.t),
-        exts.map((c) => c.t + c.loopMs),
+        flinches.map((f) => f.t),
+        chews.map((c) => c.t + c.durationMs - 90),
       )
+      assert.equal(eventsOf(events, 'cheapShot').length, tuning.nerve)
       const end = firstOf(events, 'roundEnd')
       assert.equal(end?.outcome, 'loss')
       assert.equal(end?.reason, 'ko')
+      assert.deepEqual(end?.nerve, { mango: 0, cash: 4 })
     }
   })
 
-  test('FLINCH: an early flinch, Cash keeps chewing, then a dodge of the real tell, double counter and finisher: KO win', () => {
+  test('FLINCH: a growl, an early flinch and its cheap shot, then a dodge of the next tell, double counter and finisher: KO win', () => {
     const flinchAt = FLINCH[0]?.flinchAt ?? Number.NaN
     assert.ok(flinchAt > 0)
     for (const seed of SEEDS) {
       const { events, inputs } = run(FLINCH, seed)
       assert.deepEqual(auditEvents(events), [])
       assertWellFormed(inputs)
-      const chew = firstOf(events, 'chewStart')
-      assert.ok(chew)
-      const flinch = chew.t + flinchAt
-      assert.ok(flinchAt < chew.durationMs, 'the flinch lands inside the chew')
-      assert.deepEqual(eventsOf(events, 'preSwipe'), [{ type: 'preSwipe', t: flinch }])
-      const ext = eventsOf(events, 'chewExtend')
-      assert.equal(ext.length, 1)
-      const tell = flinch + (ext[0]?.loopMs ?? Number.NaN)
-      assert.ok(tell > chew.t + chew.durationMs, 'the tell came later than announced')
-      assert.deepEqual(eventsOf(events, 'tellStart'), [{ type: 'tellStart', t: tell, ex: 0 }])
+      const [chew0, chew1] = eventsOf(events, 'chewStart')
+      assert.ok(chew0 && chew1)
+      const flinch = chew0.t + flinchAt
+      assert.ok(flinchAt < chew0.durationMs, 'the flinch lands inside the chew')
+      assert.deepEqual(eventsOf(events, 'flinch'), [{ type: 'flinch', t: flinch, ex: 0 }])
+      assert.deepEqual(firstOf(events, 'cheapShot'), { type: 'cheapShot', t: flinch + bapTuning.cheapShotMs, cause: 'flinch', nerve: { mango: 3, cash: 4 } })
+      assert.equal(chew1.t, flinch + bapTuning.cheapShotMs + bapTuning.recoverCheapMs)
+      const tell = chew1.t + chew1.durationMs
+      assert.deepEqual(eventsOf(events, 'tellStart'), [{ type: 'tellStart', t: tell, ex: 1 }])
       const d = tell + 170
       assert.deepEqual(firstOf(events, 'dodge'), { type: 'dodge', t: d, dodgeMs: 170 })
       assert.deepEqual(
@@ -169,6 +171,7 @@ describe('bot plans', () => {
         ],
       )
       assert.equal(eventsOf(events, 'charged').length, 1)
+      assert.equal(eventsOf(events, 'bap').length, 0)
       assert.equal(firstOf(events, 'finisherRelease')?.success, true)
       const ends = eventsOf(events, 'exchangeEnd')
       assert.equal(ends.length, 1)
@@ -176,7 +179,7 @@ describe('bot plans', () => {
       const end = firstOf(events, 'roundEnd')
       assert.equal(end?.outcome, 'win')
       assert.equal(end?.reason, 'ko')
-      assert.deepEqual(end?.nerve, { mango: 4, cash: 0 })
+      assert.deepEqual(end?.nerve, { mango: 3, cash: 0 })
     }
   })
 })
@@ -192,7 +195,8 @@ describe('bot mechanics', () => {
   })
 
   test('a press while another is held lifts the held one first (one thumb)', () => {
-    const plan: Plan = [{ growlMs: 5000, swipeAt: 100, taps: [50] }]
+    // the hold starts late enough that the tell (not the bar's end) stops its growl
+    const plan: Plan = [{ growlAt: 900, growlMs: 5000, swipeAt: 100, taps: [50] }]
     const { inputs, events } = run(plan, 2)
     assertWellFormed(inputs)
     const tap = firstOf(events, 'counterTap')
@@ -208,24 +212,24 @@ describe('bot mechanics', () => {
     assert.deepEqual(b.events, a.events)
   })
 
-  test('a flinch re-aims the taps still pending at the moved tell; a tap already down keeps its release', () => {
+  test('a flinch drops the swipe and taps still pending for that tell; a tap already down keeps its release', () => {
     // Base = announced tell - 50: tap A goes down 20 ms before the flinch (held through it), tap B is
-    // planned 50 ms after the announced tell.
+    // planned 50 ms after the announced tell and never happens.
     const plan: Plan = [{ swipeAt: -50, taps: [-20, 100] }]
     for (const seed of [1, 2, 3]) {
       const { events, inputs } = run(plan, seed)
       assertWellFormed(inputs)
       const chew = firstOf(events, 'chewStart')
-      const ext = firstOf(events, 'chewExtend')
-      assert.ok(chew && ext)
+      const flinch = firstOf(events, 'flinch')
+      assert.ok(chew && flinch)
       const announced = chew.t + chew.durationMs
-      const moved = ext.t + ext.loopMs
-      assert.equal(ext.t, announced - 50)
-      const presses = inputs.filter((i) => i.kind === 'press').map((i) => i.t)
-      const releases = inputs.filter((i) => i.kind === 'release').map((i) => i.t)
-      assert.deepEqual(presses.slice(0, 2), [announced - 70, moved + 50])
-      assert.deepEqual(releases.slice(0, 2), [announced - 25, moved + 95])
-      assert.equal(firstOf(events, 'tellStart')?.t, moved)
+      assert.equal(flinch.t, announced - 50)
+      const next = eventsOf(events, 'chewStart')[1]
+      assert.ok(next)
+      const early = (i: Input): boolean => i.t < next.t
+      assert.deepEqual(inputs.filter((i) => i.kind === 'press' && early(i)).map((i) => i.t), [announced - 70])
+      assert.deepEqual(inputs.filter((i) => i.kind === 'release' && early(i)).map((i) => i.t), [announced - 25])
+      assert.equal(firstOf(events, 'tellStart'), undefined)
     }
   })
 
