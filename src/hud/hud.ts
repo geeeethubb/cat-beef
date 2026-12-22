@@ -1109,7 +1109,9 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       // the new prompt has the floor: BIG SLAP / WHIFF (drawn where the prompts are) step aside
       if (inner) for (const c of ringCalls) yieldCall(c, t)
     }
-    if (pr === 'growl' || growlP < 0) {
+    // kept current under the bap bar too: the bar takes over at the very instant the charge banks, and the growl
+    // prompt it gives back to must already read CHARGED (its label would cross-fade from HOLD TO GROWL in view)
+    if (pr === 'growl' || pr === 'bap' || growlP < 0) {
       const p = v.charged ? 1 : clamp01(v.growlProgress)
       if (p !== growlP) {
         growlP = p
