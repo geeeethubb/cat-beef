@@ -27,6 +27,44 @@ export const round = {
   rushUnlocked: false,
 } as const
 
+/** Game flow in the browser driver (src/game/app.ts): result gating, instant replay. */
+export const flow = {
+  /**
+   * After a win with the sleeper planned, a tap rematches only once HOOD STOLEN has been on screen
+   * this long (show ms). Without a sleeper the rematch opens with the result card.
+   */
+  sleeperSeenMs: 650,
+  /** Safety valve: a planned reveal that never arrives opens the rematch this long after the card (show ms). */
+  sleeperGiveUpMs: 4500,
+  /** Instant replay: playback speed, how far before the round end it starts and how long it runs on (sim ms). */
+  replaySpeed: 0.75,
+  replayLeadMs: 2600,
+  replayTailMs: 3200,
+  /**
+   * Silent catch-ups (a title demo that skips in, the replay start, a replay skip) run the sim at 60 Hz
+   * but pose the scene (the director update, nearly all of the cost) only every strideMs, then every
+   * step for the last tailMs, so springs, contacts and the lens settle where a live run leaves them.
+   * A replay skip covers the KO tumble: its stride stays within the director's 100 ms physics step.
+   */
+  catchUp: { strideMs: 250, skipStrideMs: 100, tailMs: 400 },
+} as const
+
+/** Title attract reel (src/sim/flow.ts): which demos loop and how long each payoff holds. */
+export const attract = {
+  /**
+   * After the payoff, hold this long (show ms) before the next demo: win = the victory pose, loss =
+   * CHEWED OUT with Cash back to chewing, tie = the car alarm, sleeper = HOOD STOLEN.
+   */
+  holdMs: { win: 1500, loss: 1700, tie: 2300, sleeper: 2100 },
+  /** The draw and the loss skip ahead silently to the first chew after this (sim ms from the round start). */
+  tieSkipMs: 14600,
+  lossSkipMs: 5400,
+  /** A skipping demo becomes visible this long before that chew starts (ms). */
+  leadInMs: 200,
+  /** Safety valve: a loop that never shows its payoff moves on this long after the round end (sim ms). */
+  maxTailMs: 9000,
+} as const
+
 /** Input recognition (docs/DESIGN.md §3). */
 export const input = {
   /**

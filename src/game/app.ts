@@ -11,12 +11,13 @@ import { Director, SHOW, type AudioPort } from './director.ts'
 import { Round } from '../sim/round.ts'
 import { GestureRecognizer } from '../sim/gestures.ts'
 import { Bot, ATTRACT, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, type Plan } from '../sim/bot.ts'
+import { attractOver, demoStartMs, rematchOpen as rematchGate, reelDemo, type Demo, type FlowView } from '../sim/flow.ts'
 import type { GameEvent, Input, Outcome } from '../sim/types.ts'
 import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
-import { rules, round as R, render as budget } from '../tuning.ts'
+import { flow, rules, round as R, render as budget } from '../tuning.ts'
 
 type Mode = 'title' | 'fight' | 'replay'
 
@@ -122,12 +123,16 @@ export async function startApp(): Promise<void> {
   let sleeperResult = false
   let sessionWon = false
   let attractSeed = 1 + Math.floor(Math.random() * 1e6)
+  /** Title reel: loops played so far and the demo on screen. */
+  let reelK = 0
+  let demo: Demo | null = null
   let dodges = Number(localStorage.getItem(LS.dodges) ?? 0)
   const gestures = new GestureRecognizer({ mirror: settings.leftHanded })
+  /** Show time HOOD STOLEN appeared this round (NaN until the director reveals the sleeper). */
+  let sleeperSeenAt = NaN
   // replay timeline
   let replayBase = 0
   let replayOffset = 0
-  const REPLAY_SPEED = 0.75
 
   function begin(seed: number, introMs: number, t: number, player: Bot | null, forceSleeper = false): void {
     round = new Round({ seed, introMs, forceSleeper })
@@ -136,18 +141,72 @@ export async function startApp(): Promise<void> {
     endT = NaN
     outcome = null
     sleeperResult = false
+    sleeperSeenAt = NaN
     audio.stopAll(t)
     round.start(t)
     roundAt = t
     pump()
   }
 
+  /**
+   * Next title demo: the reel rotates plans (win, flinch, draw, hood stolen, loss) on a fresh seed each
+   * loop. Long demos start in the past and run silently up to now, so the loop opens on a chew.
+   */
   function startAttract(t: number): void {
     mode = 'title'
     director.replay = false
     director.attract = true
-    begin(attractSeed++, R.introMs, t, new Bot(ATTRACT))
+    demo = reelDemo(reelK++)
+    const seed = attractSeed++
+    const skip = demoStartMs(demo, seed)
+    begin(seed, R.introMs, t - skip, new Bot(demo.plan), demo.forceSleeper)
+    if (skip > 0) fastForward(t)
   }
+
+  /** Play the round silently from its current time up to t (the bot and the director keep up; nothing sounds). */
+  function fastForward(to: number): void {
+    catchUp('title', roundAt, to, flow.catchUp.strideMs, (s) => {
+      if (bot) feed2(bot.step(round.state, fresh, s))
+      fresh = []
+      round.advanceTo(s)
+      roundAt = Math.max(roundAt, s)
+      pump()
+    })
+  }
+
+  /**
+   * Silent catch-up from `from` to `to`: `simAt(t)` moves the sim (inputs, round, events into the
+   * director) every 60 Hz step exactly as a live run does; the director update, which poses every actor
+   * and is nearly all of the cost, runs every `strideMs` until the last flow.catchUp.tailMs and then
+   * every step, so the scene lands where a live run leaves it without a long frame. Nothing sounds.
+   */
+  function catchUp(kind: string, from: number, to: number, strideMs: number, simAt: (t: number) => void): void {
+    const wall = performance.now()
+    const silent = director.audio
+    director.audio = null
+    const h = 1000 / 60
+    let posed = from
+    let poses = 1
+    for (let s = from + h; s < to; s += h) {
+      simAt(s)
+      if (s >= to - flow.catchUp.tailMs || s - posed >= strideMs - 1e-6) {
+        director.update(s, aspect())
+        posed = s
+        poses++
+        showNow = director.show(s)
+        noteSleeper()
+      }
+    }
+    simAt(to)
+    director.update(to, aspect())
+    showNow = director.show(to)
+    noteSleeper()
+    director.audio = silent
+    catchUps.push({ kind, simMs: Math.round(to - from), poses, ms: Math.round((performance.now() - wall) * 10) / 10 })
+    if (catchUps.length > 20) catchUps.shift()
+  }
+  /** Recent catch-ups (probes): what ran, how much sim time, how many director updates, main-thread ms. */
+  const catchUps: Array<{ kind: string; simMs: number; poses: number; ms: number }> = []
 
   function startFight(t: number): void {
     audio.unlock()
@@ -165,12 +224,34 @@ export async function startApp(): Promise<void> {
   function rematch(t: number): void {
     if (mode === 'replay') return
     director.attract = false
-    audio.play('rematchWhoosh', t)
     const seed = (round.seed * 1103515245 + 12345) & 0x7fffffff
     const plan = q.get('plan')
     begin(seed, R.rematchIntroMs, t, plan && PLANS[plan] ? new Bot(PLANS[plan]!) : null, !sessionWon)
     lastRound = { seed, introMs: R.rematchIntroMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
     mode = 'fight'
+    // after begin(): its stopAll() would silence a whoosh scheduled before it
+    audio.play('rematchWhoosh', t)
+  }
+
+  /** What the flow rules (src/sim/flow.ts) need to know about the round's end, at sim time t. */
+  function flowView(t: number): FlowView {
+    return {
+      now: t,
+      endT,
+      showNow,
+      outcome,
+      resultShown: director.resultShown,
+      resultAt: director.resultAt,
+      sleeperPlanned: director.sleeperPlanned,
+      sleeperSeenAt,
+    }
+  }
+  /** A tap rematches only in a fight, once the result card (and a planned HOOD STOLEN) has shown. */
+  const rematchOpen = (t: number): boolean => mode === 'fight' && rematchGate(flowView(t))
+
+  /** A tap on the game area after the round: a rematch request, never game input. */
+  function tapAfterRound(t: number): void {
+    if (rematchOpen(t)) rematch(t)
   }
 
   function startReplay(): void {
@@ -179,24 +260,21 @@ export async function startApp(): Promise<void> {
     director.replay = true
     director.attract = false
     const lr = lastRound
-    // re-simulate the same seed and inputs; start the show about 2.6 s before the end
+    // re-simulate the same seed and inputs; start the show flow.replayLeadMs before the end
     round = new Round({ seed: lr.seed, introMs: lr.introMs, forceSleeper: lr.forceSleeper })
     bot = null
-    const startShow = Math.max(lr.startT, lr.endT - 2600)
+    sleeperSeenAt = NaN
+    const startShow = Math.max(lr.startT, lr.endT - flow.replayLeadMs)
     audio.stopAll(clock())
     round.start(lr.startT)
     replayLog = lr.log
     replayK = 0
     // fast-forward silently up to startShow
-    const silentAudio = director.audio
-    director.audio = null
-    for (let t = lr.startT; t < startShow; t += 1000 / 60) {
+    catchUp('replayStart', lr.startT, startShow, flow.catchUp.strideMs, (t) => {
       replayFeedTo(t)
       round.advanceTo(t)
       for (const e of round.drain()) director.handle(e)
-      director.update(t, aspect())
-    }
-    director.audio = silentAudio
+    })
     replayBase = clock()
     replayOffset = startShow
     cam.cut('overShoulder', director.show(startShow))
@@ -211,7 +289,45 @@ export async function startApp(): Promise<void> {
       round.input(f.input)
     }
   }
-  const replayTime = (): number => replayOffset + (clock() - replayBase) * REPLAY_SPEED
+  const replayTime = (): number => replayOffset + (clock() - replayBase) * flow.replaySpeed
+
+  /** One replay step at replay time rt (live playback and the silent skip share it). */
+  function replayStep(rt: number): void {
+    replayFeedTo(rt)
+    round.advanceTo(rt)
+    pump()
+    audio.syncClock(rt)
+    director.update(rt, aspect())
+    showNow = director.show(rt)
+    noteSleeper()
+  }
+  /** Back to the result screen of the real round. */
+  function endReplay(): void {
+    mode = 'fight'
+    director.replay = false
+    cam.cut('combat', showNow)
+  }
+  /**
+   * A tap during the instant replay skips it: the rest of the replay (every logged input, the round
+   * end, the result and a planned reveal) runs silently in one go, then the result returns at once.
+   */
+  function skipReplay(): void {
+    if (mode !== 'replay') return
+    const until = endT + flow.replayTailMs
+    // now: the engine clock follows replay time here, so a live-clock time would lie in its future
+    audio.stopAll()
+    const from = Math.min(replayTime(), until)
+    catchUp('replaySkip', from, until, flow.catchUp.skipStrideMs, (rt) => {
+      replayFeedTo(rt)
+      round.advanceTo(rt)
+      pump()
+    })
+    endReplay()
+  }
+  /** Remember when HOOD STOLEN first showed (the rematch gate waits a beat after it). */
+  function noteSleeper(): void {
+    if (director.sleeperRevealed && Number.isNaN(sleeperSeenAt)) sleeperSeenAt = showNow
+  }
 
   const eventLog: Array<GameEvent & { mode: Mode }> = []
   function pump(): void {
@@ -233,7 +349,6 @@ export async function startApp(): Promise<void> {
         dodges++
         localStorage.setItem(LS.dodges, String(dodges))
       }
-      if (e.type === 'rematch' && mode === 'fight') queueMicrotask(() => rematch(e.t))
     }
   }
 
@@ -256,7 +371,8 @@ export async function startApp(): Promise<void> {
       startFight(tOf(e))
       return
     }
-    if (mode === 'replay') return
+    if (mode === 'replay') return skipReplay()
+    if (round.state.phase === 'over') return tapAfterRound(tOf(e))
     if (!e.isPrimary && gestures.activeGesture !== null) return
     frameEl.setPointerCapture(e.pointerId)
     feed(gestures.pointerDown(e.pointerId, tOf(e), e.clientX, e.clientY))
@@ -275,7 +391,13 @@ export async function startApp(): Promise<void> {
     if (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow')) e.preventDefault()
     audio.unlock()
     if (paused()) return
-    if (mode === 'title' && (e.code === 'Space' || e.code === 'Enter')) return startFight(tOf(e))
+    const pressKey = e.code === 'Space' || e.code === 'Enter'
+    if (mode === 'title' && pressKey) return startFight(tOf(e))
+    if (mode === 'replay' && pressKey && !e.repeat) return skipReplay()
+    if (mode === 'fight' && round.state.phase === 'over' && pressKey && gestures.activeGesture === null) {
+      if (!e.repeat) tapAfterRound(tOf(e))
+      return
+    }
     feed(gestures.keyDown(e.code, tOf(e), e.repeat))
   })
   window.addEventListener('keyup', (e) => feed(gestures.keyUp(e.code, tOf(e))))
@@ -334,11 +456,13 @@ export async function startApp(): Promise<void> {
     else if (mode === 'title') view.screen = 'title'
     else if (director.resultShown && outcome && mode !== 'replay') {
       view.screen = 'result'
+      const open = rematchOpen(now)
       view.result = {
         outcome,
         sleeper: sleeperResult,
-        canReplay: lastRound !== null && !Number.isNaN(lastRound.endT),
-        canRematch: now >= endT + R.resultLockMs,
+        sleeperRevealed: director.sleeperRevealed,
+        canReplay: open && lastRound !== null && !Number.isNaN(lastRound.endT),
+        canRematch: open,
       }
     } else view.screen = 'fight'
     if (view.screen !== 'result') view.result = null
@@ -354,18 +478,8 @@ export async function startApp(): Promise<void> {
   function step(now: number): void {
     if (mode === 'replay') {
       const rt = replayTime()
-      replayFeedTo(rt)
-      round.advanceTo(rt)
-      pump()
-      audio.syncClock(rt)
-      director.update(rt, aspect())
-      showNow = director.show(rt)
-      if (rt > endT + 3200) {
-        // back to the result screen of the real round
-        mode = 'fight'
-        director.replay = false
-        cam.cut('combat', showNow)
-      }
+      replayStep(rt)
+      if (rt > endT + flow.replayTailMs) endReplay()
       return
     }
     if (bot) feed2(bot.step(round.state, fresh, now))
@@ -376,7 +490,8 @@ export async function startApp(): Promise<void> {
     audio.syncClock(now)
     director.update(now, aspect())
     showNow = director.show(now)
-    if (mode === 'title' && !Number.isNaN(endT) && now > endT + 6500) startAttract(now)
+    noteSleeper()
+    if (mode === 'title' && attractOver(flowView(now))) startAttract(now)
   }
   function feed2(inputs: Input[]): void {
     for (const i of inputs) {
@@ -426,7 +541,8 @@ export async function startApp(): Promise<void> {
     mode = 'fight'
     director.attract = false
     begin(Number(q.get('seed') ?? 7), R.introMs, 0, new Bot(PLANS[q.get('plan') ?? 'clean'] ?? CLEAN_KO), q.get('sleeper') === '1')
-    lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: false, log: recorded, startT: 0, endT: NaN }
+    // the replay re-simulates with the same sleeper flag, so it ends the way this round did
+    lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: q.get('sleeper') === '1', log: recorded, startT: 0, endT: NaN }
   }
   requestAnimationFrame(frame)
 
@@ -471,6 +587,18 @@ export async function startApp(): Promise<void> {
         return btoa(bin)
       },
       state: () => round.state,
+      catchUps: () => catchUps.slice(),
+      /** Presentation flags the flow rules read (probes): result, sleeper, and the title demo on screen. */
+      director: () => ({
+        resultShown: director.resultShown,
+        resultAt: director.resultAt,
+        sleeperPlanned: director.sleeperPlanned,
+        sleeperRevealed: director.sleeperRevealed,
+        sleeperSeenAt,
+        showNow,
+        demo: mode === 'title' && demo ? demo.name : null,
+        reelK,
+      }),
       /** Recent game events (tests): each carries the app mode it happened in. */
       events: () => eventLog.slice(),
       /** Sim time now (pause-excluded). */

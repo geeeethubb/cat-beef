@@ -770,7 +770,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
           announce('Car alarm. Draw.')
         }
       }
-      if (phase === 'main' && r.outcome === 'win' && r.sleeper && t - resultT0 >= sleeperDelayMs) {
+      const revealed = r.sleeperRevealed ?? t - resultT0 >= sleeperDelayMs
+      if (phase === 'main' && r.outcome === 'win' && r.sleeper && revealed) {
         phase = 'sleeper'
         ds.phase = 'sleeper'
         enterHead(stolen, 'rise')

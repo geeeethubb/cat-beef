@@ -23,8 +23,13 @@ export interface HudResult {
   outcome: HudOutcome
   /** The sleeper steals the hood after a win. HOOD STOLEN follows BEEF SETTLED. */
   sleeper: boolean
+  /**
+   * The scene has revealed the sleeper: HOOD STOLEN replaces BEEF SETTLED on this frame. When omitted,
+   * HOOD STOLEN follows `sleeperDelayMs` after the result appears.
+   */
+  sleeperRevealed?: boolean
   canReplay: boolean
-  /** False during the result lock: the REMATCH plate and the tap hint stay hidden. */
+  /** False while a tap cannot rematch yet: the REMATCH plate and the tap hint stay hidden. */
   canRematch: boolean
 }
 
