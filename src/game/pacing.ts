@@ -205,13 +205,15 @@ export interface GovernorTuning {
    * improved by probeGain (or is no longer slow). Frames snap to whole refreshes, so a tenth may not show yet.
    * With a GPU timer it steps on while the GPU does not fit (its time per tenth is no guide: the shots change the
    * load as much as a tenth does); if the GPU fits and frames are no faster, the cadence is not the GPU's
-   * (cadenceNotGpu). Without a timer it steps on up to probeSteps tenths. A probe that bought nothing is all
-   * undone, and step-downs back off for backoffMs, doubling.
+   * (cadenceNotGpu); if they are faster by less than probeGain but more than probeNone, it is kept (the timer's
+   * spikes still cost frames). Without a timer it steps on up to probeSteps tenths. A probe that bought nothing is
+   * all undone, and step-downs back off for backoffMs, doubling.
    */
   probeMs: number
   probeSteps: number
   probeFrames: number
   probeGain: number
+  probeNone: number
   backoffMs: number
   backoffMaxMs: number
   /** Frames this soon after a scale change are not judged (the resize itself costs a frame). */
@@ -322,7 +324,13 @@ export class ResolutionGovernor {
             this.probe = next
           })
         }
+        if (fits && this.emaI < p.before * (1 - c.probeNone)) {
+          // the GPU fits now and frames are a little faster (its spikes still cost frames): keep it
+          this.backoff = c.backoffMs
+          return this.scale
+        }
         if (fits) {
+          // the GPU fits and frames are no faster at all: their cadence is not the GPU's
           why = 'probe undone, gpu fits'
           this.cadenceNotGpu = true
         }
