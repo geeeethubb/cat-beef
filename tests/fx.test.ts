@@ -476,7 +476,8 @@ describe('ImpactFx', () => {
       }
       s.fx.update(t, linear)
       for (const star of s.fx.stats().stars) {
-        assert.ok(star.clear >= 0, `${star.kind} ${star.n} at age ${star.age}: an eye is inside the star (${star.clear} px)`)
+        assert.ok(star.clear >= 0 || star.alpha <= 0.05, `${star.kind} ${star.n} at age ${star.age}: an eye is inside the star (${star.clear} px)`)
+        assert.equal(star.alpha, T.star.opacity[Math.min(3, Math.floor(star.age / T.star.frameMs))], 'drawn whole while the faces hold still')
         if (star.kind === 'counter') seen.set(star.n, Math.max(seen.get(star.n) ?? 0, star.r))
       }
     }

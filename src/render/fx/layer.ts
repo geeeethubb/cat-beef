@@ -49,7 +49,10 @@ export interface FxOptions {
   renderer?: THREE.WebGLRenderer | null
 }
 
-/** A star's disc on screen (CSS px) and how far the nearest eye sits outside its drawn edge (negative: inside). */
+/**
+ * A star's disc on screen (CSS px), how far the nearest eye's centre sits outside its drawn edge (negative: inside) and
+ * the opacity it is drawn at.
+ */
 export interface FxStarStat {
   kind: FxKind
   n: number
@@ -58,6 +61,7 @@ export interface FxStarStat {
   y: number
   r: number
   clear: number
+  alpha: number
 }
 
 type Look = 'star' | 'flash' | 'burst' | 'sparks' | 'duckDust' | 'boxDust'
@@ -300,7 +304,8 @@ export class ImpactFx {
           clear = Math.min(clear, Math.hypot(s.sx - f[b]!, s.sy - f[b + 1]!) - r, Math.hypot(s.sx - f[b + 2]!, s.sy - f[b + 3]!) - r)
         }
         const c = px(s.sx, s.sy)
-        stars.push({ kind: e.kind, n: e.n, age: Math.round(this.showNow - e.birth), x: c.x, y: c.y, r: Math.round(r * w * 10) / 10, clear: Math.round(clear * w * 10) / 10 })
+        const alpha = (T.star.opacity[s.drawing] ?? 1) * this.starFade(s.sx, s.sy, s.r)
+        stars.push({ kind: e.kind, n: e.n, age: Math.round(this.showNow - e.birth), x: c.x, y: c.y, r: Math.round(r * w * 10) / 10, clear: Math.round(clear * w * 10) / 10, alpha: Math.round(alpha * 100) / 100 })
       }
     const eyes = w > 0 ? { mango: [px(f[0]!, f[1]!), px(f[2]!, f[3]!)], cash: [px(f[7]!, f[8]!), px(f[9]!, f[10]!)] } : null
     return {
@@ -419,9 +424,10 @@ export class ImpactFx {
 
   /**
    * Readability guard at screen point (sx, sy): 0 over either cat's eyes or mouth, 1 clear of them. pad is the
-   * mark's own half width there (frame widths).
+   * mark's own half width there (frame widths). wide: the whole face, eyes to muzzle and cheeks, is kept clear
+   * (sparks: decoration frames a face, it never sits on one).
    */
-  private guard(sx: number, sy: number, pad: number): number {
+  private guard(sx: number, sy: number, pad: number, wide = false): number {
     const G = T.guard
     const f = this.faces
     let g = 1
@@ -438,6 +444,13 @@ export class ImpactFx {
         smooth(e0, e1, Math.hypot(sx - f[b + 2]!, sy - f[b + 3]!)),
         smooth(m0, m0 + G.featherM * k, Math.hypot(sx - f[b + 4]!, sy - f[b + 5]!)),
       )
+      if (wide) {
+        // the face's middle: halfway from between the eyes to the mouth
+        const cx = (f[b]! + f[b + 2]!) / 4 + f[b + 4]! / 2
+        const cy = (f[b + 1]! + f[b + 3]!) / 4 + f[b + 5]! / 2
+        const r0 = G.faceM * k + pad
+        g = Math.min(g, smooth(r0, r0 + G.featherM * k, Math.hypot(sx - cx, sy - cy)))
+      }
       if (g <= 0) return 0
     }
     return g
@@ -590,9 +603,9 @@ export class ImpactFx {
   }
 
   /**
-   * Where the star goes (once, at the contact): on the line from the victim's eyes through the contact, tipped up,
-   * as near the contact as its disc allows while clearing all four eyes and most of both mouths through every
-   * drawing; other directions cost more, and a smaller star is tried before giving up.
+   * Where the star goes (once, at the contact): out from the contact toward the attacker's face, tipped up, as near
+   * the contact as its disc allows while clearing all four eyes and most of both mouths through every drawing;
+   * other directions cost more, and a smaller star is tried before giving up.
    */
   private placeStar(e: Effect, victim: 0 | 1): void {
     const S = T.star
@@ -600,9 +613,11 @@ export class ImpactFx {
     this.toScreen(e.anchor.x, e.anchor.y, e.anchor.z)
     const cx = this.sc.x
     const cy = this.sc.y
+    // toward the attacker's face (the gap between the two): the struck head recoils the other way, out from under it
     const vb = victim * 7
-    let ux = cx - (f[vb]! + f[vb + 2]!) / 2
-    let uy = cy - (f[vb + 1]! + f[vb + 3]!) / 2
+    const ab = (1 - victim) * 7
+    let ux = (f[ab]! + f[ab + 2]! - f[vb]! - f[vb + 2]!) / 2
+    let uy = (f[ab + 1]! + f[ab + 3]! - f[vb + 1]! - f[vb + 3]!) / 2
     const ul = Math.hypot(ux, uy)
     if (ul > 1e-6) {
       ux /= ul
@@ -943,23 +958,32 @@ export class ImpactFx {
     return o
   }
 
+  /**
+   * A star is placed clear of the eyes; if a face moves into it after all, it gives way: whole while the eye is
+   * outside its drawn disc, gone once the eye's centre is a tenth inside the edge (sprite half width r, frame widths).
+   */
+  private starFade(sx: number, sy: number, r: number): number {
+    const f = this.faces
+    const vis = r * STAR_FILL
+    let g = 1
+    for (let c = 0; c < 2; c++) {
+      const b = c * 7
+      const k = f[b + 6]!
+      if (!(k > 0)) continue
+      const a = 0.9 * vis
+      const z = vis + T.guard.eyeCoreM * k
+      g = Math.min(g, smooth(a, z, Math.hypot(sx - f[b]!, sy - f[b + 1]!)), smooth(a, z, Math.hypot(sx - f[b + 2]!, sy - f[b + 3]!)))
+    }
+    return g
+  }
+
   private drawStar(e: Effect): void {
     const s = this.starPlacement(e)
     if (!s) {
       if (this.showNow - e.birth >= 0) e.live = false
       return
     }
-    // placed clear of the eyes; if a face moves into it after all, it gives way
-    const f = this.faces
-    const r = s.r * STAR_FILL
-    let g = 1
-    for (let c = 0; c < 2; c++) {
-      const b = c * 7
-      const k = f[b + 6]!
-      if (!(k > 0)) continue
-      const er = T.guard.eyeM * k
-      g = Math.min(g, smooth(0.55 * r + er, 0.8 * r + er, Math.hypot(s.sx - f[b]!, s.sy - f[b + 1]!)), smooth(0.55 * r + er, 0.8 * r + er, Math.hypot(s.sx - f[b + 2]!, s.sy - f[b + 3]!)))
-    }
+    const g = this.starFade(s.sx, s.sy, s.r)
     const o = this.sw
     o.x = s.x
     o.y = s.y
@@ -1039,7 +1063,7 @@ export class ImpactFx {
       const size = e.rnd[b + 4]!
       const kind = e.rnd[b + 5]!
       const reach = kind === 1 ? size * 1.6 : size
-      const guard = this.guard(this.sc.x, this.sc.y, reach / (d * this.fw1))
+      const guard = this.guard(this.sc.x, this.sc.y, reach / (d * this.fw1), true)
       if (guard <= 0.01) continue
       // velocity now, on screen: the streak lies along it
       const wx = vx * vk

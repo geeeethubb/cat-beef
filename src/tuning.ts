@@ -234,10 +234,11 @@ export const fx = {
     /** Per drawing, how far the burst has blown outward from the face (star widths). */
     drift: [0, 0.05, 0.12, 0.2],
     /**
-     * Placement: the star sits on the line from the struck face's eyes through the contact, tipped up the screen by
-     * upBias, as close to the contact as it can while its disc (coverK of the sprite) stays clear of all four eyes
-     * and most of both mouths (mouthK of its radius), at minAway..maxAway star widths out. Turning off that line
-     * costs turnCost per 90 degrees; when nothing clears, the star shrinks (up to 24%) before it gives up.
+     * Placement: the star bursts out of the contact toward the attacker's face (the struck head recoils the other
+     * way), tipped up the screen by upBias, as close to the contact as it can while its disc (coverK of the drawn
+     * burst) stays clear of all four eyes (by guard.eyeM) and most of both mouths (mouthK of its radius), at
+     * minAway..maxAway star widths out. Turning off that line costs turnCost per 90 degrees; when nothing clears, the
+     * star shrinks (up to 24%) before it gives up.
      */
     upBias: 0.6,
     minAway: 0.12,
@@ -255,9 +256,11 @@ export const fx = {
   flash: { ms: 32, size: 0.085, opacity: 0.8, pullM: 0.06 },
   /**
    * Faces stay readable: trails, sparks and dust fade out over both cats' eyes and mouths (radius eyeM / mouthM around
-   * each, feathered over featherM, all in metres at the face, plus the mark's own half width).
+   * each, feathered over featherM, all in metres at the face, plus the mark's own half width); sparks also keep off
+   * the whole face (faceM around its middle, halfway from between the eyes to the mouth). eyeCoreM is the eye itself:
+   * a star whose face moves into it fades out as its edge crosses the eye.
    */
-  guard: { eyeM: 0.012, mouthM: 0.012, featherM: 0.012 },
+  guard: { eyeM: 0.012, mouthM: 0.012, featherM: 0.012, faceM: 0.045, eyeCoreM: 0.005 },
   /**
    * BIG SLAP (art 06): a gold smear ribbon along Mango's paw path through the swing and the hit, built from the paw's
    * recorded positions. It opens on the release (the windup voice stops) and closes followMs after the contact;
