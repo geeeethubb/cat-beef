@@ -225,7 +225,9 @@ def paint_paper(ctx, page):
         if p.kind != 'paper':
             continue
         mm, lu, lv = face_coords(ctx, p)
-        s = pt.sample_bilinear(page, np.clip(lu, 0, 1), np.clip(lv, 0, 1), wrap=False)
+        # the page image's rows run the other way to the sheet's v: sample 1 - v so the masthead
+        # reads upright from the street ("THE DAILY BEEF", not upside down)
+        s = pt.sample_bilinear(page, np.clip(lu, 0, 1), np.clip(1 - lv, 0, 1), wrap=False)
         a2 = pt.mix(alb, s[..., :3], s[..., 3:4])
         if p.name.endswith('_bot'):
             a2 = a2 * 0.8

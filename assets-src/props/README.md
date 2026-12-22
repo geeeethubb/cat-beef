@@ -160,7 +160,9 @@ boxes                (cb_name boxes_root)
 box_1 is the open MARLIN DELI box facing the koBoxes camera; box_3 sits on box_2; box_5 sits on
 the knocked-over box_4. Panels bulge 6-10 mm, box_1 and box_4 have a crushed corner (a flat
 creased facet, `BoxSpec.crush`), box_1's flaps are folded once along a crease (two flat
-segments) and its cut tape ends stay on the front and back walls. Lighting is baked into each box, so a box that tumbles keeps its baked
+segments) and its cut tape ends stay on the front and back walls. The newspaper's page image is
+sampled with v flipped (`boxes_paint.paint_paper`), so the masthead reads "THE DAILY BEEF" from
+the street. Lighting is baked into each box, so a box that tumbles keeps its baked
 light (fine for a short KO beat). Fade `boxes_shadow` out (material opacity) once boxes move.
 
 ### props.glb
