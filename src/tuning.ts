@@ -290,13 +290,13 @@ export const fx = {
   },
   /**
    * Motion lines along a swiping paw (art 04): thin tapered strokes beside the path, each stretch fading lifeMs after
-   * the paw passed it, at most lenMs of path, only where the paw moves faster than speedMs. Cash: three white lines on
-   * his strike and on the swipe over the ducked Mango. Mango: two warm arcs on each counter slap (art 05's motion
-   * arc). Offsets are metres across the path, toward the top of the screen.
+   * the paw passed it, at most lenMs of path and maxFrac of the frame width on screen, only where the paw moves faster
+   * than speedMs. Cash: two white lines on his strike and on the swipe over the ducked Mango. Mango: two warm arcs on
+   * each counter slap (art 05's motion arc). Offsets are metres across the path, toward the top of the screen.
    */
   lines: {
-    cash: { offsetsM: [0.024, 0.046, -0.018], halfWidthM: [0.0034, 0.0026, 0.0022], lenMs: 70, lifeMs: 100, fadeMs: 80, speedMs: [3, 7] },
-    mango: { offsetsM: [0.02, 0.04], halfWidthM: [0.003, 0.0022], lenMs: 40, lifeMs: 80, fadeMs: 70, speedMs: [5, 12] },
+    cash: { offsetsM: [0.024, 0.046], halfWidthM: [0.0034, 0.0026], lenMs: 70, lifeMs: 100, fadeMs: 80, speedMs: [3, 7], maxFrac: 0.28 },
+    mango: { offsetsM: [0.02, 0.04], halfWidthM: [0.003, 0.0022], lenMs: 40, lifeMs: 80, fadeMs: 70, speedMs: [5, 12], maxFrac: 0.34 },
   },
   /**
    * Dust (normal blend) pulled pullM toward the lens so the hood, paws and box walls never bury it. Duck: puffs out
@@ -349,8 +349,8 @@ export const fx = {
     fur: '#f0a352',
     boxDust: '#c9b595',
   },
-  /** Reduced motion: smaller, shorter, fewer sparks and puffs, no flash over a face. */
-  reduced: { size: 0.78, life: 0.7, sparks: 0.4, dust: 0.5, lines: 0.75 },
+  /** Reduced motion: smaller, shorter, fewer sparks, puffs and lines, no flash over a face. */
+  reduced: { size: 0.78, life: 0.7, sparks: 0.4, dust: 0.5, lines: 0.5 },
   /** Fixed pools (no allocation while playing) and the paw path history (samples; the quarter-speed capture steps 240 Hz). */
   capacity: { effects: 16, sprites: 64, ribbons: 10, ribbonPoints: 24, history: 160 },
 } as const

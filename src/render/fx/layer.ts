@@ -120,6 +120,8 @@ interface Trail {
   lifeMs: number
   lo: number
   hi: number
+  /** Longest stretch drawn on screen (frame widths; Infinity: the smear). */
+  maxFrac: number
   /** Offset direction sign, fixed when the trail is first drawn (lines stay on one side of the path). */
   sign: number
 }
@@ -179,6 +181,8 @@ export class ImpactFx {
   private readonly uvTable: Array<readonly [number, number, number]>
   private readonly col: Record<keyof typeof T.colors, THREE.Color>
   private readonly drainFn = (e: FxEvent): void => this.spawn(e)
+  /** Reseeded per effect from its cue (fxSeed): the same contact always draws the same particles. */
+  private readonly rng = new FxRng(0)
   private readonly placed = { x: 0, y: 0, z: 0, hw: 0, drawing: 0, sx: 0, sy: 0, r: 0 }
   /** Sprites drawn this frame by kind (probes). */
   private readonly drawn = { stars: 0, flashes: 0, sparks: 0, dust: 0 }
@@ -222,7 +226,7 @@ export class ImpactFx {
         az: new THREE.Vector3(),
         rnd: new Float32Array(MAX_PARTICLES * PARTICLE_VALUES),
       })
-    for (let i = 0; i < 6; i++) this.trails.push({ live: false, style: 'cash', who: 1, from: 0, until: 0, fadeMs: 0, lenMs: 0, lifeMs: 0, lo: 0, hi: 1, sign: 0 })
+    for (let i = 0; i < 6; i++) this.trails.push({ live: false, style: 'cash', who: 1, from: 0, until: 0, fadeMs: 0, lenMs: 0, lifeMs: 0, lo: 0, hi: 1, maxFrac: Infinity, sign: 0 })
     this.group.name = 'fx'
     this.group.add(this.ribbons.mesh, this.sprites.mesh)
     scene.add(this.group)
@@ -401,9 +405,8 @@ export class ImpactFx {
     if (this.facesAt === this.showNow) return
     this.facesAt = this.showNow
     const f = this.faces
-    const cats = [this.cast.mango, this.cast.cash] as const
     for (let c = 0; c < 2; c++) {
-      const rig = cats[c]!.rig
+      const rig = (c === 0 ? this.cast.mango : this.cast.cash).rig
       const b = c * 7
       const l = rig.worldPos('eye_L', this.v4)
       const dl = this.toScreen(l.x, l.y, l.z)
@@ -484,6 +487,7 @@ export class ImpactFx {
       t.lifeMs = T.smear.lifeMs
       t.lo = T.smear.speedMs[0]
       t.hi = T.smear.speedMs[1]
+      t.maxFrac = Infinity
     } else {
       const L = style === 'cash' ? T.lines.cash : T.lines.mango
       t.fadeMs = L.fadeMs
@@ -491,6 +495,7 @@ export class ImpactFx {
       t.lifeMs = L.lifeMs
       t.lo = L.speedMs[0]
       t.hi = L.speedMs[1]
+      t.maxFrac = L.maxFrac
     }
     t.sign = 0
     return t
@@ -569,7 +574,7 @@ export class ImpactFx {
 
   /** A slap or strike lands: impact star (placed clear of the eyes), cheek flash. */
   private contactBurst(ev: FxEvent, birth: number, attacker: FxActor, paw: string, victim: FxActor, v: 0 | 1, cheek: string, frac: number, cyan: number): void {
-    const rng = new FxRng(fxSeed(ev.kind, ev.t, ev.n))
+    const rng = this.rng.reseed(fxSeed(ev.kind, ev.t, ev.n))
     const c = victim.rig.worldPos(cheek, this.v2)
     const anchor = this.v3.copy(attacker.rig.worldPos(paw, this.v1)).lerp(c, 0.5)
     this.ensureFaces()
@@ -690,7 +695,7 @@ export class ImpactFx {
   private finisherHit(ev: FxEvent, birth: number): void {
     const { mango, cash } = this.cast
     const S = T.sparks
-    const rng = new FxRng(fxSeed(ev.kind, ev.t, ev.n))
+    const rng = this.rng.reseed(fxSeed(ev.kind, ev.t, ev.n))
     const a = mango.rig.worldPos('socket_paw_R', this.v1)
     const c = cash.rig.worldPos('socket_cheek_L', this.v2)
     const anchor = this.v3.copy(a).lerp(c, 0.5)
@@ -773,7 +778,7 @@ export class ImpactFx {
     const D = T.dust.duck
     const s = this.slot()
     if (!s) return
-    const rng = new FxRng(fxSeed(ev.kind, ev.t, ev.n))
+    const rng = this.rng.reseed(fxSeed(ev.kind, ev.t, ev.n))
     const l = mango.rig.worldPos('socket_paw_L', this.v1)
     const r = mango.rig.worldPos('socket_paw_R', this.v2)
     this.flatAxes(s)
@@ -802,7 +807,7 @@ export class ImpactFx {
     const D = T.dust.boxes
     const s = this.slot()
     if (!s) return
-    const rng = new FxRng(fxSeed(ev.kind, ev.t, ev.n))
+    const rng = this.rng.reseed(fxSeed(ev.kind, ev.t, ev.n))
     this.flatAxes(s)
     // the open box he lands in (the set's box_1, still at home at the landing); without the set, around Cash
     const box = this.scene.getObjectByName('box_1')
@@ -1162,7 +1167,10 @@ export class ImpactFx {
     const path = this.paths[t.who]
     if (path.size < 2) return
     const tb = Math.min(now, t.until, path.last)
-    const ta = Math.max(t.from, tb - t.lenMs, path.first)
+    let ta = Math.max(t.from, tb - t.lenMs, path.first)
+    if (!(tb - ta > 1)) return
+    // strokes stay about a forearm long on screen (art 04), however fast the paw crossed a close lens
+    if (t.maxFrac < Infinity) ta = this.clipToScreen(path, ta, tb, t.maxFrac)
     if (!(tb - ta > 1)) return
     const fade = now <= t.until ? 1 : 1 - (now - t.until) / t.fadeMs
     const P = this.ribbons.points
@@ -1251,6 +1259,33 @@ export class ImpactFx {
         this.ribbonPoint(r, k, hw * taper, off, RIBBON_LINE, c, a * 0.95 * g, u)
       }
     }
+  }
+
+  /**
+   * The latest start in [ta, tb] from which the path up to tb is at most `max` frame widths long on screen, walking
+   * back from tb at the ribbon's own resolution.
+   */
+  private clipToScreen(path: PathHistory, ta: number, tb: number, max: number): number {
+    const P = this.ribbons.points
+    const p = this.v2
+    path.sample(tb, p)
+    this.toScreen(p.x, p.y, p.z)
+    let px = this.sc.x
+    let py = this.sc.y
+    let len = 0
+    let prev = tb
+    for (let k = 1; k < P; k++) {
+      const tk = tb - ((tb - ta) * k) / (P - 1)
+      path.sample(tk, p)
+      this.toScreen(p.x, p.y, p.z)
+      const step = Math.hypot(this.sc.x - px, this.sc.y - py)
+      if (len + step > max) return prev + (tk - prev) * ((max - len) / step)
+      len += step
+      px = this.sc.x
+      py = this.sc.y
+      prev = tk
+    }
+    return ta
   }
 
   /** The readability guard at ribbon point k drawn `off` metres along its side vector, half width hw (m). */

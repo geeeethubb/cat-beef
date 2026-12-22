@@ -463,6 +463,43 @@ describe('ImpactFx', () => {
     assert.ok(biggest(true) < biggest(false) * 0.85, `smaller star (${biggest(true)} vs ${biggest(false)} px)`)
   })
 
+  test('motion lines stay short on screen however fast the paw crosses the lens', () => {
+    const s = makeScene()
+    const times = grid(0, 1220, 4)
+    const at = new Set(times.filter((t) => (t >= 980 && t <= 1012) || (t >= 1140 && t <= 1172)))
+    const snaps = run(s, times, at)
+    const P = s.fx.ribbons.points
+    const v = new THREE.Vector3()
+    let longest = 0
+    for (const [t, snap] of snaps) {
+      if (snap.ribbons.length === 0) continue
+      // the snapshot holds position (xyz), aSide (sign, half width, offset, style), aColor (rgba) per vertex
+      const verts = snap.ribbons.length / 11
+      const side = verts * 3
+      for (let r = 0; r < verts / (2 * P); r++) {
+        const style = snap.ribbons[side + (r * P * 2) * 4 + 3]!
+        if (style !== 0) continue
+        let len = 0
+        let px = 0
+        let py = 0
+        for (let k = 0; k < P; k++) {
+          const i = (r * P + k) * 2 * 3
+          v.set(snap.ribbons[i]!, snap.ribbons[i + 1]!, snap.ribbons[i + 2]!).project(s.camera)
+          // frame widths: x across the width, y up
+          const x = v.x / 2
+          const y = v.y / 2 / s.camera.aspect
+          if (k > 0) len += Math.hypot(x - px, y - py)
+          px = x
+          py = y
+        }
+        assert.ok(len <= T.lines.mango.maxFrac * 1.08, `a counter arc ${len.toFixed(3)} frame widths long at ${t}`)
+        longest = Math.max(longest, len)
+      }
+    }
+    // the swing crosses most of the frame in 60 ms: without the cap the 40 ms arc would be far longer
+    assert.ok(longest > T.lines.mango.maxFrac * 0.8, `the cap is what holds it (${longest.toFixed(3)})`)
+  })
+
   test('a star never covers an eye: placed clear of all four, the second counter bigger than the first', () => {
     const s = makeScene()
     const port = s.fx.port(null)

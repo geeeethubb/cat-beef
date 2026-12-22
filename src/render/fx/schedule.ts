@@ -163,6 +163,11 @@ export class FxRng {
   constructor(seed: number) {
     this.s = seed >>> 0
   }
+  /** Restart the sequence from another seed (one generator serves every effect, nothing allocated). */
+  reseed(seed: number): this {
+    this.s = seed >>> 0
+    return this
+  }
   next(): number {
     this.s = (this.s + 0x6d2b79f5) >>> 0
     let t = this.s
