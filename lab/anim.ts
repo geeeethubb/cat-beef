@@ -109,7 +109,13 @@ const lab = {
   runTo(ms: number, hz = 60): void {
     paused = true
     const h = 1000 / hz
-    while (simNow + h <= ms) step(h)
+    // update the director every step like the app's frame loop and capture seek: its timed queue (strike
+    // timers, camera returns) runs in update(), so a long jump must not fire it all at the end, out of order
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight)
+    while (simNow + h <= ms) {
+      step(h)
+      director.update(simNow, aspect)
+    }
     if (ms > simNow) step(ms - simNow)
     draw()
   },

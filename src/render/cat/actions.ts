@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import type { Pose, Side } from './pose.ts'
 import type { CatActor } from './actor.ts'
 import { curve, envelope, ramp, ease, noise1 } from './curves.ts'
-import { acting } from '../../tuning.ts'
+import { acting, rules } from '../../tuning.ts'
 
 type Fn = (p: Pose, t: number, a: CatActor, d: Record<string, unknown>) => void
 export interface ClipDef {
@@ -198,6 +198,7 @@ const defs = {
     fn(p, t, a, d) {
       // Cash's near (left) paw arcs to Mango's near cheek, contact at t = 110 ms.
       // d.whiffAt (local ms): Mango ducked; the swing blends over him and the paw hangs in empty space.
+      // d.hangMs / d.backMs: the director cuts the hang short when a counter lands (knocked out of it).
       const s: Side = 'L'
       const rival = a.rival
       if (!rival) return
@@ -221,7 +222,7 @@ const defs = {
       const goal = hit.clone().lerp(whiffGoal, wf)
       const ctrl = p0.clone().lerp(goal, 0.5).add(new THREE.Vector3(0, 0.07, 0))
       const u = ramp(t, 0, reach, 'in')
-      const back = ramp(t, reach + hang, reach + hang + 300, 'inOut')
+      const back = ramp(t, reach + hang, reach + hang + ((d.backMs as number | undefined) ?? 300), 'inOut')
       const pos = t < reach ? bez(p0, ctrl, goal, u) : goal
       const track = { actor: rival, socket: `socket_cheek_${facingCheek(s)}`, ref, k: t < reach ? u * (1 - wf) : 0 }
       p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track, stretch: STRETCH + 0.06 }
@@ -301,7 +302,10 @@ const defs = {
       // 1) draw the shoulder back
       p.off(`scapula_${s}`, 0, 0.008 * antic, -0.014 * antic * (1 - strikeU))
       p.rot('chest', 0, (s === 'R' ? -9 : 9) * antic * (1 - strikeU), 0)
-      p.plant[s === 'L' ? 'pawL' : 'pawR'] = back
+      // once retracted the paw is free: newer clips (the finisher windup) own its target and plant weight
+      // (clips run newest first, so a settling slap would otherwise overwrite them)
+      const owns = back < 1
+      if (owns) p.plant[s === 'L' ? 'pawL' : 'pawR'] = back
       // 2) arc to the cheek, 3) hold, 4) retract
       const cocked = localPoint(a, `scapula_${s}`, s === 'L' ? 0.03 : -0.03, 0.03, -0.01)
       const ctrl = cocked.clone().lerp(goal, 0.55).add(new THREE.Vector3(0, 0.05, 0))
@@ -316,7 +320,7 @@ const defs = {
           ? { actor: rival, socket, ref, k: 0, latch: d }
           : { actor: rival, socket, ref, k: t < S.anticipationMs ? 0 : strikeU }
         : undefined
-      p.target[s] = { pos, w: 1 - back, track, stretch: STRETCH }
+      if (owns) p.target[s] = { pos, w: 1 - back, track, stretch: STRETCH }
       p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
       // weight transfer into the slap: the lunge closes exactly the missing reach
       const into = Math.max(strikeU * (1 - back), 0) * settle
@@ -412,32 +416,51 @@ const defs = {
     dur: 60000,
     group: 'arm',
     exclusive: true,
-    fn(p, t) {
+    fn(p, t, a) {
       const s: Side = 'R'
       const k = ramp(t, 0, 170, 'out')
-      const shake = Math.sin(t * 0.13) * Math.min(1, t / 500) * 1.6
+      // The hold never settles. The coil keeps winding to the end of the release window (GAME.md: hold
+      // rules.min..rules.max), a "now" pop marks the window opening (with the windup sound's ready ping),
+      // and past the window he over-cooks it: squint, strain, the cocked paw starts to sag.
+      const build = ramp(t, 170, rules.max, 'in')
+      const ready = envelope(t - rules.min, 35, 60, 220)
+      const strain = ramp(t, rules.max, rules.max + 380, 'out')
+      // held power buzzes rather than sways (two rates), and grows with the hold
+      const amp = (0.35 + 1.5 * build + 1.8 * strain) * k
+      const buzz = (Math.sin(t * 0.13) + 0.6 * Math.sin(t * 0.37 + 1.3)) * amp
       // he is already reared up (director): coil by TWISTING the right shoulder back (chest to camera,
       // chain on show) rather than leaning back, so he stays over his hind feet and in frame
-      p.off('pelvis', 0, -0.02 * k, 0).off('chest', 0, 0.012 * k, -0.015 * k)
-      p.rot('spine', -3 * k, -8 * k, 0).rot('chest', -3 * k, -14 * k, -6 * k)
+      p.off('pelvis', 0, -0.02 * k - 0.008 * build, 0).off('chest', 0, 0.012 * k, -0.015 * k - 0.008 * build)
+      p.rot('spine', -3 * k, -8 * k - 5 * build, 0).rot('chest', -3 * k, -14 * k - 8 * build, -6 * k + 0.5 * buzz)
       p.plant.pawR = 1 - k
-      arm(p, s, -112 * k, 98 * k, 52 * k, 1, 22 * k)
-      p.off(`scapula_${s}`, 0, 0.012 * k, -0.012 * k)
-      p.rot('head', -8 * k + shake * 0.3, -6 * k, shake * 0.4)
-      p.jawOpen += 18 * k
-      p.morph('snarl', k).morph('nose_wrinkle', 0.7 * k).lids(-0.15 * k).ears(0.6 * k, 0.2 * k)
+      arm(p, s, -112 * k - 12 * build + 16 * strain + 0.8 * buzz, 98 * k + 8 * build, 52 * k, 1, 22 * k)
+      p.off(`scapula_${s}`, 0, 0.012 * k + 0.004 * build, -0.012 * k)
+      // The cocked paw goes up beside the head and BACK, away from Cash (art 05's raised fist), so it breaks
+      // the silhouette in the combat lens instead of folding into the shoulder; it keeps drawing back while
+      // the thumb holds and sags once he over-cooks it. finisherSwing/finisherWhiff start from where it is.
+      const cock = localPoint(a, `scapula_${s}`, -0.03, 0.11 + 0.015 * build - 0.035 * strain, -0.1 - 0.03 * build + 0.02 * strain)
+      cock.y += 0.003 * buzz
+      p.target[s] = { pos: cock, w: k }
+      p.rot('head', -8 * k + 0.3 * buzz - 5 * ready, -6 * k, 0.4 * buzz)
+      p.jawOpen += 18 * k + 8 * build - 10 * strain
+      p.morph('snarl', k).morph('nose_wrinkle', 0.7 * k + 0.3 * build).morph('brow_angry', 0.4 * build + 0.4 * ready)
+      p.lids(-0.15 * k - 0.35 * ready + 0.55 * strain).ears(0.6 * k - 0.9 * ready, 0.2 * k)
+      p.scl('chest', 1 + 0.035 * ready)
+      // tail held stiff and quivering, one flick at the pop
+      p.rot('tail_4', 0, 0, 0.8 * buzz + 14 * ready).rot('tail_5', 0, 0, 1.2 * buzz + 20 * ready)
     },
   },
   finisherSwing: {
     dur: 1100,
     group: 'arm',
     exclusive: true,
-    fn(p, t, a) {
+    fn(p, t, a, d) {
       const s: Side = 'R'
       const rival = a.rival
       if (!rival) return
       const reach = 85
-      const cocked = localPoint(a, `scapula_${s}`, -0.06, 0.12, -0.06)
+      // from wherever the windup left the paw (latched on the first frame), so the release never pops
+      const cocked = (d.p0 as THREE.Vector3 | undefined) ?? (d.p0 = a.rig.worldPos(`socket_paw_${s}`, v()))
       const cheek = rival.cheek(facingCheek(s), v())
       const through = localPoint(a, `paw_${s}`, 0.0, 0.0, 0.16)
       through.y = Math.min(through.y, cheek.y - 0.12)
@@ -459,10 +482,13 @@ const defs = {
     dur: 1100,
     group: 'arm',
     exclusive: true,
-    fn(p, t, a) {
+    fn(p, t, a, d) {
       const s: Side = 'R'
       const spin = curve(t, [[0, 0], [110, 1, 'out'], [520, 0.8], [1000, 0, 'inOut']])
-      const pos = localPoint(a, `scapula_${s}`, -0.05 * (1 - spin), -0.08 + 0.04 * spin, 0.18 * spin)
+      const swing = localPoint(a, `scapula_${s}`, -0.05 * (1 - spin), -0.08 + 0.04 * spin, 0.18 * spin)
+      // leave the cocked pose smoothly (latched paw position on the first frame)
+      const p0 = (d.p0 as THREE.Vector3 | undefined) ?? (d.p0 = a.rig.worldPos(`socket_paw_${s}`, v()))
+      const pos = p0.clone().lerp(swing, ramp(t, 0, 90, 'out'))
       p.target[s] = { pos, w: 1 - ramp(t, 600, 950) }
       p.plant.pawR = ramp(t, 600, 950)
       p.rot('spine', 0, -22 * spin, 4 * spin).rot('chest', 0, -16 * spin, 8 * spin)
@@ -624,6 +650,27 @@ const defs = {
       p.lids(-0.6 * puff).morph('brow_up', puff).morph('brow_angry', -puff).ears(1 * puff, 0.9 * puff)
       p.jawOpen += 24 * envelope(t, 60, 500, 400)
       p.look = 1 - puff
+    },
+  },
+  dread: {
+    dur: 60000,
+    group: 'mood',
+    exclusive: true,
+    fn(p, t, _a, d) {
+      // Cash watches the finisher wind up: shrinks back, ears pinned, eyes going wide, one nervous gulp.
+      // Steered like the growl: the director sets d.release (local ms) when Mango lets go.
+      const rel = d.release as number | undefined
+      if (rel !== undefined && t > rel + 100) return
+      const on = ramp(t, 0, 160, 'out') * (rel === undefined ? 1 : 1 - ramp(t, rel, rel + 90, 'out'))
+      const grow = ramp(t, 0, rules.max, 'in') * on
+      const quiver = Math.sin(t * 0.21) * (0.4 + 1.0 * grow) * on
+      p.off('chest', 0, -0.016 * on - 0.01 * grow, -0.018 * on - 0.012 * grow)
+      p.rot('neck', 8 * on + 4 * grow).rot('head', 6 * on, -4 * on, quiver)
+      p.ears(0.7 * on + 0.3 * grow, 0.5 * on).lids(-0.35 * on - 0.2 * grow)
+      p.morph('brow_up', 0.6 * on + 0.3 * grow).morph('brow_angry', -0.4 * on)
+      const gulp = envelope(t - 260, 60, 40, 160)
+      p.jawOpen += -3 * on + 5 * gulp * on
+      p.rot('tail_3', 0, 0, 3 * quiver).rot('tail_4', 0, 0, 5 * quiver)
     },
   },
   flinch: {

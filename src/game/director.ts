@@ -53,6 +53,8 @@ export const SHOW = {
   counterCamMs: 170,
   counterCamHoldMs: 420,
   counterCamBackMs: 560,
+  /** Finisher hold: the drift from the counter framing to the finisher framing. */
+  finisherCamMs: 520,
   /** Attract demo: how long the establishing shot holds before the push in to the title lens. */
   titleHoldMs: 560,
 } as const
@@ -171,6 +173,13 @@ export class Director {
     const mango = this.cast.mango
     const r = mango.instance('rear')
     if (r) r.data.until = mango.localTime(r, this.show(t))
+  }
+
+  /** Cash stops dreading the finisher (released or expired) from sim time `t`. */
+  private endDread(t: number): void {
+    const cash = this.cast.cash
+    const d = cash.instance('dread')
+    if (d && d.data.release === undefined) d.data.release = cash.localTime(d, this.show(t))
   }
 
   /** Keep Mango up on his hind legs (art 05) until sim time `untilT`; starts the rear if he is down. */
@@ -331,6 +340,16 @@ export class Director {
         const c = e.t + SLAP_CONTACT
         this.lastContact = c
         this.at(c, () => {
+          // the slap knocks Cash out of a whiffed swing: the hanging paw snaps back instead of floating on
+          const st = cash.instance('strike')
+          if (st && st.data.whiffAt !== undefined) {
+            const local = cash.localTime(st, this.show(c))
+            const hang = (st.data.hangMs as number | undefined) ?? 520
+            if (local < STRIKE_REACH + hang) {
+              st.data.hangMs = Math.max(0, local - STRIKE_REACH)
+              st.data.backMs = 170
+            }
+          }
           this.contact(c, mango, cash, 'hitReact', { side: side === 'R' ? 'L' : 'R' }, 1)
           this.nerveShown.cash = Math.max(0, this.nerveShown.cash - 1)
           this.cue('slap', c, { n: e.n })
@@ -348,14 +367,26 @@ export class Director {
         this.cam.setPush(0.6)
         this.cue('ringOpen', e.t + 30)
         break
-      case 'finisherPress':
+      case 'finisherPress': {
         this.act(mango, 'finisherWindup', e.t)
         this.rearUntil(e.t, e.t + 60000)
         this.windupHandle = this.cue('finisherWindup', e.t)
+        // the twist swings the chain; Cash sees it coming; from the counter framing the lens drifts over to
+        // Mango while the thumb holds, so the cocked paw (up and back) stays in frame with Cash's face
+        this.chainKick(0.6)
+        this.act(cash, 'dread', e.t + 90)
+        if (this.counterCam) this.cam.move('finisher', this.show(e.t), SHOW.finisherCamMs, 'inOut')
+        // the release window opens: the chain jumps with the "now" pop (the windup sound pings here too)
+        const ready = e.t + rules.min
+        this.at(ready, () => {
+          if (mango.has('finisherWindup')) this.chainKick(0.5)
+        })
         break
+      }
       case 'finisherRelease': {
         if (this.windupHandle) this.audio?.stop?.(this.windupHandle, e.t)
         this.windupHandle = null
+        this.endDread(e.t)
         this.cam.setPush(0)
         this.endRear(e.t + (e.success ? FINISHER_CONTACT + 260 : 120))
         if (e.success) {
@@ -388,6 +419,7 @@ export class Director {
       }
       case 'finisherExpire':
         this.endRear(e.t + 80)
+        this.endDread(e.t)
         if (this.windupHandle) this.audio?.stop?.(this.windupHandle, e.t)
         this.windupHandle = null
         this.cam.setPush(0)
