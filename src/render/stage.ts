@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import layout from './layout.json'
 import { render as budget } from '../tuning.ts'
+import { installToneCurve } from './tonecurve.ts'
 
 export type ShotName = keyof typeof layout.cameras
 
@@ -51,24 +52,6 @@ export const LOOK = {
   fillDir: [-0.6, -0.3, -0.75] as [number, number, number],
 }
 
-/** Install the toe-lifted ACES as three's custom tone mapping (shared shader chunk; idempotent). */
-function installToneCurve(): void {
-  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment
-  if (chunk.includes('cbToeLift')) return
-  const [r, g, b] = LOOK.toeLift.map((x) => x.toFixed(5))
-  THREE.ShaderChunk.tonemapping_pars_fragment = chunk.replace(
-    'vec3 CustomToneMapping( vec3 color ) { return color; }',
-    `vec3 CustomToneMapping( vec3 color ) {
-	vec3 c = ACESFilmicToneMapping( color );
-	vec3 k = 1.0 - c;
-	k *= k;
-	k *= k;
-	const vec3 cbToeLift = vec3( ${r}, ${g}, ${b} );
-	return c + cbToeLift * k;
-}`,
-  )
-}
-
 export interface Stage {
   readonly renderer: THREE.WebGLRenderer
   readonly scene: THREE.Scene
@@ -92,8 +75,8 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
     stencil: false,
   })
   renderer.outputColorSpace = THREE.SRGBColorSpace
-  installToneCurve()
-  renderer.toneMapping = THREE.CustomToneMapping
+  // toe-lifted ACES (tonecurve.ts); plain ACES if this three build cannot take the custom curve
+  renderer.toneMapping = installToneCurve(LOOK.toeLift) ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = LOOK.exposure
   renderer.shadowMap.enabled = opts.shadows ?? true
   renderer.shadowMap.type = THREE.PCFShadowMap
