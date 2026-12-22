@@ -18,3 +18,7 @@ captures/
 *.webm
 *.mov
 assets-src/**/_build/
+
+# Python bytecode from the Blender build scripts
+__pycache__/
+*.pyc
