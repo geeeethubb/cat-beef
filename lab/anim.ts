@@ -1,0 +1,129 @@
+// Animation lab: the real round controller played by a scripted bot, performed by the director.
+// Query: ?plan=attract|clean|loss|tie|spam &seed=7 &speed=0.25 &glb=0 (debug skeletons) &set=0 &sleeper=1
+// Deterministic capture: window.__lab.runTo(ms) steps the sim at 60 Hz to an absolute sim time.
+import * as THREE from 'three'
+import { createStage } from '../src/render/stage.ts'
+import { loadSet, SET_FILES } from '../src/render/set/loadSet.ts'
+import { createCast } from '../src/render/cat/cast.ts'
+import { createWarmEnv } from '../src/render/envmap.ts'
+import { CameraRig } from '../src/render/camera.ts'
+import { Director } from '../src/game/director.ts'
+import { Round } from '../src/sim/round.ts'
+import { Bot, ATTRACT, CLEAN_KO, LOSS, TIE, SPAM, type Plan } from '../src/sim/bot.ts'
+import type { GameEvent } from '../src/sim/types.ts'
+import { addPlaceholderSet } from '../src/render/placeholder.ts'
+
+const q = new URLSearchParams(location.search)
+const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM }
+const plan = PLANS[q.get('plan') ?? 'attract'] ?? ATTRACT
+let seed = Number(q.get('seed') ?? 7)
+let speed = Number(q.get('speed') ?? 1)
+const forceSleeper = q.get('sleeper') === '1'
+
+const canvas = document.getElementById('view') as HTMLCanvasElement
+const stage = createStage(canvas)
+const env = createWarmEnv(stage.renderer)
+const setHandles =
+  q.get('set') === '0' ? null : await loadSet(stage.scene, new URL('/assets/set/', location.origin).href, [...SET_FILES])
+if (!setHandles || setHandles.loaded.length === 0) addPlaceholderSet(stage.scene, { cats: false })
+const cast = await createCast(stage.scene, {
+  base: new URL('/assets/cats/', location.origin).href,
+  envMap: env,
+  debug: q.get('glb') === '0',
+})
+const cam = new CameraRig(stage.camera)
+const director = new Director(cast, cam, { set: setHandles })
+
+// ── debug overlay ─────────────────────────────────────────────────────────
+const hud = document.getElementById('hud')!
+const log = document.createElement('pre')
+log.style.cssText =
+  'position:absolute;left:6px;bottom:6px;margin:0;font:11px/1.3 ui-monospace,monospace;color:#fff;text-shadow:0 1px 2px #000;white-space:pre-wrap;max-width:94%'
+if (q.get('overlay') !== '0') hud.appendChild(log)
+const recent: string[] = []
+
+let round!: Round
+let bot!: Bot
+let fresh: GameEvent[] = []
+let simNow = 0
+let endAt = Infinity
+const allEvents: GameEvent[] = []
+
+function startRound(t: number, rematch: boolean): void {
+  round = new Round({ seed, forceSleeper, introMs: rematch ? 520 : undefined })
+  bot = new Bot(plan)
+  round.start(t)
+  fresh = round.drain()
+  feed(fresh)
+  endAt = Infinity
+}
+
+function feed(evs: GameEvent[]): void {
+  for (const e of evs) {
+    director.handle(e)
+    allEvents.push(e)
+    recent.push(`${String(Math.round(e.t)).padStart(6)} ${e.type}${'n' in e ? ' n=' + e.n : ''}${'outcome' in e ? ' ' + e.outcome : ''}`)
+    if (e.type === 'roundEnd') endAt = e.t
+  }
+  while (recent.length > 9) recent.shift()
+}
+
+function step(dt: number): void {
+  simNow += dt
+  const ins = bot.step(round.state, fresh, simNow)
+  for (const i of ins) round.input(i)
+  round.advanceTo(simNow)
+  fresh = round.drain()
+  feed(fresh)
+  if (simNow > endAt + 7500) {
+    seed++
+    startRound(simNow, true)
+  }
+}
+
+function draw(): void {
+  director.update(simNow, canvas.clientWidth / Math.max(1, canvas.clientHeight))
+  stage.render()
+  log.textContent = `${round.state.phase.padEnd(8)} t=${Math.round(simNow)}  x${speed}  seed ${seed}\n${recent.join('\n')}`
+}
+
+startRound(0, false)
+let last = performance.now()
+let paused = q.has('t')
+function frame(now: number): void {
+  const dt = Math.min(50, now - last)
+  last = now
+  if (!paused) step(dt * speed)
+  draw()
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+window.addEventListener('resize', () => stage.resize())
+
+const lab = {
+  ready: true,
+  /** Step the sim deterministically to absolute sim time `ms` (60 Hz) and render. */
+  runTo(ms: number, hz = 60): void {
+    paused = true
+    const h = 1000 / hz
+    while (simNow + h <= ms) step(h)
+    if (ms > simNow) step(ms - simNow)
+    draw()
+  },
+  pause(): void {
+    paused = true
+  },
+  play(s = 1): void {
+    speed = s
+    paused = false
+  },
+  events: () => allEvents.map((e) => ({ type: e.type, t: e.t })),
+  info: () => ({ ...stage.info(), loaded: cast.loaded, set: setHandles?.loaded ?? [], phase: round.state.phase, simNow }),
+  scene: stage.scene,
+  camera: stage.camera,
+  director,
+  cast,
+  THREE,
+}
+Object.assign(window, { __lab: lab })
+if (q.has('t')) lab.runTo(Number(q.get('t')))

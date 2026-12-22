@@ -1,0 +1,719 @@
+// Director: turns the round's event log into acting, camera, sound, HUD flashes and set reactions.
+// Everything is anchored to event timestamps (never frame time) so the same log always plays the same
+// show: live, at quarter speed, at 30/60/120 Hz and in the instant replay.
+//
+// Contact-first choreography (cat-performance + comic-audio):
+//   counter tap at t → paw lands at t + 110 → hit-pause on both fighters only → dry slap, collar tick
+//   + reaction 80–150 ms later. Cash's strike is launched so its contact lands exactly when the dodge
+//   window closes; a dodge before then turns the same swing into a whiff that hangs in empty space.
+import * as THREE from 'three'
+import type { GameEvent } from '../sim/types.ts'
+import type { Cast } from '../render/cat/cast.ts'
+import type { CatActor } from '../render/cat/actor.ts'
+import type { ClipName } from '../render/cat/actions.ts'
+import type { CameraRig } from '../render/camera.ts'
+import type { FlashKind, FlashOpts } from '../hud/types.ts'
+import { chewBeats, type Beat } from './beats.ts'
+import { Rng } from '../sim/rng.ts'
+import { Spring } from '../render/cat/springs.ts'
+import { rules, round as R, feel, acting } from '../tuning.ts'
+import layout from '../render/layout.json'
+
+export interface AudioPort {
+  play(cue: string, atSimMs: number, params?: Record<string, unknown>): unknown
+  stop?(handle: unknown, atSimMs?: number): void
+  duckAmbience?(atSimMs: number, depthDb: number, ms: number): void
+}
+export interface HudPort {
+  flash(kind: FlashKind, opts?: FlashOpts): void
+}
+export interface SetHandles {
+  named: Map<string, THREE.Object3D>
+}
+
+export interface DirectorOptions {
+  audio?: AudioPort | null
+  hud?: HudPort | null
+  set?: SetHandles | null
+  reducedMotion?: boolean
+  /** Replay: reverse angles, no HUD flashes. */
+  replay?: boolean
+}
+
+/** Presentation beats after the round ends (ms of show time). */
+export const SHOW = {
+  koSlowMo: 0.32,
+  koSlowMoMs: 260,
+  sleeperDelayMs: 2300,
+  victoryDelayMs: 420,
+} as const
+
+const STRIKE_REACH = 110
+const SLAP_CONTACT = acting.slap.contactMs
+const FINISHER_CONTACT = 85
+type V3 = [number, number, number]
+const v3 = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2])
+
+interface Timed {
+  t: number
+  fn: () => void
+  seq: number
+}
+
+interface BoxBody {
+  obj: THREE.Object3D
+  home: THREE.Vector3
+  homeQ: THREE.Quaternion
+  vel: THREE.Vector3
+  spin: THREE.Vector3
+  active: boolean
+  rest: boolean
+}
+
+export class Director {
+  readonly cast: Cast
+  readonly cam: CameraRig
+  audio: AudioPort | null
+  hud: HudPort | null
+  set: SetHandles | null
+  reducedMotion: boolean
+  replay: boolean
+
+  // show clock: equals sim time until a KO slow-mo stretches it
+  private slowFrom = Infinity
+  private queue: Timed[] = []
+  private seq = 0
+  private seed = 1
+  private rng = new Rng(1)
+  private beats: Beat[] = []
+  private beatIx = 0
+  private beatHandles: unknown[] = []
+  private growlHandle: unknown = null
+  private windupHandle: unknown = null
+  private tellT = NaN
+  private strikeStartT = NaN
+  private dodged = false
+  private chewStartT = NaN
+  private chewEndT = NaN
+  private lastTension = 0
+  private lastContact = -Infinity
+  private koPending = false
+  private chargeGlowT = -Infinity
+  private readonly bounce = new Spring(5.2, 0.32)
+  private lastShow = 0
+  private boxes: BoxBody[] = []
+  private train: { obj: THREE.Object3D; start: number; z0: number } | null = null
+  private trainAt = Infinity
+  private alarmUntil = -Infinity
+  private alarmStart = 0
+  /** Outcome flags read by the driver for the HUD. */
+  resultShown = false
+  sleeperRevealed = false
+  outcome: 'win' | 'loss' | 'tie' | null = null
+  /** Show time the result appeared (HUD sync). */
+  resultAt = NaN
+
+  constructor(cast: Cast, cam: CameraRig, opts: DirectorOptions = {}) {
+    this.cast = cast
+    this.cam = cam
+    this.audio = opts.audio ?? null
+    this.hud = opts.hud ?? null
+    this.set = opts.set ?? null
+    this.reducedMotion = opts.reducedMotion ?? false
+    this.replay = opts.replay ?? false
+    this.collectBoxes()
+  }
+
+  // ── clock ──────────────────────────────────────────────────────────────
+  /** Map a sim timestamp to show time. */
+  show(t: number): number {
+    if (t <= this.slowFrom) return t
+    const slowSimLen = SHOW.koSlowMoMs / SHOW.koSlowMo
+    if (t <= this.slowFrom + slowSimLen) return this.slowFrom + (t - this.slowFrom) * SHOW.koSlowMo
+    return this.slowFrom + SHOW.koSlowMoMs + (t - this.slowFrom - slowSimLen)
+  }
+
+  /** Inverse of show(): the sim time at which show time `st` is reached. */
+  simOf(st: number): number {
+    if (st <= this.slowFrom) return st
+    if (st <= this.slowFrom + SHOW.koSlowMoMs) return this.slowFrom + (st - this.slowFrom) / SHOW.koSlowMo
+    return this.slowFrom + SHOW.koSlowMoMs / SHOW.koSlowMo + (st - this.slowFrom - SHOW.koSlowMoMs)
+  }
+
+  /** Start a clip at sim time t (converted to show time). */
+  private act(a: CatActor, clip: ClipName, t: number, data: Record<string, unknown> = {}): void {
+    a.play(clip, this.show(t), data)
+  }
+
+  private at(t: number, fn: () => void): void {
+    this.queue.push({ t, fn, seq: this.seq++ })
+    this.queue.sort((a, b) => a.t - b.t || a.seq - b.seq)
+  }
+
+  private cue(name: string, t: number, params?: Record<string, unknown>): unknown {
+    return this.audio ? this.audio.play(name, t, params) : null
+  }
+
+  private flash(kind: FlashKind, opts?: FlashOpts): void {
+    if (!this.replay) this.hud?.flash(kind, opts)
+  }
+
+  private get pause(): { hitPauseMs: number; recoilMs: number } {
+    return feel.presets[feel.preset]
+  }
+
+  // ── events ─────────────────────────────────────────────────────────────
+  handle(e: GameEvent): void {
+    const { mango, cash } = this.cast
+    switch (e.type) {
+      case 'roundStart':
+        this.reset(e.t, e.seed, e.introMs)
+        break
+      case 'chewStart': {
+        this.chewStartT = e.t
+        this.chewEndT = e.t + e.durationMs
+        this.beats = chewBeats(this.seed, e.ex, e.t, e.durationMs)
+        this.beatIx = 0
+        cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats.map((b) => b.t), ex: e.ex }
+        this.dodged = false
+        this.strikeStartT = NaN
+        this.tellT = NaN
+        // Mango's la-wu taunt (head roll 24° / 320 ms, three uneven jaw beats); Cash answers slower
+        const tauntT = e.t + (e.ex === 0 ? 260 : 180 + this.rng.range(0, 260))
+        if ((e.ex === 0 || this.rng.next() < 0.55) && tauntT + 760 < this.chewEndT) {
+          this.act(mango, 'taunt', tauntT)
+          for (const [i, b] of [0, 105, 265].entries()) this.cue('lawuMango', tauntT + b, { syllable: i % 2 ? 'wu' : 'la', intensity: 0.5 })
+          this.act(cash, 'answerTilt', tauntT + acting.rivalOffsetMs)
+        }
+        // one spectator unconsciously chews along
+        if (e.ex >= 1 && this.cast.spectators.length) {
+          const s = this.cast.spectators[Math.floor(this.rng.next() * this.cast.spectators.length)]!
+          this.act(s, 'chewAlong', e.t + 200)
+        }
+        break
+      }
+      case 'growlStart':
+        this.act(mango, 'growl', e.t, { charged: false })
+        this.growlHandle = this.cue('growl', e.t)
+        break
+      case 'growlStop': {
+        const g = mango.instance('growl')
+        if (g) g.data.release = mango.localTime(g, e.t)
+        if (this.growlHandle) this.audio?.stop?.(this.growlHandle, e.t)
+        this.growlHandle = null
+        break
+      }
+      case 'charged': {
+        this.act(mango, 'charged', e.t)
+        const g = mango.instance('growl')
+        if (g) g.data.charged = true
+        this.cue('charged', e.t)
+        this.chargeGlowT = e.t
+        this.flash('charged')
+        this.chainKick(0.6)
+        break
+      }
+      case 'tellStart': {
+        this.tellT = e.t
+        cash.chew = cash.chew ? { ...cash.chew, end: e.t } : null
+        this.cancelBeats(e.t)
+        this.act(cash, 'tellWindup', e.t)
+        this.audio?.duckAmbience?.(e.t, -10, 520)
+        this.cam.setPush(1)
+        // the strike is timed so its contact lands when the window (plus grace) closes
+        const strikeT = e.t + rules.dodge + R.graceMs - STRIKE_REACH
+        this.at(strikeT, () => {
+          if (Number.isNaN(this.strikeStartT) && !this.dodged) this.startStrike(strikeT, false)
+        })
+        for (const s of this.cast.spectators) this.act(s, 'flinch', e.t + 60 + this.rng.range(0, 90))
+        break
+      }
+      case 'preSwipe':
+        this.act(mango, 'flinch', e.t)
+        this.act(cash, 'browRaise', e.t + 140)
+        break
+      case 'dodge': {
+        this.dodged = true
+        this.act(mango, 'duck', e.t, { until: 380 })
+        this.cue('duckSwish', e.t)
+        this.cam.setPush(0)
+        if (Number.isNaN(this.strikeStartT)) this.startStrike(Math.max(e.t, this.tellT + 120), true)
+        else {
+          const s = cash.instance('strike')
+          if (s) s.data.whiffAt = cash.localTime(s, e.t)
+        }
+        this.flash('perfectDodge')
+        this.at(this.strikeStartT + STRIKE_REACH + 120, () => this.spectatorsOoh(0.6))
+        break
+      }
+      case 'struck': {
+        const t = e.t
+        this.cam.setPush(0)
+        if (Number.isNaN(this.strikeStartT)) this.startStrike(t - STRIKE_REACH, false)
+        this.contact(t, cash, mango, 'struck', { late: e.late }, -1)
+        this.cue('struck', t)
+        this.cue('collarTick', t + 95)
+        this.cue('mangoHurt', t + 120)
+        this.flash('struck', { late: e.late })
+        if (e.late) this.act(mango, 'duck', t + 170, { until: 260 })
+        this.act(cash, 'browRaise', t + 420)
+        this.bounceKick(0.35)
+        this.at(t + 110, () => this.spectatorsOoh(1))
+        break
+      }
+      case 'counterTap': {
+        const side = e.n === 1 ? 'R' : 'L'
+        this.act(mango, 'slap', e.t, { side, n: e.n })
+        const c = e.t + SLAP_CONTACT
+        this.lastContact = c
+        this.at(c, () => {
+          this.contact(c, mango, cash, 'hitReact', { side: side === 'R' ? 'L' : 'R' }, 1)
+          this.cue('slap', c, { n: e.n })
+          this.cue('collarTick', c + 90)
+          this.cue('cashReact', c + 110, { n: e.n })
+          this.flash(e.n === 1 ? 'counter1' : 'counter2')
+          this.bounceKick(0.18)
+          this.chainKick(0.8)
+          if (e.n === 2) this.at(c + 90, () => this.spectatorsOoh(1))
+        })
+        break
+      }
+      case 'finisherOpen':
+        this.act(cash, 'flinch', e.t + 60)
+        this.cam.setPush(0.6)
+        break
+      case 'finisherPress':
+        this.act(mango, 'finisherWindup', e.t)
+        this.windupHandle = this.cue('finisherWindup', e.t)
+        break
+      case 'finisherRelease': {
+        if (this.windupHandle) this.audio?.stop?.(this.windupHandle, e.t)
+        this.windupHandle = null
+        this.cam.setPush(0)
+        if (e.success) {
+          this.act(mango, 'finisherSwing', e.t)
+          const c = e.t + FINISHER_CONTACT
+          this.lastContact = c
+          this.at(c, () => {
+            const heavy = feel.presets.heavy
+            mango.freeze(this.show(c), heavy.hitPauseMs)
+            cash.freeze(this.show(c), heavy.hitPauseMs)
+            if (!this.koPending) this.act(cash, 'hitReact', c, { side: 'L', big: true })
+            cash.jolt(-90, -160, 1.2)
+            this.cue('finisherSlap', c)
+            this.cue('cashReact', c + 130, { big: true })
+            this.cue('collarTick', c + 100)
+            this.cam.kick(1, 0.3, 1)
+            this.flash('finisherSuccess')
+            this.bounceKick(0.7)
+            this.chainKick(1.2)
+            this.at(c + 80, () => this.spectatorsOoh(1))
+          })
+        } else {
+          this.act(mango, 'finisherWhiff', e.t)
+          this.cue('finisherWhiff', e.t + 40)
+          this.flash('finisherMiss')
+          this.act(cash, 'browRaise', e.t + 380)
+        }
+        break
+      }
+      case 'finisherExpire':
+        if (this.windupHandle) this.audio?.stop?.(this.windupHandle, e.t)
+        this.windupHandle = null
+        this.cam.setPush(0)
+        if (e.pressed) {
+          this.act(mango, 'finisherWhiff', e.t)
+          this.cue('finisherWhiff', e.t + 40)
+          this.flash('finisherMiss')
+        }
+        this.act(cash, 'browRaise', e.t + 200)
+        break
+      case 'exchangeEnd':
+        break
+      case 'timeUp':
+        this.cancelBeats(e.t)
+        this.flash('timeUp')
+        break
+      case 'roundEnd':
+        this.roundEnd(e.t, e.outcome, e.reason, e.sleeper)
+        break
+      case 'rematch':
+        this.cue('rematchWhoosh', e.t)
+        break
+    }
+  }
+
+  private startStrike(t: number, whiff: boolean): void {
+    this.strikeStartT = t
+    this.act(this.cast.cash, 'strike', t, whiff ? { whiffAt: 0, hangMs: 560 } : {})
+    if (whiff) this.cue('swipeWhoosh', t + 60)
+  }
+
+  /** Contact: hit-pause on both fighters only, victim reaction, camera kick (screen dir: −1 left, +1 right). */
+  private contact(t: number, attacker: CatActor, victim: CatActor, clip: 'hitReact' | 'struck', data: Record<string, unknown>, dir: number): void {
+    const p = this.pause
+    attacker.freeze(this.show(t), p.hitPauseMs)
+    victim.freeze(this.show(t), p.hitPauseMs)
+    this.act(victim, clip, t, { ...data, recoil: p.recoilMs })
+    victim.jolt(-40, dir * 90, 0.6)
+    this.cam.kick(dir, 0.25, 1)
+    this.lastContact = t
+  }
+
+  private spectatorsOoh(chance: number): void {
+    const t0 = this.simOf(this.lastShow)
+    for (const s of this.cast.spectators) if (this.rng.next() < chance) this.act(s, 'ooh', t0 + this.rng.range(0, 140))
+  }
+
+  private cancelBeats(t: number): void {
+    // drop beats that have not been scheduled yet; stop scheduled ones that start after t
+    this.beats = this.beats.filter((b, i) => i < this.beatIx && b.t <= t)
+    this.beatIx = this.beats.length
+    if (this.audio?.stop) for (const h of this.beatHandles) this.audio.stop(h, t)
+    this.beatHandles = []
+  }
+
+  private chainKick(k: number): void {
+    const ring = this.cast.mango.chain?.ring
+    if (!ring || this.reducedMotion) return
+    // nudge the loose front links: verlet velocity = p - prev
+    const n = ring.p.length
+    for (let i = 0; i < n; i++) {
+      const w = Math.max(0, -Math.sin((i / n) * Math.PI * 2)) * k
+      ring.prev[i]!.x -= 0.004 * w
+      ring.prev[i]!.y -= 0.002 * w
+    }
+  }
+
+  private bounceKick(k: number): void {
+    this.bounce.kick(-0.06 * k)
+  }
+
+  // ── round end ──────────────────────────────────────────────────────────
+  private roundEnd(t: number, outcome: 'win' | 'loss' | 'tie', reason: 'ko' | 'timeout', sleeper: boolean): void {
+    const { mango, cash } = this.cast
+    this.outcome = outcome
+    this.cancelBeats(t)
+    cash.chew = null
+    this.cam.setPush(0)
+    if (outcome === 'win') {
+      let hitT = Math.max(t, this.lastContact)
+      if (reason === 'timeout') {
+        // the clock ran out with Mango ahead: one last cheeky swat sends Cash off the hood
+        this.act(mango, 'slap', t + 320, { side: 'R', n: 1, big: true })
+        hitT = t + 320 + SLAP_CONTACT
+        this.at(hitT, () => {
+          this.cue('slap', hitT)
+          this.cue('cashReact', hitT + 110)
+        })
+      }
+      this.koPending = true
+      const launchT = hitT + feel.presets.heavy.hitPauseMs
+      this.slowFrom = launchT
+      this.at(launchT, () => this.launchCash(launchT, sleeper))
+    } else if (outcome === 'loss') {
+      const hitT = reason === 'timeout' ? t + 300 + STRIKE_REACH : t
+      if (reason === 'timeout') {
+        this.act(cash, 'strike', t + 300)
+        this.at(hitT, () => {
+          this.cue('struck', hitT)
+          this.cue('mangoHurt', hitT + 120)
+        })
+      }
+      this.act(mango, 'knockedOff', hitT + 240)
+      this.at(hitT + 900, () => {
+        mango.holder.visible = false
+        this.cue('loseSting', hitT + 900)
+        this.showResult(hitT + 900)
+        // Cash goes straight back to chewing, smug
+        this.act(cash, 'smug', hitT + 900)
+        const start = hitT + 1100
+        const beats = chewBeats(this.seed, 99, start, 2600)
+        cash.chew = { start, end: start + 2600, beats: beats.map((b) => b.t), ex: 0 }
+        this.beats = beats.map((b) => ({ ...b, intensity: b.intensity * 0.7 }))
+        this.beatIx = 0
+        this.cam.move({ pos: v3([0.62, 1.2, 1.15]), target: v3([0.3, 1.24, 0.3]), fovDeg: 44 }, hitT + 1000, 1800)
+      })
+    } else {
+      // tie: the car alarm goes off under them
+      const a = t + 220
+      this.at(a, () => {
+        this.alarmStart = a
+        this.alarmUntil = a + 3000
+        this.cue('carAlarm', a)
+        for (const c of this.cast.all) if (c.holder.visible && c !== this.cast.sleeper) this.act(c, 'startle', a + this.rng.range(0, 80))
+        for (const s of this.cast.spectators) {
+          s.stance = 'free'
+          const dir = s.holder.position.clone().setY(0).normalize().multiplyScalar(-1).add(new THREE.Vector3(0, 0, -1)).normalize()
+          this.act(s, 'flee', a + 350 + this.rng.range(0, 250), { origin: s.holder.position.clone(), dir })
+        }
+        this.bounceKick(1)
+        this.showResult(a + 600)
+      })
+    }
+  }
+
+  private launchCash(t: number, sleeper: boolean): void {
+    const { mango, cash } = this.cast
+    const from = cash.holder.position.clone()
+    const boxes = v3(layout.boxes.pos)
+    const to = boxes.clone().add(new THREE.Vector3(-0.05, 0.42, 0.05))
+    const dur = 720
+    cash.stance = 'free'
+    this.act(cash, 'launch', t, { from, to, dur, peak: 0.55 })
+    this.cue('cashReact', t + 60, { big: true, yowl: true })
+    if (!this.reducedMotion) this.cam.move(this.replay ? 'overShoulder' : 'koFront', this.show(t) + 40, 380, 'out')
+    else this.cam.cut('koFront', this.show(t))
+    // the arc runs in show time (slow-mo at the start); convert its end back to sim time
+    const land = this.simOf(this.show(t) + dur)
+    this.at(land, () => {
+      this.act(cash, 'inBoxes', land, { at: to.clone().add(new THREE.Vector3(0, -0.12, 0)) })
+      this.cue('boxCrash', land)
+      this.knockBoxes()
+      this.spectatorsOoh(1)
+      for (const s of this.cast.spectators) s.lookAt = boxes.clone().setY(0.5)
+    })
+    this.at(land + SHOW.victoryDelayMs, () => {
+      this.act(mango, 'victory', land + SHOW.victoryDelayMs)
+      this.cue('winSting', land + SHOW.victoryDelayMs)
+      this.showResult(land + SHOW.victoryDelayMs)
+    })
+    if (sleeper) this.at(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs, () => this.revealSleeper(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs))
+  }
+
+  private revealSleeper(t: number): void {
+    // art 07: a sleeper curled on the warm hood; both rivals peek over the edges, outraged
+    const { mango, cash, sleeper } = this.cast
+    this.sleeperRevealed = true
+    sleeper.holder.visible = true
+    sleeper.stance = 'curl'
+    sleeper.clearClips()
+    sleeper.plant()
+    const peek = (a: CatActor, x: number, yaw: number) => {
+      a.clearClips()
+      a.stance = 'peek'
+      a.holder.visible = true
+      a.holder.position.set(x, 0.8, -0.38)
+      a.holder.rotation.y = (yaw * Math.PI) / 180
+      a.plant()
+      this.act(a, 'smug', t)
+    }
+    peek(mango, -0.36, 25)
+    peek(cash, 0.36, -25)
+    this.act(cash, 'earTwitch', t + 900, { side: 'L' })
+    this.cam.cut('sleeper', this.show(t))
+    this.cue('sleeperSnore', t + 200)
+  }
+
+  private showResult(t: number): void {
+    if (this.resultShown) return
+    this.resultShown = true
+    this.resultAt = this.show(t)
+  }
+
+  // ── set pieces ─────────────────────────────────────────────────────────
+  private collectBoxes(): void {
+    this.boxes = []
+    const named = this.set?.named
+    if (!named) return
+    for (let i = 1; i <= 8; i++) {
+      const o = named.get(`box_${i}`)
+      if (!o) continue
+      this.boxes.push({ obj: o, home: o.position.clone(), homeQ: o.quaternion.clone(), vel: new THREE.Vector3(), spin: new THREE.Vector3(), active: false, rest: true })
+    }
+    const tr = named.get('train_root')
+    if (tr) this.train = { obj: tr, start: Infinity, z0: tr.position.z }
+  }
+
+  private knockBoxes(): void {
+    for (const [i, b] of this.boxes.entries()) {
+      const r = (k: number) => this.rng.range(-k, k)
+      b.active = true
+      b.rest = false
+      b.vel.set(0.9 + r(0.5), 1.3 + r(0.6) + (i % 2) * 0.4, -0.3 + r(0.7))
+      b.spin.set(r(7), r(5), -4 + r(5))
+    }
+  }
+
+  private stepBoxes(dt: number): void {
+    const h = dt / 1000
+    for (const b of this.boxes) {
+      if (!b.active) continue
+      b.vel.y -= 9.8 * h
+      b.obj.position.addScaledVector(b.vel, h)
+      if (b.obj.position.y <= 0) {
+        b.obj.position.y = 0
+        if (Math.abs(b.vel.y) < 0.4) {
+          b.vel.set(0, 0, 0)
+          b.spin.multiplyScalar(0)
+          b.active = false
+        } else {
+          b.vel.y *= -0.25
+          b.vel.x *= 0.5
+          b.vel.z *= 0.5
+          b.spin.multiplyScalar(0.4)
+        }
+      }
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(b.spin.x * h, b.spin.y * h, b.spin.z * h))
+      b.obj.quaternion.premultiply(q)
+    }
+  }
+
+  private resetSet(): void {
+    for (const b of this.boxes) {
+      b.obj.position.copy(b.home)
+      b.obj.quaternion.copy(b.homeQ)
+      b.active = false
+      b.rest = true
+    }
+    this.alarmUntil = -Infinity
+    this.setHeadlights(0)
+  }
+
+  private setHeadlights(k: number): void {
+    const named = this.set?.named
+    if (!named) return
+    for (const n of ['headlight_L', 'headlight_R']) {
+      const o = named.get(n) as THREE.Mesh | undefined
+      const m = o?.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial | undefined
+      if (!m) continue
+      if ('emissiveIntensity' in m) {
+        m.emissive.set('#fff2c4')
+        m.emissiveIntensity = 3.5 * k
+      } else (m as THREE.MeshBasicMaterial).color.setScalar(0.4 + 1.6 * k)
+    }
+  }
+
+  // ── reset ──────────────────────────────────────────────────────────────
+  reset(t: number, seed: number, introMs: number): void {
+    const { mango, cash, sleeper } = this.cast
+    this.seed = seed
+    this.rng = new Rng(seed ^ 0x5bd1e995)
+    this.queue = []
+    this.beats = []
+    this.beatIx = 0
+    this.beatHandles = []
+    this.slowFrom = Infinity
+    this.lastContact = -Infinity
+    this.koPending = false
+    this.dodged = false
+    this.tellT = NaN
+    this.strikeStartT = NaN
+    this.resultShown = false
+    this.sleeperRevealed = false
+    this.outcome = null
+    this.resultAt = NaN
+    this.lastShow = t
+    const F = layout.fighters
+    const place = (a: CatActor, pos: number[], yaw: number) => {
+      a.clearClips()
+      a.chew = null
+      a.stance = 'fight'
+      a.holder.visible = true
+      a.holder.position.set(pos[0]!, pos[1]!, pos[2]!)
+      a.holder.rotation.y = (yaw * Math.PI) / 180
+      a.plant()
+    }
+    place(mango, F.mango.pos, F.mango.yawDeg)
+    place(cash, F.cash.pos, F.cash.yawDeg)
+    sleeper.holder.visible = false
+    sleeper.clearClips()
+    for (const [i, s] of this.cast.spectators.entries()) {
+      const sp = layout.spectators[i]!
+      s.clearClips()
+      s.stance = 'sit'
+      s.holder.visible = true
+      s.holder.position.set(...(sp.pos as V3))
+      s.holder.rotation.y = (sp.yawDeg * Math.PI) / 180
+      s.plant()
+      s.lookAt = mango.holder.position.clone().lerp(cash.holder.position, 0.5).setY(1.25)
+    }
+    this.resetSet()
+    if (this.train) {
+      this.train.obj.position.z = this.train.z0
+      this.train.start = Infinity
+    }
+    this.trainAt = t + introMs + 5200 + this.rng.range(0, 2600)
+    // camera: wide establishing → low combat angle (art 02 → 04); rematches are a quick whoosh back
+    if (introMs >= 1000 && !this.reducedMotion) {
+      this.cam.cut(this.replay ? 'overShoulder' : 'intro', t)
+      this.cam.move('combat', t + 120, introMs - 160, 'inOut')
+    } else this.cam.move('combat', t, Math.min(introMs, 420), 'out')
+    // intro acting: Mango sizes Cash up, Cash answers
+    this.act(mango, 'taunt', t + introMs * 0.45)
+    this.act(cash, 'answerTilt', t + introMs * 0.45 + acting.rivalOffsetMs)
+  }
+
+  // ── per frame ──────────────────────────────────────────────────────────
+  /** Advance the show to sim time `simNow`. */
+  update(simNow: number, aspect: number): void {
+    const now = this.show(simNow)
+    const dt = Math.max(0, Math.min(100, now - this.lastShow))
+    this.lastShow = now
+    // run timed actions whose sim time has come (queue holds sim times)
+    while (this.queue.length && this.queue[0]!.t <= simNow) this.queue.shift()!.fn()
+    // la-wu beats: schedule just ahead so a cancelled chew never leaves a stray syllable
+    while (this.beatIx < this.beats.length && this.beats[this.beatIx]!.t <= simNow + 90) {
+      const b = this.beats[this.beatIx++]!
+      const h = this.cue('lawu', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch })
+      if (h) this.beatHandles.push(h)
+      if (this.beatHandles.length > 6) this.beatHandles.shift()
+    }
+    this.updateTension(simNow)
+    // car suspension: hood and the cats standing on it ride the same spring
+    this.bounce.step(0, dt)
+    const by = this.reducedMotion ? 0 : this.bounce.x
+    const car = this.set?.named.get('car_body')
+    if (car) car.position.y = by
+    for (const a of [this.cast.mango, this.cast.cash, this.cast.sleeper]) if (a.stance !== 'free') a.ground.y = by
+    // train pass (once per round)
+    if (this.train) {
+      if (simNow >= this.trainAt && this.train.start === Infinity) {
+        this.train.start = simNow
+        this.cue('trainPass', simNow)
+        for (const s of this.cast.spectators) this.act(s, 'trainEar', simNow + this.rng.range(100, 600), { side: 'R' })
+        this.act(this.cast.cash, 'earTwitch', simNow + 900, { side: 'R' })
+      }
+      if (this.train.start !== Infinity) this.train.obj.position.z = this.train.z0 + ((simNow - this.train.start) / 1000) * layout.train.speed
+    }
+    // car alarm lights
+    if (simNow < this.alarmUntil) {
+      const ph = Math.floor((simNow - this.alarmStart) / 180) % 2
+      this.setHeadlights(ph ? 1 : 0.1)
+      if (!this.reducedMotion) this.cam.shake.set(0.004 * Math.sin(simNow * 0.09), 0.003 * Math.sin(simNow * 0.13), 0)
+    } else if (this.alarmUntil !== -Infinity) {
+      this.setHeadlights(0)
+      this.cam.shake.set(0, 0, 0)
+      this.alarmUntil = -Infinity
+    }
+    this.stepBoxes(dt)
+    // gold glint after a charge
+    const glow = Math.max(0, 1 - (simNow - this.chargeGlowT) / 700)
+    const chainMat = this.cast.mango.chain?.mesh.material as THREE.MeshStandardMaterial | undefined
+    if (chainMat) chainMat.emissiveIntensity = 0.35 + 1.4 * glow
+    for (const a of this.cast.all) if (a.holder.visible) a.update(now)
+    this.cam.update(now, aspect)
+  }
+
+  private updateTension(t: number): void {
+    // Both heads tilt further the longer the chew runs and the later the exchange; the tell snaps them back.
+    const { mango, cash } = this.cast
+    let k = 0
+    if (!Number.isNaN(this.chewStartT) && t >= this.chewStartT && t < this.chewEndT) {
+      const prog = (t - this.chewStartT) / Math.max(1, this.chewEndT - this.chewStartT)
+      k = Math.min(1, 0.12 + 0.75 * prog * prog)
+      this.lastTension = k
+    } else if (!Number.isNaN(this.chewEndT) && t >= this.chewEndT) {
+      k = this.lastTension * Math.max(0, 1 - (t - this.chewEndT) / 140)
+    }
+    mango.tension = k
+    cash.tension = k
+  }
+
+  /** Remaining show-time slow motion (for the driver to slow the HUD/audio if wanted). */
+  get slowMoActive(): boolean {
+    return this.slowFrom !== Infinity && this.lastShow < this.slowFrom + SHOW.koSlowMoMs && this.lastShow >= this.slowFrom
+  }
+}
+
+export const DIRECTOR_TIMING = { STRIKE_REACH, SLAP_CONTACT, FINISHER_CONTACT }

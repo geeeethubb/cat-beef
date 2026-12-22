@@ -49,7 +49,8 @@ const raf = () => page.evaluate(() => new Promise((r) => requestAnimationFrame((
 
 await page.goto(url, { waitUntil: 'load', timeout })
 await page.waitForFunction(waitExpr, null, { timeout })
-if (args.eval) await page.evaluate(`(async () => { return (${args.eval}) })()`)
+let evalResult
+if (args.eval) evalResult = await page.evaluate(`(async () => { return (${args.eval}) })()`)
 if (args.delay) await page.waitForTimeout(Number(args.delay))
 await raf()
 
@@ -61,6 +62,7 @@ try {
     return ext ? c.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown'
   })
   summary.info = await page.evaluate(() => (window.__catbeef?.info?.() ?? window.__lab?.info?.() ?? null))
+  if (evalResult !== undefined) summary.eval = evalResult
 } catch {}
 
 if (args.frames) {

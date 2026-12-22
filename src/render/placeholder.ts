@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import layout from './layout.json'
 
-export function addPlaceholderSet(scene: THREE.Scene): THREE.Group {
+export function addPlaceholderSet(scene: THREE.Scene, opts: { cats?: boolean } = {}): THREE.Group {
   const g = new THREE.Group()
   g.name = 'placeholder'
   const mat = (c: string) => new THREE.MeshLambertMaterial({ color: c })
@@ -27,7 +27,7 @@ export function addPlaceholderSet(scene: THREE.Scene): THREE.Group {
   awning.position.set(d.facadeX + aw.depth / 2, aw.y, (aw.zFrom + aw.zTo) / 2)
   g.add(awning)
 
-  g.add(addPlaceholderCats(scene))
+  if (opts.cats !== false) g.add(addPlaceholderCats(scene))
   scene.add(g)
   return g
 }
