@@ -197,6 +197,7 @@ def body_weights(body, J, L, contract, smooth_iters=2):
     # the runtime's limb falloff (src/render/cat/cast.ts limitLimbWeights), baked here so lab and game
     # deform alike; the export flags the primitive (extras.limbWeightsLimited) so the runtime skips it
     W = limit_limb_weights(P, W, names, J)
+    W = brisket_weights(P, W, names)
     # top-4 influences, renormalise
     idx = np.argsort(-W, axis=1)[:, 4:]
     np.put_along_axis(W, idx, 0.0, axis=1)
@@ -214,6 +215,29 @@ LIMB_RULES = [(b + s, e + s, par, r0, r1) for s in ("_L", "_R")
               for b, e, par, r0, r1 in (("scapula", "upperarm", "chest", 0.03, 0.055),
                                         ("upperarm", "forearm", "chest", 0.034, 0.058),
                                         ("thigh", "shin", "pelvis", 0.042, 0.068))]
+
+
+def brisket_weights(P, W, names):
+    """The brisket between the forelegs follows the chest: the scapula, upper-arm and forearm weights fade out toward
+    the midline of the chest front (full at |x| >= 3 cm, none within 8 mm; the heat weights left 0.2-0.33 of each
+    forearm on the midline), so two raised forelegs (the finisher wind-up) no longer both pull the middle of the chest
+    and crumple it."""
+    col = {nm: i for i, nm in enumerate(names)}
+    if "chest" not in col:
+        return W
+    W = W.copy()
+    x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]
+    region = (np.clip((y - 0.095) / 0.025, 0, 1) * np.clip((0.245 - y) / 0.025, 0, 1) * np.clip((z - 0.09) / 0.03, 0, 1))
+    keep = np.clip((x - 0.008) / 0.022, 0.0, 1.0)
+    keep = keep * keep * (3 - 2 * keep)
+    keep = 1 - region * (1 - keep)
+    for s in ("_L", "_R"):
+        for b in ("scapula" + s, "upperarm" + s, "forearm" + s):
+            if b in col:
+                shed = W[:, col[b]] * (1 - keep)
+                W[:, col[b]] -= shed
+                W[:, col["chest"]] += shed
+    return W
 
 
 def limit_limb_weights(P, W, names, J):

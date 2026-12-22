@@ -383,17 +383,22 @@ COATS = {
                  ear="#b09296", lip="#2c2a30", rim="#26252a", muzzle_light="#aeb2b8", mottle=0.07, strokes=0.16),
 }
 
-# Hero-profile overrides (mango.glb, cash.glb on their own dense meshes, see build.py --profile hero). The
-# runtime shades those bodies from smooth normals plus a facet term, so the coat no longer paints the light per
-# plane: no plane light, no plane-mean AO, a gentle continuous per-facet value and temperature jitter (the
-# concept's subtle facet-to-facet variation), and painterly fur on top: fine hair strokes along the fur flow
-# (`hair`: amplitude, frequency per metre, stretch along the flow) and a fine paper grain (`grain`).
+# Hero-profile overrides (every cat on the hero profile, see build.py --profile hero). The runtime shades those
+# bodies from smooth normals plus a facet term, so the coat no longer paints the light per plane: only a soft
+# painted key on the smooth normal (plane_light), no plane-mean AO, a gentle continuous per-facet value and
+# temperature jitter (the concept's subtle facet-to-facet variation), and painterly fur on top. Hero-only keys:
+#   hair, grain       hair strokes along the fur flow (amplitude, frequency per metre, stretch along the flow) and
+#                     a fine paper grain
+#   eye_ao, throat_ao how much of the AO the eye sockets and the throat under the jaw lose (no eye bags or dewlap)
+#   mouth_corner      gum pink of the gape's corner walls; mouth_deep the maroon fold on the slot's end walls
+#                     (#2c0d10); mouth_ao how much AO the slot walls, teeth, gums and tongue lose
+#   ear_tuft          colour of the painted hair tufts in the ear hollows
 HERO_COATS = {
     # a deeper, redder ginger than the classic coat (art 03, 08, 12: lit fur about #aa6636 under the warm key, the
     # cream about #d9ac83), brushed: dry-brush streaks and hair strokes along the fur flow, a small per-facet value
     # step (every triangle is its own plane) so the facets read inside the smooth light, the painted key on the
     # smooth normal, no plane-mean AO, softer AO round the eyes (no eye bags) and on the cream throat
-    "mango": dict(base="#bb7a43", back="#a2622f", stripe="#86461d", cream="#e2c39b", belly_tint="#d8b98f",
+    "mango": dict(base="#b77a48", back="#9e6336", stripe="#7f4621", cream="#dcbf98", belly_tint="#d2b58e",
                   stripe_w=0.52, edge=(0.30, 0.70), plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
                   jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.008, mottle=0.03, strokes=0.09, dry=0.08,
                   hair=(0.10, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#a34b4f",
@@ -406,8 +411,8 @@ HERO_COATS = {
 }
 
 # Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
-# without per-coat colour changes (no plane light or plane AO, gentle per-facet jitter, hair strokes, no eye bags,
-# pink gape walls, ear tufts)
+# without per-coat colour changes (soft painted key, no plane AO, gentle per-facet jitter, hair strokes, no eye
+# bags, pink gape walls; the ear tufts need ear_tuft and stay off)
 HERO_DEFAULT = dict(plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
                     hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
                     mouth_ao=0.75)
@@ -729,12 +734,23 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         corner = sstep(0.010, 0.020, R.ax)
         gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth * (1 - corner))
         gum = mix(gum, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), corner * (1 - 0.5 * depth))
-        gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.006, sbf - 0.002, R.sb))
+        # the lip band stops short of the slot's end walls: sbf curves back to the corners, so the band used to
+        # cover the end walls, and the open jaw stretched them into dark striped panels at the corners of the gape
+        end_wall = sstep(R.L["slot_w"] - 0.0045, R.L["slot_w"] - 0.0015, R.ax)
+        # the open jaw stretches each end wall (3 mm tall at rest) into a panel facing the camera in profile: gum pink
+        # along the two lips (|sa| near slot_t / 2) and toward the lip line, a maroon fold between (art 03); all gum
+        # pink it read as a bright red panel. It still reads as a maroon panel in profile (README, known gaps)
+        lit = np.maximum(sstep(0.7, 0.98, np.abs(R.sa) / (R.L["slot_t"] / 2)), 0.1 * sstep(sbf - 0.018, sbf - 0.005, R.sb))
+        wall = mix(np.tile(hex_lin(cfg.get("mouth_deep", "#2c0d10")), (M, 1)), np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), lit)
+        gum = mix(gum, wall, end_wall)
+        gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.006, sbf - 0.002, R.sb) * (1 - end_wall))
     else:
+        end_wall = 0.0
         gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth)
         # the first few mm behind the lip line are lip-dark, so the closed mouth reads as a line
         gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.012, sbf - 0.004, R.sb))
-    ridges = 1 + 0.18 * np.cos(R.sb / 0.0042 * 2 * math.pi) * (R.sa > 0)
+    # palate ridges on the roof only (on the end walls they striped the gape's side panels)
+    ridges = 1 + 0.18 * np.cos(R.sb / 0.0042 * 2 * math.pi) * (R.sa > 0) * (1 - end_wall)
     col = mix(col, gum * ridges[:, None], mi)
 
     # ----------------------------------------------------------- parts (lids / teeth / tongue)

@@ -26,6 +26,8 @@ export interface Cast {
 
 type V3 = [number, number, number]
 const DEG = Math.PI / 180
+/** Whisker emissive as a share of their colour: the floor they keep when seen from the unlit side. */
+export const WHISKER_GLOW = 0.45
 
 const DEBUG_COLORS: Record<string, string> = {
   mango: '#d8873a',
@@ -222,6 +224,9 @@ function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
         std.envMap = envMap
         std.envMapIntensity = m.name.startsWith('eye') ? 0.9 : 1.4
       }
+      // whiskers are thin double-sided ribbons: swept back along the cheek (the growl) they show their unlit side
+      // and read as a dark beaded streak from the eye; an emissive floor keeps them pale from any side
+      if (std.isMeshStandardMaterial && m.name === 'whiskers') std.emissive.copy(std.color).multiplyScalar(WHISKER_GLOW)
     }
   })
   // hero bodies (primitive extra cbFacet): smooth normals blended with the facet normal (src/render/cat/facets.ts)

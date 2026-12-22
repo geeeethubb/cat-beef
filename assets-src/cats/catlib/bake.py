@@ -78,8 +78,46 @@ def _pixels(img):
     return buf.reshape(h, w, 4)
 
 
+def extend_margin(maps, cover, px):
+    """Fill the `px` texel rings around the covered texels with a copy of a covered neighbour.
+
+    Cycles applies its bake margin object by object, so a part baked after the body (a lid, the
+    mouth) spills its margin over body texels that lie within `margin` of its island: on Cash
+    that painted a lid-rim triangle onto the white blaze. Baking with margin 0 and extending here,
+    once for all objects, only ever writes texels no object covers. Every map takes the same
+    source texel, so position, normal, face ids and aux stay consistent in the gutter.
+    """
+    h, w = cover.shape
+    src = np.where(cover.ravel(), np.arange(h * w), -1).reshape(h, w)
+    steps = ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))
+    for _ in range(int(px)):
+        todo = src < 0
+        if not todo.any():
+            break
+        nxt = src.copy()
+        for dy, dx in steps:
+            sh = np.full_like(src, -1)
+            ys = slice(max(dy, 0), h + min(dy, 0)); yd = slice(max(-dy, 0), h + min(-dy, 0))
+            xs = slice(max(dx, 0), w + min(dx, 0)); xd = slice(max(-dx, 0), w + min(-dx, 0))
+            sh[yd, xd] = src[ys, xs]
+            take = (nxt < 0) & todo & (sh >= 0)
+            nxt[take] = sh[take]
+        src = nxt
+    filled = src >= 0
+    idx = src[filled]
+    out = {}
+    for k, v in maps.items():
+        flat = v.reshape(h * w, v.shape[-1])
+        o = np.zeros_like(flat)
+        o[filled.ravel()] = flat[idx]
+        out[k] = o.reshape(v.shape)
+    return out
+
+
 def bake_maps(targets, occluders, res=1024, margin=10, ao_samples=96, ao_distance=0.06):
-    """targets: objects sharing UVs in one atlas. Returns dict of (res,res,4) float arrays."""
+    """targets: objects sharing UVs in one atlas. Returns dict of (res,res,4) float arrays.
+
+    Baked without a Cycles margin; extend_margin adds the gutter afterwards (see there)."""
     sc = _cycles(1)
     out = {}
     timings = {}
@@ -100,7 +138,7 @@ def bake_maps(targets, occluders, res=1024, margin=10, ao_samples=96, ao_distanc
             o.hide_render = True
         bl.make_active(targets[0], also_select=targets[1:])
         t0 = time.perf_counter()
-        bpy.ops.object.bake(type="EMIT", margin=margin, margin_type="EXTEND", use_clear=True,
+        bpy.ops.object.bake(type="EMIT", margin=0, margin_type="EXTEND", use_clear=True,
                             target="IMAGE_TEXTURES", use_selected_to_active=False)
         timings["bake_" + key] = round(time.perf_counter() - t0, 3)
         out[key] = _pixels(img).copy()
@@ -117,12 +155,15 @@ def bake_maps(targets, occluders, res=1024, margin=10, ao_samples=96, ao_distanc
     saved = _assign(targets, mat)
     bl.make_active(targets[0], also_select=targets[1:])
     t0 = time.perf_counter()
-    bpy.ops.object.bake(type="AO", margin=margin, margin_type="EXTEND", use_clear=True,
+    bpy.ops.object.bake(type="AO", margin=0, margin_type="EXTEND", use_clear=True,
                         target="IMAGE_TEXTURES", use_selected_to_active=False)
     timings["bake_ao"] = round(time.perf_counter() - t0, 3)
     out["ao"] = _pixels(img).copy()
     _restore(targets, saved)
-    # coverage mask: texels written by the position bake (alpha)
+    # coverage: texels written by the position bake (alpha); then one shared margin for all objects
+    t0 = time.perf_counter()
+    out = extend_margin(out, out["position"][..., 3] > 0.5, margin)
+    timings["margin"] = round(time.perf_counter() - t0, 3)
     out["mask"] = out["position"][..., 3] > 0.5
     for o in hidden:
         o.hide_render = False

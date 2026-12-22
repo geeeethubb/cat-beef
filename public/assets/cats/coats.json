@@ -14,31 +14,31 @@
     },
     "sleeper": {
       "texture": "coat_sleeper.jpg",
-      "size": 512,
+      "size": 1024,
       "iris": "#b8b040",
       "glb": "cat_base.glb"
     },
     "brownTabby": {
       "texture": "coat_brownTabby.jpg",
-      "size": 512,
+      "size": 1024,
       "iris": "#d2a826",
       "glb": "cat_base.glb"
     },
     "black": {
       "texture": "coat_black.jpg",
-      "size": 512,
+      "size": 1024,
       "iris": "#62c048",
       "glb": "cat_base.glb"
     },
     "calico": {
       "texture": "coat_calico.jpg",
-      "size": 512,
+      "size": 1024,
       "iris": "#d6b62a",
       "glb": "cat_base.glb"
     },
     "grey": {
       "texture": "coat_grey.jpg",
-      "size": 512,
+      "size": 1024,
       "iris": "#e0c02a",
       "glb": "cat_base.glb"
     },

@@ -401,19 +401,16 @@ def _build_body(J, variant, round_head, tail_fluff, hero=False, hackles=False):
     for i in range(len(pts) - 1):
         tail.add(TaperPrism(pts[i], pts[i + 1], rad[i] * 0.97, rad[i + 1] * 0.97, n=6, up=frames[i], phase=0.0, end_round=1.02), 0.003)
     if hero:
-        # tufted tail (art 02, 08): flat tufts along the last 40% of the tail, turning round it, tips swept toward
-        # the end, the last one past the tip
-        n = len(pts)
-        for k, i in enumerate(range(int(n * 0.6), n)):
-            d = normalize(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)])
-            up = normalize(frames[min(i, len(frames) - 1)])
+        # tufted tail tip (art 02, 08): the end draws out into a pointed brush with a tuft either side of it
+        end, d = pts[-1], normalize(pts[-1] - pts[-2])
+        up = normalize(frames[-1])
+        r_end = float(rad[-1]) * 0.97
+        tail.add(RoundCone(end - d * 0.004, end + d * 0.024, r_end * 0.92, 0.0022), 0.005)
+        for sgn in (1.0, -1.0):
+            base = end - d * 0.012 + up * sgn * r_end * 0.45
+            tip = end + d * 0.012 + up * sgn * r_end * 1.25
             side = normalize(np.cross(d, up))
-            ang = k * 2.1
-            out = up * math.cos(ang) + side * math.sin(ang)
-            r = float(rad[i])
-            base = pts[i] + out * r * 0.35
-            tip = pts[i] + d * (0.022 + 0.004 * (i == n - 1)) + out * r * 1.45
-            tail.add(_tuft(base - d * 0.010, base + d * 0.008, tip, thick=0.0060, rnd=0.0012), 0.0040)
+            tail.add(_tuft(base - side * 0.004, base + side * 0.004, tip, thick=0.0050, rnd=0.0012), 0.004)
     root.add(tail, 0.02)
 
     if hero and hackles:
@@ -487,12 +484,12 @@ def head_node(L, J, variant, hero=False):
         jw = [((s, 0.05, -0.45 if wedge else 0.0), 0.97), (s * 0.75, -0.65, 0.05), (0, -1, 0.1), ((s * 0.25, -0.1, 1), 0.96), (s * 0.7, 0.0, 0.7),
               (s * 0.35, -0.6, 0.72), (s * 0.6, 0.8, 0.1), (s * 0.3, 0.62, 0.72), (0, 0, -1), (s * 0.7, 0, -0.7), (-s, 0, 0), (0, 1, 0),
               (s * 0.85, 0.45, 0.25), (s * 0.85, -0.3, 0.42), (s * 0.55, -0.82, -0.15)]
-        head.add(Gem(np.array([s * (0.0360 if wedge else 0.0385 + 0.003 * (hjw[0] - 1) / 0.13), 0.3105, 0.2425]),
-                     np.array([0.0350, 0.0318, 0.0365]) * hjw, dirs=jw, shrink=0.955), 0.012)
+        head.add(Gem(np.array([s * (0.0350 if wedge else 0.0385 + 0.003 * (hjw[0] - 1) / 0.13), 0.3105, 0.2425]),
+                     np.array([0.0350, 0.0318, 0.0365]) * (np.array([0.97, 1.10, 1.06]) if wedge else hjw), dirs=jw, shrink=0.955), 0.012)
         lj = [((s, -0.1, 0.0), 0.97), (s * 0.7, -0.7, 0.1), ((0, -1, 0.15), 0.96), (s * 0.4, -0.3, 0.86), (s * 0.7, 0.3, 0.6), (0, 0, -1),
               (s * 0.7, 0, -0.7), (-s, 0, 0), (0, 1, 0)]
-        head.add(Gem(np.array([s * (0.0415 if wedge else 0.0440 + 0.003 * (hjw[0] - 1) / 0.13), 0.2905 if wedge else 0.2935, 0.2335]),
-                     np.array([0.0305, 0.0228, 0.0310]) * (np.array([0.98, 1.15, 1.04]) if wedge else hjw), dirs=lj, shrink=0.955), 0.01)
+        head.add(Gem(np.array([s * (0.0395 if wedge else 0.0440 + 0.003 * (hjw[0] - 1) / 0.13), 0.2905 if wedge else 0.2935, 0.2335]),
+                     np.array([0.0305, 0.0228, 0.0310]) * (np.array([0.90, 1.15, 1.04]) if wedge else hjw), dirs=lj, shrink=0.955), 0.01)
         # cheekbone block under the eye
         if wedge:
             head.add(Gem(np.array([s * 0.0380, 0.3325, 0.2590]), (0.0178, 0.0122, 0.0212), dirs=14, shrink=0.95), 0.008)

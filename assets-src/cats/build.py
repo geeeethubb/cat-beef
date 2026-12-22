@@ -88,12 +88,20 @@ def hero_round_head(opt, variant):
     return opt["round_head_cash"] if variant == "cash" else opt["round_head"]
 
 
-def hero_detail_weights(P):
+def hero_detail_weights(P, L=None):
     """Keep-detail weights of the hero facets (glTF): the face and ears densest, then the head, the paws (toes), the
-    body the coarsest, so the body planes are big enough to read at the game's lenses (art 02, 08, 12)."""
+    body the coarsest, so the body planes are big enough to read at the game's lenses (art 02, 08, 12). With the
+    landmarks L the mouth slot keeps full density to its corners: coarse triangles there bridged the slot, and the
+    open jaw stretched them into dark fur walls at the corners of the gape."""
     w = mesher.detail_weights(P)
     paws = mesher._sstep(0.05, 0.03, P[:, 1])
-    return np.minimum(0.92, np.maximum(w, paws * 0.55))
+    w = np.maximum(w, paws * 0.55)
+    if L is not None:
+        rel = P - L["slot_H"]
+        sa, sb = rel @ L["slot_n"], rel @ L["slot_f"]
+        slot = (np.abs(sa) < 0.007) & (np.abs(P[:, 0]) < L["slot_w"] + 0.008) & (sb > L["slot_back"] - 0.004) & (P[:, 2] > 0.2)
+        w = np.where(slot, 0.92, w)
+    return np.minimum(0.92, w)
 
 
 def build_geometry(J, geo_variant, opt, anat=None, hero=False):
@@ -120,7 +128,7 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
         # irregular facets: collapse decimation without the X mirror (the mirror left non-manifold fins on the
         # midline), the face, ears and toes densest, the body the coarsest, so the planes differ in angle enough
         # for the runtime facet blend to show them (art 02, 08, 12: big crisp planes on the body)
-        w = hero_detail_weights(mesher.verts_gl(low))
+        w = hero_detail_weights(mesher.verts_gl(low), L)
         n = mesher.decimate(low, hero_profile(opt, geo_variant)["tris"], detail=w, detail_factor=float(opt["hero_detail"]),
                             symmetric=False)
     else:

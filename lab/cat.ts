@@ -14,7 +14,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { createStage, applyShot, shot } from '../src/render/stage.ts'
 import { createWarmEnv } from '../src/render/envmap.ts'
 import { CatRig, BONES, MORPHS, type Joint } from '../src/render/cat/rig.ts'
-import { limitLimbWeights, rebindNeutralWeights } from '../src/render/cat/cast.ts'
+import { WHISKER_GLOW, limitLimbWeights, rebindNeutralWeights } from '../src/render/cat/cast.ts'
 import { applyFacetShadingTo } from '../src/render/cat/facets.ts'
 import layout from '../src/render/layout.json'
 
@@ -153,6 +153,8 @@ function prep(root: THREE.Object3D, kind: Kind): void {
         std.envMap = env
         std.envMapIntensity = m.name.startsWith('eye') ? 0.9 : 1.4
       }
+      // the runtime's whisker floor (cast.ts prepModel)
+      if (std.isMeshStandardMaterial && m.name === 'whiskers') std.emissive.copy(std.color).multiplyScalar(WHISKER_GLOW)
     }
   })
   // the runtime's facet blend on hero bodies (cast.ts prepModel); &facet=<0..1> overrides the GLB's amount
