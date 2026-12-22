@@ -61,6 +61,8 @@ export interface HudView {
   finisher: HudFinisher | null
   result: HudResult | null
   settings: HudSettings
+  /** The instant replay is playing: the REPLAY badge (tap to skip) shows instead of the prompts. */
+  replay?: boolean
 }
 
 export type FlashKind =
@@ -111,5 +113,11 @@ export interface HudOptions {
 export interface Hud {
   update(view: HudView): void
   flash(kind: FlashKind, opts?: FlashOpts): void
+  /**
+   * Call once at load: the next time the title is up, the fight widgets (counter discs, finisher ring with its
+   * zone, needle and burst, callouts, replay badge) are painted at 1 % opacity for `ms` (default 600) so the
+   * GPU builds their draw pipelines on the title and not on the frame each first opens.
+   */
+  warm(ms?: number): void
   destroy(): void
 }

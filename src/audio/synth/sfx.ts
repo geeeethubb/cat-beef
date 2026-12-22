@@ -168,17 +168,27 @@ export const finisherWindup: Synth<CommonParams> = (s) => {
   }
 }
 
+/**
+ * The finisher slap's level split. The thwack is the phone-band body (linear gains at its 3 ms peak and 45 ms
+ * shoulder, gone by `end` s); the crack and the saturated boom are trims. In the attract round's mix (limiter on)
+ * the slap's loudest 50 ms in the 350 Hz high-passed band was -20.8 dB (render from 5400 ms; -20.2 from 6900 ms)
+ * with 0.7 / 0.32 / 0.13 s, crack 0.6 and boom 0.45: the boom and crack set the limiter's gain reduction over the
+ * slap without reaching a phone. Now it is -18.8 dB (-18.5; target -17 to -19). The cue alone still peaks at
+ * -2.1 dBFS and those renders at -5.2 / -5.4 dBFS, as before.
+ */
+export const FINISHER_THWACK = { peak: 1.6, hold: 1, end: 0.1, boom: 0.32, crack: 0.45 } as const
+
 /** Successful finisher: crack, slap, saturated low boom, sub punch, room tail and a chain sparkle. */
 export const finisherSlap: Synth<PanParams> = (s, p) => {
   const { g, t, ctx } = s
   const k = st(s.semis)
   const bus = g.gain(1)
   toOut(s, bus, p.pan ?? 0.15)
-  oneShot(s, crackBuffer(ctx), t, k, 0.6, bus)
+  oneShot(s, crackBuffer(ctx), t, k, FINISHER_THWACK.crack, bus)
   oneShot(s, slapBuffer(ctx, Math.floor(s.rng() * 4)), t, 0.85 * k, 1, bus)
   // The thwack a phone speaker can carry (the boom below is felt on headphones, not heard on a
   // phone). It swells just after the crack so the two peaks do not stack.
-  band(s, bus, 'white', 'bandpass', 0.7, [[0, 1400 * k], [0.08, 850 * k]], [[0, 0], [0.003, 0.7], [0.045, 0.32], [0.13, 0]], t + 0.004)
+  band(s, bus, 'white', 'bandpass', 0.7, [[0, 1400 * k], [0.08, 850 * k]], [[0, 0], [0.003, FINISHER_THWACK.peak], [0.045, FINISHER_THWACK.hold], [FINISHER_THWACK.end, 0]], t + 0.004)
   const boom = g.osc('sine', 115 * k, t, t + 0.95)
   automate(boom.frequency, t, [[0, 115 * k], [0.35, 42 * k]], 'exp')
   const bg = g.gain(0)
@@ -187,7 +197,7 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
   const sh = g.shaper(tanhCurve(ctx, 4))
   const post = g.gain(1 / Math.tanh(3))
   const lp = g.filter('lowpass', 1200, 0)
-  const bl = g.gain(0.45)
+  const bl = g.gain(FINISHER_THWACK.boom)
   boom.connect(bg)
   bg.connect(pre)
   pre.connect(sh)

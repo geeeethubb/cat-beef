@@ -18,17 +18,21 @@ export const WAVE_BADGE: readonly WaveBar[] = [
 
 /** Cyan dodge arrow with speed streaks, pointing left (concept 04). viewBox 0 0 520 96. */
 export function arrowSvg(id: string): string {
+  // The two speed slits are holes in the body (even-odd fill) and the shadow is a dark offset copy: no mask
+  // or filter, so the arrow rasterises in one pass and animates without a GPU blur per frame.
+  const body = 'M0 48 L104 2 L87 32.5 L300 34.5 L520 46.2 L520 49.8 L300 63 L79 65.5 L67 95 Z'
+  const slits = 'M246 40.6 L520 45.4 L520 46.6 L246 43.6 Z M258 54.4 L520 49.4 L520 50.6 L258 57.4 Z'
   return `<defs>
 <linearGradient id="${id}g" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="520" y2="0">
 <stop offset="0" stop-color="#c4fcff"/><stop offset="0.09" stop-color="#3ce9ff"/><stop offset="0.46" stop-color="#1ee6ff"/>
 <stop offset="0.72" stop-color="#1ee6ff" stop-opacity="0.8"/><stop offset="1" stop-color="#1ee6ff" stop-opacity="0"/>
 </linearGradient>
-<mask id="${id}m" maskUnits="userSpaceOnUse" x="-10" y="-10" width="540" height="116">
-<rect x="-10" y="-10" width="540" height="116" fill="#fff"/>
-<path d="M246 40.6 L520 45.4 L520 46.6 L246 43.6 Z M258 54.4 L520 49.4 L520 50.6 L258 57.4 Z" fill="#000"/>
-</mask>
+<linearGradient id="${id}s" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="520" y2="0">
+<stop offset="0" stop-color="#00141e" stop-opacity="0.5"/><stop offset="0.72" stop-color="#00141e" stop-opacity="0.38"/><stop offset="1" stop-color="#00141e" stop-opacity="0"/>
+</linearGradient>
 </defs>
-<g mask="url(#${id}m)"><path fill="url(#${id}g)" d="M0 48 L104 2 L87 32.5 L300 34.5 L520 46.2 L520 49.8 L300 63 L79 65.5 L67 95 Z"/></g>`
+<path fill="url(#${id}s)" transform="translate(1.5 4)" d="${body}"/>
+<path fill="url(#${id}g)" fill-rule="evenodd" d="${body} ${slits}"/>`
 }
 
 /** Faceted gold paw (concept 10 ring icon). viewBox 0 0 100 100. */

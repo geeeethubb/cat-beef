@@ -48,8 +48,8 @@ export interface AudioEngine {
   unlock(): void
   /**
    * Call once on the title screen: builds the procedural buffers in short slices before any tap, on an
-   * offline context at `tuning.audio.prewarmRate`. Unlock adopts them when the live rate matches, so the
-   * fight builds nothing. No AudioContext is created and nothing sounds.
+   * offline context at `tuning.audio.prewarmRate`. Unlock adopts them whatever the live rate (they are
+   * resampled as they play), so the fight builds nothing. No AudioContext is created and nothing sounds.
    */
   prewarm(): void
   readonly muted: boolean
@@ -184,14 +184,15 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   }
 
   /**
-   * The live context's warm-up: adopt what the title prewarm finished at the same rate, build the rest
-   * in slices, hardest during the round intro (nothing to answer yet). A cue that needs a buffer before
-   * then builds it whole (identical bytes).
+   * The live context's warm-up: adopt everything the title prewarm finished, at any live rate (a source
+   * node resamples a 48 kHz buffer on a 44.1 kHz context as it already does for every pitch offset, and
+   * the synths time buffers by `duration`), then build the rest in slices, hardest during the round
+   * intro (nothing to answer yet). A cue that needs a buffer before then builds it whole (identical bytes).
    */
   function warm(c: AudioContext): void {
     if (pre) {
       pre.stop()
-      if (pre.ctx.sampleRate === c.sampleRate) prewarmed = memoAdopt(pre.ctx, c)
+      prewarmed = memoAdopt(pre.ctx, c)
       pre = null
     }
     runWarm(warmTasks(c), performance.now() + tuning.warm.introMs)

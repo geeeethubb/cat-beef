@@ -506,7 +506,6 @@
 .cbh-arrow__svg {
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 calc(var(--u) * 3) calc(var(--u) * 3) rgba(0, 20, 30, 0.55));
 }
 .cbh[data-mirror='1'] .cbh-arrow {
   transform: scaleX(-1);
@@ -528,6 +527,24 @@
     transform: translateX(5%);
   }
 }
+/* The swipe lesson under the growl label's sky: arrow and line centred as a row (opacity = swipeHint). */
+.cbh-hint {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--u) * 14);
+}
+.cbh-hint > .cbh-arrow,
+.cbh-hint > .cbh-txt {
+  position: relative;
+  flex: none;
+}
+.cbh-hint__t {
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #e8fdff;
+}
 .cbh-call {
   opacity: 0;
 }
@@ -539,6 +556,24 @@
 }
 .cbh-call--whiff .cbh-call__t {
   color: #d9d6d0;
+}
+
+/* Title prewarm (Hud.warm): the fight widgets painted once at 1 % so the GPU builds their pipelines before the
+   fight (the finisher ring's first open stalled the GPU thread 100-110 ms on them at 4x CPU). */
+.cbh[data-warm='1'] .cbh-counter,
+.cbh[data-warm='1'] .cbh-fin,
+.cbh[data-warm='1'] .cbh-call,
+.cbh[data-warm='1'] .cbh-rp {
+  opacity: 0.01 !important;
+  visibility: visible !important;
+  transition: none !important;
+}
+.cbh[data-warm='1'] .cbh-tap__lit,
+.cbh[data-warm='1'] .cbh-tap__burst,
+.cbh[data-warm='1'] .cbh-fin__needle,
+.cbh[data-warm='1'] .cbh-fin__burst {
+  opacity: 1 !important;
+  transition: none !important;
 }
 
 /* ------------------------------------------------------------------ counter */
@@ -648,12 +683,19 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 0 calc(var(--u) * 8) rgba(255, 186, 20, 0.85));
+}
+/* Glow: wide translucent strokes under the arc (a blur filter here cost a long GPU raster at the open). */
+.cbh-fin__glow {
+  fill: none;
+  stroke: rgba(255, 186, 20, 0.16);
+  stroke-width: 58;
+  stroke-linecap: round;
 }
 .cbh-fin__halo {
   fill: none;
   stroke: rgba(255, 190, 20, 0.35);
   stroke-width: 40;
+  stroke-linecap: round;
 }
 .cbh-fin__arc {
   fill: none;
@@ -676,6 +718,9 @@
 .cbh-fin[data-hold='zone'] .cbh-fin__halo {
   opacity: 1;
   stroke: rgba(255, 214, 80, 0.6);
+}
+.cbh-fin[data-hold='zone'] .cbh-fin__glow {
+  stroke: rgba(255, 214, 80, 0.26);
 }
 .cbh-fin[data-hold='zone'] .cbh-fin__arc {
   stroke: #ffe066;
@@ -710,10 +755,18 @@
   position: absolute;
   inset: 25%;
 }
+/* The paw's glow is a gradient disc behind it, not a drop-shadow filter. */
+.cbh-fin__paw::before {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 190, 30, 0.42) 0%, rgba(255, 190, 30, 0.16) 62%, rgba(255, 190, 30, 0) 100%);
+}
 .cbh-fin__pawsvg {
+  position: relative;
   width: 100%;
   height: 100%;
-  filter: drop-shadow(0 0 calc(var(--u) * 10) rgba(255, 190, 30, 0.55));
 }
 .cbh-fin__burst {
   position: absolute;
@@ -778,7 +831,7 @@
 .cbh-head--stolen,
 .cbh-head--chewed,
 .cbh-head--alarm {
-  transform-origin: 50% calc(100% - var(--u) * 310);
+  transform-origin: 50% calc(100% - var(--u) * 366);
 }
 .cbh-lift {
   position: absolute;
@@ -787,7 +840,7 @@
 }
 .cbh[data-btns='1'] .cbh-lift,
 .cbh[data-rm='1'] .cbh-lift {
-  transform: translateY(calc(var(--u) * -205));
+  transform: translateY(var(--lift));
 }
 .cbh[data-rm='1'] .cbh-lift {
   transition: none;
@@ -960,30 +1013,16 @@
   transform: none;
 }
 /*
- * Invisible hit slop, at least 44 CSS px each way at 360 px wide (1u = 0.383 px there): the two plates
- * meet mid-gap (B 128); REMATCH reaches up to B 246; REPLAY runs down over the tap hint to the bottom
- * edge (B 0), so a thumb that lands just under the plate still replays (one tap skips it) instead of
- * rematching and losing the replay. The street everywhere else rematches.
+ * Invisible hit slop (layout.ts REPLAY_BTN / REMATCH_BTN), at least 44 CSS px each way at 360 px wide: the
+ * two meet at B 166, and REPLAY's stops above the tap hint. The hint line under it is a rematch target of its
+ * own (RESULT_HIT), so the browser's touch adjustment has no reason to move a tap there into REPLAY.
  */
-.cbh-rematch::before,
-.cbh-replay::before {
-  content: '';
+.cbh-slop {
   position: absolute;
-}
-.cbh-rematch::before {
-  left: calc(var(--u) * -14);
-  right: calc(var(--u) * -14);
-  top: calc(var(--u) * -24);
-  bottom: calc(var(--u) * -8);
-}
-.cbh-replay::before {
-  left: calc(var(--u) * -56);
-  right: calc(var(--u) * -56);
-  top: calc(var(--u) * -8);
-  bottom: calc(var(--u) * -66);
 }
 .cbh[data-screen='result'] .cbh-rematch.is-on,
 .cbh[data-screen='result'] .cbh-replay.is-on,
+.cbh[data-screen='result'] .cbh-res__hit.is-on,
 .cbh[data-screen='title'] .cbh-title .cbh-hit,
 .cbh[data-screen='paused'] .cbh-pause .cbh-hit,
 .cbh[data-screen='title'] .cbh-toggle,
@@ -1061,6 +1100,54 @@
 }
 .cbh-draw .cbh-dplate__t {
   color: #ffd9c4;
+}
+
+/* ------------------------------------------------------------------ instant replay badge */
+.cbh-rp {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.16s ease-out, visibility 0s linear 0.16s;
+}
+.cbh[data-screen='fight'][data-replay='1'] .cbh-rp {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.2s ease-out, visibility 0s;
+}
+.cbh-rp__plate {
+  font-size: calc(var(--u) * 42);
+}
+.cbh-rp__t {
+  padding-left: calc(var(--u) * 30);
+}
+.cbh-rp__dot {
+  position: absolute;
+  left: calc(var(--u) * 58);
+  top: 50%;
+  width: calc(var(--u) * 18);
+  height: calc(var(--u) * 18);
+  margin-top: calc(var(--u) * -9);
+  border-radius: 50%;
+  background: #ff3b24;
+  box-shadow: 0 0 calc(var(--u) * 8) rgba(255, 60, 30, 0.8);
+  animation: cbh-rec 1s steps(2, jump-none) infinite;
+}
+.cbh[data-rm='1'] .cbh-rp__dot {
+  animation: none;
+}
+@keyframes cbh-rec {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.25;
+  }
+}
+.cbh-rp__skip {
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(248, 246, 241, 0.8);
 }
 
 /* ------------------------------------------------------------------ title */

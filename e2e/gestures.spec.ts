@@ -213,8 +213,9 @@ test.describe('gestures (real touch via CDP)', () => {
     await clock.to(t1 + rules.charge + 50)
     await touch.up()
 
+    // the swipe lesson rides on the growl prompt, which stays up unchanged through the tell (no HUD tell)
     await clock.to(chew.tellStart + 20)
-    const arrow = await where('.cbh-swipe__arrow .cbh-arrow__svg')
+    const arrow = await where('.cbh-hint .cbh-arrow__svg')
     const sx = Math.round(arrow.x + arrow.w / 4) // tail half of the arrow, flicking toward its head
     const cross = chew.tellStart + 150
     await clock.to(cross - 48)

@@ -7,6 +7,36 @@ import { CX, arc, arcPath, button, clamp01, div, place, svg, textB, textT, txt, 
 import type { Arc } from './dom.ts'
 import { ICONS, SPARKLE_SVG, WAVE, WAVE_BADGE, arrowSvg, pawSvg } from './art.ts'
 import type { WaveBar } from './art.ts'
+import {
+  ALARM,
+  ARROW,
+  CALL_CENTRE,
+  CHEWED,
+  CHEWED_RULE,
+  COUNTER_LABEL,
+  DODGE_CALL,
+  DRAW_PLATE,
+  FIN_LABEL,
+  FIN_RING,
+  GROWL_HINT,
+  GROWL_LABEL,
+  GROWL_RING,
+  LANE_POP,
+  LATE_CALL,
+  REMATCH_BTN,
+  REPLAY_BADGE,
+  REPLAY_BTN,
+  RESULT_HINT,
+  RESULT_HIT,
+  RING_POP,
+  SETTLED,
+  SLAP_CALL,
+  STOLEN,
+  SWIPE_LABEL,
+  TAPS,
+  WHIFF_CALL,
+} from './layout.ts'
+import type { Rect, Slop } from './layout.ts'
 
 export type {
   FlashKind,
@@ -40,6 +70,7 @@ export function defaultHudView(): HudView {
     finisher: null,
     result: null,
     settings: { muted: false, reducedMotion: false, leftHanded: false },
+    replay: false,
   }
 }
 
@@ -82,11 +113,6 @@ const TIMER_GEO = {
 }
 /** Track skew so both ends lean like the plates (8u over 21u). */
 const TRACK_SKEW_DEG = -20.9
-
-/** Fight prompt ring (concept 03): centre B = 177, outer diameter 233. */
-const GROWL_RING = { cx: CX, cB: 177, d: 233 }
-/** Finisher ring: main ring diameter, centre height. */
-const FIN_RING = { cx: CX, cB: 215, d: 300, t: 24 }
 
 /**
  * Nerve bar animation (ms, fractions of max nerve per ms). The fill drops at the hit; the white trail
@@ -145,8 +171,11 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   ds.outcome = ''
   ds.phase = 'main'
   ds.btns = '0'
+  ds.replay = '0'
 
   const anims = new Map<Element, Animation>()
+  /** When each callout started (HUD clock) and for how long, so it can give way to a prompt. */
+  const callAt = new Map<Element, { t: number; dur: number; hold: boolean }>()
   let rm = false
 
   // ---------------------------------------------------------------- layers
@@ -263,8 +292,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
 
   const growl = div('cbh-prompt cbh-growl')
   const growlIn = div('cbh-in')
-  const growlLabel = textB('cbh-growl__label', 'Hold to growl', 320, 72)
-  const growlCharged = textB('cbh-growl__charged cbh-goldtxt', 'Charged', 320, 72)
+  const growlLabel = textB('cbh-growl__label', 'Hold to growl', GROWL_LABEL.B, GROWL_LABEL.F)
+  const growlCharged = textB('cbh-growl__charged cbh-goldtxt', 'Charged', GROWL_LABEL.B, GROWL_LABEL.F)
   const ring = div('cbh-ring')
   place(ring, { left: GROWL_RING.cx - GROWL_RING.d / 2, bottom: GROWL_RING.cB - GROWL_RING.d / 2, size: GROWL_RING.d })
   const growlArc: Arc = arc('cbh-ring__arc')
@@ -272,31 +301,40 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   place(ringWave, { left: GROWL_RING.d / 2 - 4.5 - 90, top: GROWL_RING.d / 2 - 56, width: 180, height: 112 })
   const ringBurst = div('cbh-ring__burst')
   ring.append(div('cbh-ring__disc'), div('cbh-ring__track'), growlArc.el, ringWave, ringBurst)
-  growlIn.append(growlLabel, growlCharged, ring)
+  // The swipe lesson rides with the growl prompt: set while Cash chews and left as it is through the tell, so
+  // nothing in the HUD changes when he stops chewing (with the sound off his face is the only tell).
+  const growlHint = div('cbh-hint')
+  place(growlHint, { left: 0, width: 941, bottom: GROWL_HINT.row.bottom, height: GROWL_HINT.row.height })
+  const hintArrow = div('cbh-arrow cbh-hint__arrow')
+  place(hintArrow, { width: GROWL_HINT.arrow.width, height: GROWL_HINT.arrow.height })
+  hintArrow.append(svg('0 0 520 96', 'cbh-arrow__svg', arrowSvg(`${id}a3`)))
+  const hintTxt = txt('cbh-hint__t', 'Swipe when he stops chewing')
+  hintTxt.style.fontSize = u(GROWL_HINT.text.F)
+  growlHint.append(hintArrow, hintTxt)
+  growlIn.append(growlLabel, growlCharged, ring, growlHint)
   growl.append(growlIn)
 
-  // ---------------------------------------------------------------- swipe prompt
-  const ARROW = { left: CX - 245, bottom: 254, width: 520, height: 96 }
-  function arrow(cls: string, aid: string): HTMLDivElement {
+  // ---------------------------------------------------------------- swipe prompt (lab only: the game teaches the swipe with the hint above)
+  function arrow(cls: string, aid: string, r: Rect = ARROW): HTMLDivElement {
     const a = div(`cbh-arrow ${cls}`)
-    place(a, ARROW)
+    place(a, r)
     a.append(svg('0 0 520 96', 'cbh-arrow__svg', arrowSvg(aid)))
     return a
   }
   const swipe = div('cbh-prompt cbh-swipe')
   const swipeIn = div('cbh-in')
-  const swipeLabel = textB('cbh-swipe__label', 'Swipe', 352, 96)
+  const swipeLabel = textB('cbh-swipe__label', 'Swipe', SWIPE_LABEL.B, SWIPE_LABEL.F)
   swipeIn.append(swipeLabel, arrow('cbh-swipe__arrow', `${id}a1`))
   swipe.append(swipeIn)
 
   // ---------------------------------------------------------------- counter prompt
   const counter = div('cbh-prompt cbh-counter')
   const counterIn = div('cbh-in')
-  const counterLabel = textB('cbh-counter__label', '2× counter', 185, 107)
+  const counterLabel = textB('cbh-counter__label', '2× counter', COUNTER_LABEL.B, COUNTER_LABEL.F)
   counterLabel.style.transformOrigin = `50% 60%`
-  const taps: Tap[] = [CX - 100, CX + 100].map((cx) => {
+  const taps: Tap[] = TAPS.xs.map((cx) => {
     const el = div('cbh-tap')
-    place(el, { left: cx - 60, bottom: 36, size: 120 })
+    place(el, { left: cx - TAPS.size / 2, bottom: TAPS.bottom, size: TAPS.size })
     const lit = div('cbh-tap__lit')
     const burst = div('cbh-tap__burst')
     el.append(div('cbh-tap__core'), lit, burst)
@@ -309,7 +347,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const fin = div('cbh-prompt cbh-fin')
   const finIn = div('cbh-in')
   const finLabel = div('cbh-txt cbh-fin__label')
-  place(finLabel, { left: CX - 470, width: 940, bottom: 405 - 6, height: 60, font: 60 })
+  place(finLabel, { left: CX - 470, width: 940, bottom: FIN_LABEL.B - 0.1 * FIN_LABEL.F, height: FIN_LABEL.F, font: FIN_LABEL.F })
   const finHold = document.createElement('span')
   finHold.className = 'cbh-fin__w cbh-fin__w--hold'
   finHold.textContent = 'Hold'
@@ -331,9 +369,11 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const finZone = svg(
     `${-R} ${-R} ${FIN_RING.d} ${FIN_RING.d}`,
     'cbh-fin__zone',
-    `<path class="cbh-fin__halo" d=""/><path class="cbh-fin__arc" d=""/><path class="cbh-fin__ticks" d=""/>`,
+    // the glow is two wide translucent strokes under the arc, not a blur filter: the first display of a
+    // filtered layer cost a long GPU raster when the window opened
+    `<path class="cbh-fin__glow" d=""/><path class="cbh-fin__halo" d=""/><path class="cbh-fin__arc" d=""/><path class="cbh-fin__ticks" d=""/>`,
   )
-  const [zoneHalo, zoneArc, zoneTicks] = Array.from(finZone.querySelectorAll('path'))
+  const [zoneGlow, zoneHalo, zoneArc, zoneTicks] = Array.from(finZone.querySelectorAll('path'))
   const finNeedle = div('cbh-fin__needle')
   finNeedle.append(div('cbh-fin__tick'))
   const finPaw = div('cbh-fin__paw')
@@ -344,28 +384,43 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   fin.append(finIn)
 
   // ---------------------------------------------------------------- fight callouts
+  // PERFECT DODGE and TOO LATE live in the callout lane above every prompt (layout.ts LANE): the counter taps
+  // and the finisher ring open under them. BIG SLAP and WHIFF burst out of the ring and give way to the next
+  // prompt (update()).
   const calls = div('cbh-calls')
-  function callBox(cls: string, centreB: number): HTMLDivElement {
+  const pops = new Map<Element, number>()
+  function callBox(cls: string, centreB: number, pop: number): HTMLDivElement {
     const c = div(`cbh-call ${cls}`)
     c.style.transformOrigin = `50% calc(100% - ${u(centreB)})`
+    pops.set(c, pop)
     return c
   }
-  const dodgeCall = callBox('cbh-call--dodge', 330)
-  const dodgeTxt = textB('cbh-call__t', 'Perfect dodge', 352, 96)
-  const dodgeArrow = arrow('cbh-call__arrow', `${id}a2`)
+  const dodgeCall = callBox('cbh-call--dodge', CALL_CENTRE.dodge, LANE_POP)
+  const dodgeTxt = textB('cbh-call__t', 'Perfect dodge', DODGE_CALL.text.B, DODGE_CALL.text.F)
+  const dodgeArrow = arrow('cbh-call__arrow', `${id}a2`, DODGE_CALL.arrow)
   dodgeCall.append(dodgeTxt, dodgeArrow)
-  const lateCall = callBox('cbh-call--late', 382)
-  const lateTxt = textB('cbh-call__t', 'Too late', 352, 88)
+  const lateCall = callBox('cbh-call--late', CALL_CENTRE.late, LANE_POP)
+  const lateTxt = textB('cbh-call__t', 'Too late', LATE_CALL.B, LATE_CALL.F)
   lateCall.append(lateTxt)
-  const slapCall = callBox('cbh-call--slap', 215)
-  const slapTxt = goldText('cbh-call__gold', 'Big slap', 172, 132, CX, 1400)
+  const slapCall = callBox('cbh-call--slap', CALL_CENTRE.slap, RING_POP)
+  const slapTxt = goldText('cbh-call__gold', 'Big slap', SLAP_CALL.B, SLAP_CALL.F, CX, 1400)
   slapCall.append(slapTxt)
-  const whiffCall = callBox('cbh-call--whiff', 215)
-  const whiffTxt = textB('cbh-call__t', 'Whiff', 172, 132)
+  const whiffCall = callBox('cbh-call--whiff', CALL_CENTRE.whiff, RING_POP)
+  const whiffTxt = textB('cbh-call__t', 'Whiff', WHIFF_CALL.B, WHIFF_CALL.F)
   whiffCall.append(whiffTxt)
+  /** Callouts drawn where the prompts are: they yield the moment a new prompt opens. */
+  const ringCalls = [slapCall, whiffCall]
   calls.append(dodgeCall, lateCall, slapCall, whiffCall)
 
-  bot.append(growl, swipe, counter, fin, calls)
+  // ---------------------------------------------------------------- instant replay badge
+  const rpBadge = div('cbh-rp')
+  const rpPlate = div('cbh-dplate cbh-rp__plate')
+  place(rpPlate, REPLAY_BADGE.plate)
+  const rpDot = div('cbh-rp__dot')
+  rpPlate.append(div('cbh-dplate__edge'), div('cbh-dplate__face'), rpDot, txt('cbh-dplate__t cbh-rp__t', 'Replay'))
+  rpBadge.append(rpPlate, textB('cbh-rp__skip', 'Tap to skip', REPLAY_BADGE.hint.B, REPLAY_BADGE.hint.F))
+
+  bot.append(growl, swipe, counter, fin, calls, rpBadge)
 
   // ---------------------------------------------------------------- gold text helper
   function goldText(cls: string, text: string, B: number, F: number, cx = CX, w = 940): HTMLDivElement {
@@ -380,41 +435,44 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const resArt = div('cbh-b cbh-res__art')
   resArt.setAttribute('aria-hidden', 'true')
 
-  // BEEF SETTLED sits where concept 06 has it (baseline B 92) and lifts by SETTLED_LIFT when the buttons arrive.
+  // BEEF SETTLED sits where concept 06 has it (baseline B 92) and lifts by SETTLED.lift when the buttons arrive.
+  // Font 186 keeps 16+ px of street on both sides at 360 px wide (200 left 8 px).
   const settled = div('cbh-head cbh-head--settled')
   const settledLift = div('cbh-lift')
+  settledLift.style.setProperty('--lift', u(-SETTLED.lift))
   const settledTilt = div('cbh-tilt')
-  const settledTxt = goldText('cbh-settled__t', 'Beef settled', 92, 200, CX, 1400)
+  const settledTxt = goldText('cbh-settled__t', 'Beef settled', SETTLED.text.B, SETTLED.text.F, CX, 1400)
   const uline = div('cbh-uline')
-  place(uline, { left: 30, width: 881, bottom: 72, height: 7 })
+  place(uline, SETTLED.uline)
   const ulineGlow = div('cbh-uline__glow')
   place(ulineGlow, { left: 250, width: 440, bottom: 54, height: 44 })
   const spark1 = div('cbh-spark cbh-spark--1')
-  place(spark1, { left: CX - 34, bottom: 42, size: 68 })
+  place(spark1, { left: CX - SETTLED.spark1.size / 2, bottom: SETTLED.spark1.bottom, size: SETTLED.spark1.size })
   spark1.append(svg('-50 -50 100 100', 'cbh-spark__svg', SPARKLE_SVG))
   const spark2 = div('cbh-spark cbh-spark--2')
-  place(spark2, { left: 836, bottom: 214, size: 56 })
+  place(spark2, SETTLED.spark2)
   spark2.append(svg('-50 -50 100 100', 'cbh-spark__svg', SPARKLE_SVG))
   settledTilt.append(ulineGlow, uline, settledTxt, spark1, spark2)
   settledLift.append(settledTilt)
   settled.append(settledLift)
 
   const stolen = div('cbh-head cbh-head--stolen')
-  stolen.append(textB('cbh-stolen__t', 'Hood stolen', 262, 136))
+  stolen.append(textB('cbh-stolen__t', 'Hood stolen', STOLEN.B, STOLEN.F))
 
   const chewed = div('cbh-head cbh-head--chewed')
   const chewedRule = div('cbh-rule cbh-rule--cash')
-  place(chewedRule, { left: CX - 230, width: 460, bottom: 240, height: 6 })
-  chewed.append(textB('cbh-chewed__t', 'Chewed out', 262, 148), chewedRule)
+  place(chewedRule, CHEWED_RULE)
+  chewed.append(textB('cbh-chewed__t', 'Chewed out', CHEWED.B, CHEWED.F), chewedRule)
 
   const alarm = div('cbh-head cbh-head--alarm')
-  const alarmGlow = textB('cbh-alarm__glow', 'Car alarm', 262, 148)
+  const alarmGlow = textB('cbh-alarm__glow', 'Car alarm', ALARM.B, ALARM.F)
   const drawPlate = darkPlate('cbh-draw', 'Draw')
-  place(drawPlate, { left: CX - 85, bottom: 394, width: 170, height: 52 })
-  alarm.append(alarmGlow, textB('cbh-alarm__t', 'Car alarm', 262, 148), drawPlate)
+  place(drawPlate, DRAW_PLATE)
+  alarm.append(alarmGlow, textB('cbh-alarm__t', 'Car alarm', ALARM.B, ALARM.F), drawPlate)
 
-  const hint = textB('cbh-res__hint', 'Tap anywhere to rematch', 30, 30)
-  resArt.append(settled, stolen, chewed, alarm, hint)
+  // The bottom line; a tap on it rematches like the rest of the street (only the REPLAY plate replays).
+  const resHint = textB('cbh-res__hint', 'Tap anywhere to rematch', RESULT_HINT.B, RESULT_HINT.F)
+  resArt.append(settled, stolen, chewed, alarm, resHint)
 
   function darkPlate(cls: string, label: string): HTMLDivElement {
     const p = div(`cbh-dplate ${cls}`)
@@ -422,9 +480,16 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     return p
   }
 
+  /** Invisible hit area around a plate (a child of the button, so a tap on it presses the button). */
+  function slop(btn: HTMLElement, sl: Slop): void {
+    const el = div('cbh-slop')
+    place(el, { left: -sl.left, right: -sl.right, top: -sl.top, bottom: -sl.bottom })
+    btn.append(el)
+  }
   const btnBox = div('cbh-b cbh-res__btns')
   const rematchBtn = button('cbh-rematch', 'Rematch', () => handlers.onRematch())
-  place(rematchBtn, { left: CX - 199, bottom: 136, width: 398, height: 86 })
+  place(rematchBtn, REMATCH_BTN.rect)
+  slop(rematchBtn, REMATCH_BTN.slop)
   const rematchBody = div('cbh-btn__body cbh-yplate')
   rematchBody.append(div('cbh-yplate__edge'), div('cbh-yplate__face'))
   // Three rivets like the concept plate (top-left one missing).
@@ -439,12 +504,19 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   rematchBtn.append(rematchBody)
 
   const replayBtn = button('cbh-replay', 'Replay', () => handlers.onReplay())
-  place(replayBtn, { left: CX - 115, bottom: 66, width: 230, height: 54 })
+  place(replayBtn, REPLAY_BTN.rect)
+  slop(replayBtn, REPLAY_BTN.slop)
   const replayBody = div('cbh-btn__body')
   const replayPlate = darkPlate('cbh-replay__plate', 'Replay')
   replayBody.append(replayPlate)
   replayBtn.append(replayBody)
-  btnBox.append(rematchBtn, replayBtn)
+  // The bottom line rematches as it says (layout.ts RESULT_HIT). A pointer convenience only: the REMATCH plate
+  // is the control assistive tech sees.
+  const hintHit = button('cbh-res__hit', 'Rematch', () => handlers.onRematch())
+  place(hintHit, RESULT_HIT)
+  hintHit.tabIndex = -1
+  hintHit.setAttribute('aria-hidden', 'true')
+  btnBox.append(rematchBtn, replayBtn, hintHit)
   res.append(resArt, btnBox)
 
   // ---------------------------------------------------------------- title screen
@@ -556,13 +628,15 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
 
   /** Pop-in, hold, fade-out callout. `hold` freezes it at the peak. */
   function callout(el: HTMLElement, opts: FlashOpts, dur: number): void {
+    const pop = pops.get(el) ?? RING_POP
+    callAt.set(el, { t: nf(now()), dur, hold: !!opts.hold })
     if (opts.hold) {
       play(
         el,
         rm
           ? [{ opacity: 0 }, { opacity: 1 }]
           : [
-              { opacity: 0, transform: 'scale(1.42)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+              { opacity: 0, transform: `scale(${pop})`, easing: 'cubic-bezier(.2,.8,.3,1)' },
               { opacity: 1, transform: 'scale(.97)', offset: 0.65 },
               { opacity: 1, transform: 'scale(1)' },
             ],
@@ -575,7 +649,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       rm
         ? [{ opacity: 0 }, { opacity: 1, offset: 0.12 }, { opacity: 1, offset: 0.74 }, { opacity: 0 }]
         : [
-            { opacity: 0, transform: 'scale(1.42)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+            { opacity: 0, transform: `scale(${pop})`, easing: 'cubic-bezier(.2,.8,.3,1)' },
             { opacity: 1, transform: 'scale(.97)', offset: 0.12 },
             { opacity: 1, transform: 'scale(1)', offset: 0.2 },
             { opacity: 1, transform: 'scale(1)', offset: 0.76, easing: 'ease-in' },
@@ -583,6 +657,26 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
           ],
       { duration: dur },
     )
+  }
+
+  /**
+   * A ring callout still up when the next prompt opens gives way to it: a quick fade from its opacity now,
+   * worked out on the HUD clock from the callout's keyframes (no style read, the same in captures).
+   */
+  function yieldCall(el: HTMLElement, t: number): void {
+    const c = callAt.get(el)
+    if (!c) return
+    callAt.delete(el)
+    const k = c.hold ? 0.5 : (t - c.t) / c.dur
+    if (!(k >= 0 && k < 1) || !anims.has(el)) return
+    const up = 0.12
+    const down = rm ? 0.74 : 0.76
+    const o = k < up ? k / up : k < down ? 1 : 1 - (k - down) / (1 - down)
+    if (!(o > 0.02)) {
+      stop(el)
+      return
+    }
+    play(el, [{ opacity: o }, { opacity: 0 }], { duration: 90, easing: 'ease-out' })
   }
 
   function burst(el: HTMLElement, scaleTo: number, dur: number): void {
@@ -635,6 +729,10 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   let zoneKey = ''
   let finP = -1
   let heldKey = ''
+  /** Title prewarm (warm()): asked for (ms), and when the painting stops (performance.now: a GPU matter, not the show's clock). */
+  let warmAsk = 0
+  let warmUntil = NaN
+  let warmFrames = 0
   let resultOn = false
   let resultT0 = 0
   let phase: 'main' | 'sleeper' = 'main'
@@ -683,7 +781,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       play(
         el,
         [
-          { opacity: 0, transform: 'scale(1.6)', easing: 'cubic-bezier(.3,.6,.4,1)' },
+          // from 1.3: a bigger start ran BEEF SETTLED off both sides of a 360 px screen while it was already showing
+          { opacity: 0, transform: 'scale(1.3)', easing: 'cubic-bezier(.3,.6,.4,1)' },
           { opacity: 1, transform: 'scale(.94)', offset: 0.55, easing: 'ease-out' },
           { opacity: 1, transform: 'scale(1)' },
         ],
@@ -785,7 +884,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
         canRematch = rem
         canReplay = rep
         rematchBtn.classList.toggle('is-on', rem)
-        hint.classList.toggle('is-on', rem)
+        resHint.classList.toggle('is-on', rem)
+        hintHit.classList.toggle('is-on', rem)
         replayBtn.classList.toggle('is-on', rep)
         ds.btns = rem || rep ? '1' : '0'
       }
@@ -800,7 +900,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       canReplay = null
       rematchBtn.classList.remove('is-on')
       replayBtn.classList.remove('is-on')
-      hint.classList.remove('is-on')
+      resHint.classList.remove('is-on')
+      hintHit.classList.remove('is-on')
     }
   }
 
@@ -818,6 +919,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       const d = arcPath(zr, a0, a1)
       zoneArc?.setAttribute('d', d)
       zoneHalo?.setAttribute('d', d)
+      zoneGlow?.setAttribute('d', d)
       const tick = (a: number): string => {
         const rad = (a * Math.PI) / 180
         const r0 = R - FIN_RING.t - 3
@@ -866,8 +968,16 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     setToggle(tgHand, v.settings.leftHanded, ICONS.swipe, v.settings.leftHanded ? 'Lefty' : 'Righty')
 
     if (v.screen !== screen) onScreen(v.screen)
+    warmStep()
     updateResult(v, t)
-    const bv = barVisible() ? '1' : '0'
+    // Instant replay: a clean frame with the REPLAY badge (tap to skip) instead of the prompts and the bars.
+    const replay = v.screen === 'fight' && !!v.replay
+    const rp = replay ? '1' : '0'
+    if (ds.replay !== rp) {
+      ds.replay = rp
+      if (replay) announce('Replay. Tap to skip.')
+    }
+    const bv = barVisible() && !replay ? '1' : '0'
     if (ds.bar !== bv) ds.bar = bv
 
     // Nerve bars (on their own clock, see HudOptions.barNow) and the round clock.
@@ -887,16 +997,18 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       timerLow = low
       timer.classList.toggle('is-low', low)
     }
-    const ch = v.charged && (v.screen === 'fight' || v.screen === 'paused') ? '1' : '0'
+    const ch = v.charged && !replay && (v.screen === 'fight' || v.screen === 'paused') ? '1' : '0'
     if (ds.charged !== ch) ds.charged = ch
 
-    // Prompts (fight only).
-    const pr: HudPrompt = v.screen === 'fight' ? v.prompt : 'none'
+    // Prompts (fight only; none in the replay).
+    const pr: HudPrompt = v.screen === 'fight' && !replay ? v.prompt : 'none'
     if (pr !== prompt) {
       prompt = pr
       ds.prompt = pr
       const inner = pr === 'growl' ? growlIn : pr === 'swipe' ? swipeIn : pr === 'counter' ? counterIn : pr === 'finisher' ? finIn : null
       if (inner && !rm) play(inner, [{ transform: 'translateY(3.5%)' }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' })
+      // the new prompt has the floor: BIG SLAP / WHIFF (drawn where the prompts are) step aside
+      if (inner) for (const c of ringCalls) yieldCall(c, t)
     }
     if (pr === 'growl' || growlP < 0) {
       const p = v.charged ? 1 : clamp01(v.growlProgress)
@@ -910,11 +1022,12 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
         growl.dataset.state = gs
       }
     }
-    if (pr === 'swipe' || swipeOp < 0) {
+    if (pr === 'swipe' || pr === 'growl' || swipeOp < 0) {
       const op = Math.round(clamp01(v.swipeHint) * 50) / 50
       if (op !== swipeOp) {
         swipeOp = op
         swipeIn.style.opacity = String(op)
+        growlHint.style.opacity = String(op)
       }
     }
     const n = v.counterTaps
@@ -994,6 +1107,34 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     }
   }
 
+  /**
+   * The fight widgets painted once at 1 % opacity under the title (hud.css data-warm): their first paint
+   * builds GPU pipelines (gradients, blurred box shadows, round-capped strokes, gold text), which stalled the
+   * GPU thread 100-110 ms on the frame the finisher ring opened and 40 ms at the counter and the first hold,
+   * at 4x CPU. The zone paths get a stand-in arc for it; the geometry does not matter, the draw types do.
+   */
+  function warm(ms = 600): void {
+    if (!Number.isFinite(warmUntil)) warmAsk = Math.max(1, ms)
+  }
+  const warmZone = [zoneGlow, zoneHalo, zoneArc, zoneTicks]
+  function warmStep(): void {
+    const t = performance.now()
+    if (warmAsk > 0 && screen === 'title') {
+      warmUntil = t + warmAsk
+      warmAsk = 0
+      warmFrames = 0
+      ds.warm = '1'
+      if (!zoneKey) for (const p of warmZone) p?.setAttribute('d', arcPath(zr, 140, 220))
+    }
+    if (!Number.isFinite(warmUntil)) return
+    // at least a dozen painted frames as well as the time: a page still loading can spend 600 ms in two
+    warmFrames++
+    if (screen === 'title' && (t < warmUntil || warmFrames <= 12)) return
+    warmUntil = NaN
+    delete ds.warm
+    if (!zoneKey) for (const p of warmZone) p?.setAttribute('d', '')
+  }
+
   function destroy(): void {
     for (const a of anims.values()) a.cancel()
     anims.clear()
@@ -1001,5 +1142,5 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     root.classList.remove('cbh-host')
   }
 
-  return { update, flash, destroy }
+  return { update, flash, warm, destroy }
 }

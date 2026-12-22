@@ -2,6 +2,9 @@
 // the deterministic capture round (?capture=1&plan=attract&seed=7, time moves only through seek()), the
 // heads must be in front of the camera, inside the frame with a margin, and not covered by any visible HUD
 // element (top bars, timer, prompt ring/arrows/labels, flash callouts, result headings, plates and hint).
+// No flash callout (call:*) may cover a part of the active prompt either: checked at those moments and every
+// 50 ms from the dodge to the finisher contact, when PERFECT DODGE, BIG SLAP and the counter and finisher
+// prompts share the screen.
 // Three variants per viewport: full screen, browser bars visible (shorter viewport) and notch safe areas.
 // Positions go to <variant>.json per viewport. Limits: the head is a box around one bone point (faces()
 // has no extent) and 3D occlusion (a paw or the sleeper in front of a face) is not detected.
@@ -185,13 +188,23 @@ test.describe('readability (capture mode)', () => {
       const rows: Array<Record<string, unknown>> = []
       const failures: string[] = []
       const collisions: string[] = []
+      /** Flash callouts drawn over the active prompt (label, ring, arrow, taps, hint). */
+      const callsOverPrompt = (hud: Box[]): string[] => {
+        const calls = hud.filter((b) => b.name.startsWith('call:'))
+        const prompt = hud.filter((b) => PROMPT_PARTS.test(b.name))
+        return calls.flatMap((c) => prompt.filter((p) => overlap(c, p)).map((p) => `${c.name} over ${p.name}`))
+      }
+      let sweeps = 0
+      const sweep = async (t: number): Promise<void> => {
+        await settleHud(page)
+        const hit = callsOverPrompt(await visibleHudBoxes(page))
+        sweeps++
+        if (hit.length) collisions.push(`sweep @${Math.round(t)} ms: ${hit.join(', ')}`)
+      }
       const check = async (m: Moment & { heads?: Array<'mango' | 'cash'> }): Promise<HeadReport[]> => {
         await settleHud(page)
         const r = await measure(page)
-        // Report-only: flash callouts drawn over the active prompt (label, ring, arrow, taps).
-        const calls = r.hud.filter((b) => b.name.startsWith('call:'))
-        const prompt = r.hud.filter((b) => PROMPT_PARTS.test(b.name))
-        const hudCollisions = calls.flatMap((c) => prompt.filter((p) => overlap(c, p)).map((p) => `${c.name} over ${p.name}`))
+        const hudCollisions = callsOverPrompt(r.hud)
         if (hudCollisions.length) collisions.push(`${m.name}: ${hudCollisions.join(', ')}`)
         rows.push({ name: m.name, t: m.t, gate: m.gate, heads: m.heads ?? ['mango', 'cash'], ...r, hudCollisions })
         for (const name of m.heads ?? (['mango', 'cash'] as const)) {
@@ -207,10 +220,18 @@ test.describe('readability (capture mode)', () => {
         await cleanup()
         return [r.mango, r.cash]
       }
-      for (const m of moments) {
-        await seekTo(page, m.t)
-        await check(m)
+      // The moments in time order, with a 50 ms sweep for callouts over the prompt from the dodge to the contact.
+      const dodgeT = only(ev, 'dodge')[0]!.t
+      const contactT = only(ev, 'finisherRelease')[0]!.t + 200
+      const steps: Array<{ t: number; m: Moment | null }> = moments.map((m) => ({ t: m.t, m }))
+      for (let t = dodgeT; t <= contactT; t += 50) if (!moments.some((m) => Math.abs(m.t - t) < 1)) steps.push({ t, m: null })
+      steps.sort((a, b) => a.t - b.t)
+      for (const s of steps) {
+        await seekTo(page, s.t)
+        if (s.m) await check(s.m)
+        else await sweep(s.t)
       }
+      expect(sweeps, 'the dodge-to-contact sweep ran').toBeGreaterThan(15)
       // Result screen: the victory portrait (Cash has left the frame by design), then the sleeper reveal
       // with both rivals peeking over the hood. The result heading, plates and hint are HUD boxes too.
       const resultT = end!.t + 2600
@@ -227,7 +248,7 @@ test.describe('readability (capture mode)', () => {
       await check({ name: 'sleeper', t: t + 600, gate: true })
       expect((rows.at(-1)!.hud as Box[]).map((b) => b.name), 'the sleeper heading and plates are measured').toEqual(expect.arrayContaining(['result:stolen', 'result:rematch']))
 
-      if (collisions.length) testInfo.annotations.push({ type: 'hud collisions (report only)', description: collisions.join(' | ') })
+      if (collisions.length) testInfo.annotations.push({ type: 'hud collisions', description: collisions.join(' | ') })
       const vp = page.viewportSize()!
       const report = { viewport: testInfo.project.name, size: `${vp.width}x${vp.height}`, variant: v.what, insets: v.insets ?? null, url: CAPTURE, marginPx: MARGIN, headBox: '±11% of frame width around faces() head point', collisions, moments: rows }
       writeFileSync(join(dir, '..', `${v.key}.json`), JSON.stringify(report, null, 2))
@@ -243,6 +264,7 @@ test.describe('readability (capture mode)', () => {
           .join(' | '),
       })
       expect(failures, failures.join('\n')).toEqual([])
+      expect(collisions, `flash callouts over the active prompt:\n${collisions.join('\n')}`).toEqual([])
       expect(diag.pageErrors).toEqual([])
     })
   }

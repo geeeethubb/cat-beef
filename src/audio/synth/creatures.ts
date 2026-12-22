@@ -16,6 +16,9 @@ function toOut(s: SynthCtx, node: AudioNode, pan = 0): void {
 
 export interface GrowlParams extends PanParams {}
 
+/** Growl onset (linear gains): the envelope's bite at 12 ms, where it settles at 70 ms, and the rasp burst. */
+export const GROWL_ONSET = { body: 0.66, settle: 0.5, rasp: 0.8 } as const
+
 /**
  * Mango's held growl: two slightly detuned saws at 70→96 Hz (the charge builds over 400 ms), irregular
  * AM flutter at 23 and 31 Hz, tanh drive for audible upper harmonics on phone speakers, breath hiss,
@@ -79,10 +82,21 @@ export const growl: Synth<GrowlParams> = (s, p) => {
   body.connect(bodyG)
   bodyG.connect(sum)
   const env = g.gain(0)
-  automate(env.gain, t, [[0, 0], [0.08, 0.5], [0.4, 1], [0.6, 0.92]])
+  // The press bites at once: up to GROWL_ONSET.body in 12 ms so a phone speaker plays it on the press (the old
+  // 80 ms ramp left the first 50 ms some 20 dB under the la-wu), a short settle, then the build to the charge.
+  automate(env.gain, t, [[0, 0], [0.012, GROWL_ONSET.body], [0.07, GROWL_ONSET.settle], [0.4, 1], [0.6, 0.92]])
   sum.connect(env)
   const outG = g.gain(1)
   env.connect(outG)
+  // Onset rasp: a 90 ms burst of breath noise around 1.5 kHz (the band a phone speaker carries), the "grr" of
+  // the first instant. Short and under the la-wu, so the chew stays readable through it.
+  const rn = g.noise('white', t, t + 0.1, s.rng)
+  const rbp = g.filter('bandpass', 1500, 1.2)
+  const rg = g.gain(0)
+  automate(rg.gain, t, [[0, 0], [0.004, GROWL_ONSET.rasp], [0.035, GROWL_ONSET.rasp * 0.45], [0.09, 0]])
+  rn.connect(rbp)
+  rbp.connect(rg)
+  rg.connect(outG)
   toOut(s, outG, p.pan ?? -0.25)
   return {
     end: Infinity,

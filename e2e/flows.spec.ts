@@ -1,6 +1,7 @@
 // (e) Whole-round flows driven by the deterministic Bot (?plan=), through the real title tap and the
 // real rematch inputs: KO win with the first-win sleeper, KO loss, timeout tie with the car alarm, then
 // ten game-area rematches plus one HUD Rematch, and the rematch gate (no rematch before the result shows).
+// The result screen's tap routing (only the Replay plate replays) and the instant replay's REPLAY badge.
 import type { Page } from '@playwright/test'
 import { round as R } from '../src/tuning.ts'
 import {
@@ -21,6 +22,11 @@ import {
   gameMode,
   isPaused,
   gamePoint,
+  visibleHudBoxes,
+  faces,
+  headBox,
+  overlap,
+  type Box,
   type FakeClock,
   type Touch,
   type Ev,
@@ -58,6 +64,37 @@ async function tapRematchPlate(page: Page, clock: FakeClock, touch: Touch): Prom
   const hit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.cbh-rematch'), { x, y })
   expect(hit, 'the plate centre hits the Rematch button').toBe(true)
   await touch.tap(x, y)
+}
+
+/** Wait for both result plates to be on and done sliding in (CSS runs on real time). */
+async function platesOn(page: Page, clock: FakeClock): Promise<void> {
+  for (const sel of ['.cbh-replay.is-on', '.cbh-rematch.is-on']) await waitUntil(page, clock, () => page.locator(sel).count(), (n) => n === 1, { step: 50, maxMs: 8000, what: sel })
+  await page.waitForTimeout(450)
+}
+
+/** What a tap at each point lands on: the Replay or Rematch plate, another HUD control, or the game layer. */
+function routes(page: Page, points: Array<{ x: number; y: number }>): Promise<string[]> {
+  return page.evaluate((pts) => {
+    return pts.map(({ x, y }) => {
+      const el = document.elementFromPoint(x, y)
+      if (el?.closest('.cbh-replay')) return 'replay'
+      if (el?.closest('.cbh-rematch')) return 'rematch'
+      if (el?.closest('.cbh-res__hit')) return 'hint'
+      if (el?.closest('[data-hud-ui]')) return 'hud'
+      return el?.id === 'view' ? 'game' : (el?.tagName ?? 'none')
+    })
+  }, points)
+}
+
+/** Both head boxes (frame CSS px, as the readability spec measures them). */
+async function headBoxes(page: Page): Promise<Box[]> {
+  const f = await faces(page)
+  const off = await page.evaluate(() => {
+    const a = document.getElementById('view')!.getBoundingClientRect()
+    const b = document.getElementById('frame')!.getBoundingClientRect()
+    return { x: a.left - b.left, y: a.top - b.top }
+  })
+  return (['mango', 'cash'] as const).map((n) => headBox(n, { x: f[n].x + off.x, y: f[n].y + off.y, inFront: f[n].inFront }, f.frame.w))
 }
 
 /** The roundStart that follows `since`, waiting (real time) for the click/microtask that starts it. */
@@ -205,6 +242,80 @@ test.describe('round flows (Bot plans)', () => {
     expect(await hudScreen(page)).toBe('fight')
     const shown2 = await toResult(page, clock, rs2)
     expect([shown2.end.outcome, shown2.end.reason], 'the round after a replay plays normally').toEqual(['win', 'ko'])
+    expect(diag.errors, diag.errors.join('\n')).toEqual([])
+  })
+
+  test('result taps: the "tap anywhere" line rematches like the rest of the street; only the Replay plate and its slop replay', async ({ page, clock, touch, diag }) => {
+    await boot(page, clock, '/?plan=clean&seed=11')
+    const rs = await startFight(page, touch)
+    const { end } = await toResult(page, clock, rs)
+    await platesOn(page, clock)
+    const hint = await page.locator('.cbh-res__hint > span').boundingBox()
+    const plate = await page.locator('.cbh-replay').boundingBox()
+    if (!hint || !plate) throw new Error('no hint or Replay plate box')
+    // The whole hint line is its own rematch target: with only the street under it, the browser's touch
+    // adjustment moved taps there into the Replay plate's slop a few px above.
+    const line: Array<{ x: number; y: number }> = []
+    for (let fx = 0.02; fx < 1; fx += 0.12) for (const fy of [0.05, 0.5, 0.95]) line.push({ x: hint.x + hint.width * fx, y: hint.y + hint.height * fy })
+    const onLine = await routes(page, line)
+    expect([...new Set(onLine)], `taps on the hint line land on: ${onLine.join(',')}`).toEqual(['hint'])
+    // The plate keeps a thumb-sized target: its slop reaches 8 px under the plate.
+    const slopPt = { x: plate.x + plate.width / 2, y: plate.y + plate.height + 8 }
+    expect(await routes(page, [slopPt, { x: plate.x + plate.width / 2, y: plate.y + plate.height / 2 }]), 'the plate and its slop press Replay').toEqual(['replay', 'replay'])
+    expect(slopPt.y, 'the slop ends above the hint line').toBeLessThan(hint.y)
+
+    const pressT = await clock.now()
+    await touch.tap(Math.round(hint.x + hint.width / 2), Math.round(hint.y + hint.height / 2))
+    const rs2 = await expectFreshRound(page, clock, end, pressT, 'a tap on the hint line')
+    expect(await gameEvents(page, { mode: 'replay' }), 'the hint tap did not replay').toEqual([])
+
+    const { end: end2 } = await toResult(page, clock, rs2)
+    await platesOn(page, clock)
+    const plate2 = await page.locator('.cbh-replay').boundingBox()
+    if (!plate2) throw new Error('no Replay plate box')
+    await touch.tap(Math.round(plate2.x + plate2.width / 2), Math.round(plate2.y + plate2.height + 8))
+    await expect.poll(() => gameMode(page), { message: 'a tap in the plate slop replays', timeout: 10_000 }).toBe('replay')
+    expect(only(await gameEvents(page, { since: end2.t, mode: 'fight' }), 'roundStart'), 'no rematch from the plate').toEqual([])
+    expect(diag.errors, diag.errors.join('\n')).toEqual([])
+  })
+
+  test('instant replay: a REPLAY badge with "tap to skip" inside the safe area and clear of both heads, no prompts or bars; a tap skips to the result', async ({ page, clock, touch, diag }) => {
+    // a notched phone: 47 px at the top, 34 px home indicator
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top: 47, bottom: 34, left: 0, right: 0 } } as never)
+    await boot(page, clock, '/?plan=clean&seed=11')
+    const rs = await startFight(page, touch)
+    const { end } = await toResult(page, clock, rs)
+    await platesOn(page, clock)
+    const plate = await page.locator('.cbh-replay').boundingBox()
+    if (!plate) throw new Error('no Replay plate box')
+    await touch.tap(Math.round(plate.x + plate.width / 2), Math.round(plate.y + plate.height / 2))
+    await expect.poll(() => gameMode(page), { message: 'Replay starts the instant replay', timeout: 10_000 }).toBe('replay')
+    const frame = await page.evaluate(() => {
+      const r = document.getElementById('frame')!.getBoundingClientRect()
+      return { w: r.width, h: r.height }
+    })
+    const seen: string[] = []
+    for (let k = 0; k < 6; k++) {
+      await clock.by(k ? 300 : 50)
+      await page.waitForTimeout(260) // the badge fades in on the real clock
+      if ((await gameMode(page)) !== 'replay') break
+      const hud = await visibleHudBoxes(page)
+      const names = hud.map((b) => b.name)
+      seen.push(names.join('+'))
+      expect(names, 'the badge and its hint show').toEqual(expect.arrayContaining(['replay:badge', 'replay:skip']))
+      expect(names.filter((n) => /^(plate:|timer|badge$|growl:|swipe:|counter:|finisher:)/.test(n)), 'no bars, timer or prompts in the replay').toEqual([])
+      for (const b of hud.filter((x) => x.name.startsWith('replay:'))) {
+        expect(b.y + b.h, `${b.name} above the home indicator`).toBeLessThanOrEqual(frame.h - 34)
+        expect(Math.min(b.x, frame.w - (b.x + b.w)), `${b.name} side margin`).toBeGreaterThanOrEqual(16)
+        for (const h of await headBoxes(page)) expect(overlap(b, h), `${b.name} clear of ${h.name}'s head at replay step ${k}`).toBe(false)
+      }
+    }
+    expect(seen.length, `replay frames checked: ${seen.join(' | ')}`).toBeGreaterThanOrEqual(3)
+    await tapGame(page, touch)
+    await waitUntil(page, clock, () => gameMode(page), (m) => m === 'fight', { step: 16, maxMs: 2000, what: 'a tap skips the replay' })
+    await waitUntil(page, clock, () => hudScreen(page), (v) => v === 'result', { step: 16, maxMs: 3000, what: 'back on the result screen' })
+    expect(only(await gameEvents(page, { mode: 'replay' }), 'roundEnd').map((e) => [e.t, e.outcome]), 'the skipped replay still ends in the same KO').toEqual([[end.t, end.outcome]])
     expect(diag.errors, diag.errors.join('\n')).toEqual([])
   })
 

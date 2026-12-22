@@ -105,8 +105,11 @@ export interface GameWindow {
 
 /** Wall-clock epoch of the fake clock (Date.now() inside the page). */
 export const CLOCK_EPOCH = Date.UTC(2026, 0, 1, 12, 0, 0)
-/** The Vite HMR socket. Tests mock it so file saves by other agents can never hot-reload a page mid-test. */
-const HMR_SOCKET = /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\]):5173\//
+/**
+ * The Vite HMR socket, on whichever local port the dev server runs (5173 by default; a parallel checkout
+ * runs its own). Tests mock it so file saves by other agents can never hot-reload a page mid-test.
+ */
+const HMR_SOCKET = /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d+\//
 /** Label for every performance number this suite produces. */
 export const PERF_LABEL = 'headless Edge on Radeon 880M desktop, NOT a phone'
 /** Repository root (this file lives in e2e/). */
@@ -763,6 +766,8 @@ export function visibleHudBoxes(page: Page): Promise<Box[]> {
       ['growl:label', '.cbh-growl__label > span'],
       ['growl:charged', '.cbh-growl__charged > span'],
       ['growl:ring', '.cbh-ring'],
+      ['growl:hint', '.cbh-hint__t > span'],
+      ['growl:hintArrow', '.cbh-hint .cbh-arrow__svg'],
       ['swipe:label', '.cbh-swipe__label > span'],
       ['swipe:arrow', '.cbh-swipe__arrow .cbh-arrow__svg'],
       ['counter:label', '.cbh-counter__label > span'],
@@ -775,6 +780,9 @@ export function visibleHudBoxes(page: Page): Promise<Box[]> {
       ['call:slap', '.cbh-call--slap .cbh-gold__fill > span'],
       ['call:whiff', '.cbh-call--whiff .cbh-call__t > span'],
       ['call:timeUp', '.cbh-call--time .cbh-call__t > span'],
+      // Instant replay badge.
+      ['replay:badge', '.cbh-rp__plate'],
+      ['replay:skip', '.cbh-rp__skip > span'],
       // Result screen: headings, plates, buttons and the tap hint (opacity gates which ones are showing).
       ['result:settled', '.cbh-settled__t .cbh-gold__fill > span'],
       ['result:stolen', '.cbh-stolen__t > span'],

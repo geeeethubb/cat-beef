@@ -4,6 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { memoAdopt } from '../src/audio/dsp.ts'
+import { createAudio } from '../src/audio/engine.ts'
 import {
   SMACK_VARIANTS,
   boxCrashBuffer,
@@ -131,4 +132,56 @@ describe('audio warm-up', () => {
     // before slicing one box crash call took 75-107 ms in Edge on the dev desktop; a slice is ~1 ms
     assert.ok(worst < 40, `worst warm call ${worst.toFixed(1)} ms`)
   })
+
+  for (const liveRate of [44100, 48000]) {
+    test(`a ${liveRate} Hz live context adopts the 48 kHz title prewarm and builds nothing in the fight`, async () => {
+      const g = globalThis as Record<string, unknown>
+      const built: number[] = [] // lengths of the buffers the live context creates
+      const param = () => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, cancelScheduledValues() {} })
+      const node = () => ({ gain: param(), connect() {}, disconnect() {} })
+      class Offline {
+        readonly sampleRate: number
+        constructor(_channels: number, _length: number, rate: number) {
+          this.sampleRate = rate
+        }
+        createBuffer = (fakeCtx(48000) as unknown as { createBuffer: (...a: number[]) => unknown }).createBuffer
+      }
+      class Live {
+        readonly sampleRate = liveRate
+        state = 'suspended'
+        currentTime = 0
+        destination = {}
+        onstatechange: unknown = null
+        createGain = node
+        createDynamicsCompressor = () => ({ ...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param() })
+        createWaveShaper = () => ({ ...node(), curve: null, oversample: 'none' })
+        createBufferSource = () => ({ ...node(), buffer: null, start() {} })
+        createBuffer(channels: number, length: number, rate: number) {
+          built.push(length)
+          return fakeCtx(rate).createBuffer(channels, length, rate)
+        }
+        resume = () => Promise.resolve()
+      }
+      g.OfflineAudioContext = Offline
+      g.AudioContext = Live
+      const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+      try {
+        const audio = createAudio({ storageKey: null })
+        audio.prewarm()
+        for (let n = 0; audio.info().warmLeft > 0; n++) {
+          assert.ok(n < 2000, 'the title prewarm never finishes')
+          await wait(5)
+        }
+        audio.unlock() // the title tap
+        assert.equal(audio.info().sampleRate, liveRate)
+        assert.equal(audio.info().prewarmed, warmTasks(fakeCtx(48000)).length, 'every prewarmed buffer is adopted')
+        await wait(40)
+        assert.equal(audio.info().warmLeft, 0)
+        assert.deepEqual(built, [1], 'the live context builds only the one-sample unlock buffer')
+      } finally {
+        delete g.OfflineAudioContext
+        delete g.AudioContext
+      }
+    })
+  }
 })

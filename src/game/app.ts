@@ -14,6 +14,7 @@ import { Bot, ATTRACT, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, type Plan } from '../s
 import { attractOver, demoStartMs, rematchOpen as rematchGate, reelDemo, type Demo, type FlowView } from '../sim/flow.ts'
 import type { GameEvent, Input, Outcome } from '../sim/types.ts'
 import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
+import { GrowlShown } from '../hud/growl.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
@@ -105,6 +106,8 @@ export async function startApp(): Promise<void> {
     },
     { sleeperDelayMs: SHOW.sleeperDelayMs, now: () => showNow, barNow: () => simShown },
   )
+  // paint the fight widgets once under the title, so their GPU pipelines are built before the first fight
+  if (!capture) hud.warm()
   const livePort: AudioPort = {
     play: (cue, at, params) => audio.play(cue as never, at, params as never),
     stop: (h, at) => audio.stop(h as never, at),
@@ -153,6 +156,13 @@ export async function startApp(): Promise<void> {
   let demo: Demo | null = null
   let dodges = Number(localStorage.getItem(LS.dodges) ?? 0)
   const gestures = new GestureRecognizer({ mirror: settings.leftHanded })
+  /** What the growl ring shows: the sim's growl in the chew, the player's own hold through the tell (src/hud/growl.ts). */
+  const growlShown = new GrowlShown()
+  /** Every input goes to the round through here, so the ring sees the same holds the round does. */
+  function input(i: Input): void {
+    round.input(i)
+    growlShown.input(i)
+  }
   /** Show time HOOD STOLEN appeared this round (NaN until the director reveals the sleeper). */
   let sleeperSeenAt = NaN
   // replay timeline
@@ -298,7 +308,10 @@ export async function startApp(): Promise<void> {
     catchUp('replayStart', lr.startT, startShow, flow.catchUp.strideMs, (t) => {
       replayFeedTo(t)
       round.advanceTo(t)
-      for (const e of round.drain()) director.handle(e)
+      for (const e of round.drain()) {
+        growlShown.event(e)
+        director.handle(e)
+      }
     })
     replayBase = clock()
     replayOffset = startShow
@@ -311,7 +324,7 @@ export async function startApp(): Promise<void> {
     while (replayK < replayLog.length && replayLog[replayK]!.at <= t) {
       const f = replayLog[replayK++]!
       round.advanceTo(f.at)
-      round.input(f.input)
+      input(f.input)
     }
   }
   const replayTime = (): number => replayOffset + (clock() - replayBase) * flow.replaySpeed
@@ -361,6 +374,7 @@ export async function startApp(): Promise<void> {
       fresh.push(e)
       eventLog.push({ ...e, mode })
       if (eventLog.length > 400) eventLog.shift()
+      growlShown.event(e)
       director.handle(e)
       if (e.type === 'roundEnd') {
         endT = e.t
@@ -389,7 +403,7 @@ export async function startApp(): Promise<void> {
       roundAt = Math.max(roundAt, hn)
     }
     for (const i of inputs) {
-      round.input(i)
+      input(i)
       recorded.push({ at: roundAt, input: i })
     }
     pump()
@@ -467,12 +481,14 @@ export async function startApp(): Promise<void> {
     view.cash = director.nerveShown.cash
     view.timeLeftMs = s.timeLeftMs
     view.charged = s.charged
-    view.growlProgress = s.charged ? 1 : Math.min(1, s.growlMs / rules.charge)
+    view.growlProgress = growlShown.progress(s, now, rules.charge)
     view.counterTaps = Math.min(2, s.taps) as 0 | 1 | 2
+    // the swipe lesson rides on the growl prompt (src/hud/hud.ts) and fades over the first eight dodges
     view.swipeHint = Math.max(0, 1 - dodges / 8)
     let prompt: HudPrompt = 'none'
-    if (s.phase === 'chew') prompt = 'growl'
-    else if (s.phase === 'tell') prompt = 'swipe'
+    // The growl prompt stays up through the tell: nothing in the HUD may change when Cash stops chewing (with
+    // the sound off his face is the only tell). The dodge or the hit ends it.
+    if (s.phase === 'chew' || s.phase === 'tell') prompt = 'growl'
     else if (s.phase === 'counter') prompt = 'counter'
     else if (s.phase === 'finisher') prompt = 'finisher'
     view.prompt = prompt
@@ -501,6 +517,7 @@ export async function startApp(): Promise<void> {
     } else view.screen = 'fight'
     if (view.screen !== 'result') view.result = null
     if (mode === 'title') view.prompt = 'none'
+    view.replay = mode === 'replay'
     return view
   }
 
@@ -533,7 +550,7 @@ export async function startApp(): Promise<void> {
   }
   function feed2(inputs: Input[]): void {
     for (const i of inputs) {
-      round.input(i)
+      input(i)
       recorded.push({ at: roundAt, input: i })
     }
   }
