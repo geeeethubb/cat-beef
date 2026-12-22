@@ -73,11 +73,11 @@ export class ChainRing {
   private readonly anchorWorld: THREE.Vector3[]
   readonly anchor: THREE.Object3D
   readonly opts: ChainOptions
-  readonly collider: ChainCollider | null
-  constructor(anchor: THREE.Object3D, opts: ChainOptions, collider: ChainCollider | null) {
+  readonly colliders: ChainCollider[]
+  constructor(anchor: THREE.Object3D, opts: ChainOptions, collider: ChainCollider | ChainCollider[] | null) {
     this.anchor = anchor
     this.opts = opts
-    this.collider = collider
+    this.colliders = collider ? (Array.isArray(collider) ? collider : [collider]) : []
     anchor.updateWorldMatrix(true, false)
     this.p = opts.rest.map((r) => r.clone().applyMatrix4(anchor.matrixWorld))
     this.prev = this.p.map((v) => v.clone())
@@ -136,10 +136,10 @@ export class ChainRing {
           b.y -= cy
           b.z -= cz
         }
-        if (this.collider) {
-          this.collider.center.updateWorldMatrix(true, false)
-          center.copy(this.collider.offset).applyMatrix4(this.collider.center.matrixWorld)
-          const r = this.collider.radius
+        for (const c of this.colliders) {
+          c.center.updateWorldMatrix(true, false)
+          center.copy(c.offset).applyMatrix4(c.center.matrixWorld)
+          const r = c.radius
           for (const p of this.p) {
             const d = p.distanceTo(center)
             if (d < r && d > 1e-6) p.sub(center).multiplyScalar(r / d).add(center)

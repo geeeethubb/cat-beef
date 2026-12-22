@@ -60,6 +60,8 @@ export class CatActor {
   rival: CatActor | null = null
   /** Overrides the rival as the head/eye target (e.g. both rivals glaring at the sleeper). */
   focus: CatActor | null = null
+  /** World point that overrides focus and rival for the head and eyes (e.g. a victory look down the lens). */
+  gaze: THREE.Vector3 | null = null
   /** World points for the paws in the 'peek' stance (on the hood's rear edge). */
   peekPaws: { L: THREE.Vector3; R: THREE.Vector3 } | null = null
   /** World point the eyes track when there is no rival (spectators). */
@@ -136,7 +138,11 @@ export class CatActor {
       rest = defaultChainLoop(neck, local, 0.052, 0.028, 22)
     }
     const head = this.rig.bone('head')
-    this.chain = createGoldChain(neck, rest, envMap, head ? { center: neck, offset: new THREE.Vector3(0, 0, 0.02), radius: 0.045 } : null)
+    const chest = this.rig.bone('chest')
+    const colliders = head ? [{ center: neck, offset: new THREE.Vector3(0, 0, 0.02), radius: 0.045 }] : []
+    // the chest keeps the loose front links on the fur when he sits up (art 08) or rears (art 05)
+    if (chest) colliders.push({ center: chest, offset: new THREE.Vector3(0, 0.01, 0.036), radius: 0.086 })
+    this.chain = createGoldChain(neck, rest, envMap, colliders)
     this.holder.parent?.add(this.chain.mesh)
   }
 
@@ -485,7 +491,7 @@ export class CatActor {
   }
 
   private layerHeadAim(p: Pose): void {
-    const target = this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt
+    const target = this.gaze ?? (this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt)
     if (!target || p.headAim <= 0 || p.look <= 0) return
     // direction to the target in the holder (model) frame from the current head position
     this.rig.worldPos('head', _v2)
@@ -533,7 +539,7 @@ export class CatActor {
     this.holder.updateWorldMatrix(true, true)
 
     // eyes locked on the rival (or look target)
-    const target = this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt
+    const target = this.gaze ?? (this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt)
     if (target && p.look > 0) {
       for (const s of ['L', 'R'] as const) {
         const eye = rig.bone(`eye_${s}`)

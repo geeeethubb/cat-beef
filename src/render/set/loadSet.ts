@@ -40,6 +40,9 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
     if (!mesh.isMesh) return
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     const out: THREE.Material[] = []
+    // cb_fog: false keeps distant painted pieces (the sky dome) out of the distance fog
+    const fogOn = prop<boolean>(o, 'cb_fog') ?? true
+    const isSky = Boolean(prop<boolean>(o, 'cb_sky'))
     for (const m0 of mats) {
       const m = m0 as THREE.MeshStandardMaterial
       let mat: THREE.Material = m
@@ -54,7 +57,8 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
           transparent: m.transparent,
           alphaTest: prop<number>(o, 'cb_alphaTest') ?? m.alphaTest,
           side: prop<boolean>(o, 'cb_doubleSide') ? THREE.DoubleSide : m.side,
-          fog: true,
+          fog: fogOn,
+          depthWrite: !isSky,
         })
       } else {
         const lam = new THREE.MeshLambertMaterial({
@@ -80,6 +84,7 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
           lam.emissiveIntensity = prop<number>(o, 'cb_emissiveIntensity') ?? 1
           if (m.emissiveMap) lam.emissiveMap = m.emissiveMap
         }
+        lam.fog = fogOn
         mat = lam
       }
       if (mat !== m) {
@@ -89,6 +94,11 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
       out.push(mat)
     }
     mesh.material = Array.isArray(mesh.material) ? out : out[0]!
+    if (isSky) {
+      // drawn first behind everything; never culled (the camera sits inside it)
+      mesh.renderOrder = -10
+      mesh.frustumCulled = false
+    }
     const cast = prop<boolean>(o, 'cb_castShadow')
     const recv = prop<boolean>(o, 'cb_receiveShadow')
     if (cast !== undefined) mesh.castShadow = cast

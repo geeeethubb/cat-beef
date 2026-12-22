@@ -59,6 +59,25 @@ function reachLunge(p: Pose, _a: CatActor, side: Side, goal: THREE.Vector3, k: n
   if (k > 0) p.reach.push({ side, goal: goal.clone(), k, extra, stretch })
 }
 
+/** Sit geometry (art 08): the body pitches up about the planted front paws so the haunches drop. */
+const SIT_DEG = 26
+const SIT_PIVOT = new THREE.Vector3(0, 0.03, 0.13)
+const _sitQ = new THREE.Quaternion()
+const _sitY = new THREE.Quaternion()
+const _ry = new THREE.Vector3(0, 1, 0)
+function sit(p: Pose, deg: number, yawDeg: number): void {
+  // root Euler is YXZ: R = Ry * Rx; keep the front paws where they stand while the body turns and sits
+  _sitY.setFromAxisAngle(_ry, yawDeg * (Math.PI / 180))
+  _sitQ.setFromAxisAngle(_rx, -deg * (Math.PI / 180))
+  _sitY.multiply(_sitQ)
+  const off = SIT_PIVOT.clone().sub(SIT_PIVOT.clone().applyQuaternion(_sitY))
+  p.root.pitch += -deg
+  p.root.yaw += yawDeg
+  p.root.x += off.x
+  p.root.y += off.y
+  p.root.z += off.z
+}
+
 /** Rear-up geometry: the body pitches up about the hind feet (model frame). */
 const REAR_DEG = 30
 const REAR_PIVOT = new THREE.Vector3(0, 0.02, -0.18)
@@ -520,16 +539,39 @@ const defs = {
     group: 'body',
     exclusive: true,
     fn(p, t) {
-      // settle, turn toward camera, sit proud with a paw raised (art 08)
-      const k = ramp(t, 250, 800, 'inOut')
-      p.root.yaw += -26 * k
-      p.off('pelvis', 0, -0.075 * k, 0.02 * k).rot('pelvis', -36 * k).rot('spine', -14 * k).rot('chest', -10 * k)
-      p.rot('neck', -6 * k).rot('head', -10 * k, 8 * k, -6 * k)
-      p.plant.pawR = 1 - k
-      arm(p, 'R', -78 * k, 34 * k, 34 * k)
-      p.scl('chest', 1 + 0.04 * k)
-      p.lids(0.48 * k).morph('smug', 0.8 * k).morph('brow_angry', -0.3 * k)
-      for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 10 * k, 12 * k, 0)
+      // art 08: a beat, then the haunches drop onto the hood (front paws stay put), chest up, a quarter turn
+      // to the lens; a second beat later one paw comes up in a fist. Chin up, lids half down: smug.
+      const k = ramp(t, 250, 760, 'inOut')
+      const f = ramp(t, 1050, 1330, 'out')
+      const settle = Math.sin(Math.min(1, Math.max(0, (t - 760) / 260)) * Math.PI) * (1 - f)
+      sit(p, SIT_DEG * k, 0)
+      // slide forward over the front paws so the forelegs stand straight under the shoulders
+      p.root.z += 0.05 * k
+      p.off('pelvis', 0, -0.006 * settle, 0)
+      // the quarter turn to the lens is a twist up the spine, so the planted front paws stay under the shoulders
+      p.rot('spine', -6 * k, -8 * k, 0).rot('chest', -12 * k, -10 * k, 0)
+      // the body pitches up ~44 deg: neck stays long (the chain shows on the chest), chin high, and the
+      // head aim (director sets gaze to the lens) brings the eyes down onto the viewer
+      p.rot('neck', 6 * k, -6 * k, 0).rot('head', 4 * k + 4 * f, -6 * k, -7 * k)
+      p.headAim = 0.35 + 0.35 * k
+      p.scl('chest', 1 + 0.02 * k)
+      // hind legs fold flat under the haunch (FK; the planted hock would sit on the hip)
+      p.plant.footL = 1 - k
+      p.plant.footR = 1 - k
+      for (const s of ['L', 'R'] as const) {
+        const o = s === 'L' ? 1 : -1
+        p.rot(`thigh_${s}`, -23 * k, 0, 6 * o * k).rot(`shin_${s}`, 62 * k).rot(`hock_${s}`, -70 * k)
+      }
+      // the fist: elbow stays low in front of the chest, the forearm folds up so the curled paw sits by the
+      // chin (limb angles add along the chain: rest -13/+13 deg, body +44 deg forward once sat)
+      p.plant.pawR = 1 - f
+      arm(p, 'R', -30 * f, -84 * f, 34 * f, 1, 4 * f)
+      // a slow, smug blink once the fist is up (the cat's "I know")
+      const blink = Math.sin(Math.min(1, Math.max(0, (t - 1650) / 520)) * Math.PI)
+      p.lids((0.3 + 0.7 * blink) * k).morph('smug', 0.65 * k).morph('brow_angry', -0.2 * k).morph('brow_up', 0.15 * f)
+      // tail lies on the hood and wraps round the front paws (toward the lens)
+      p.rot('tail_1', 34 * k, -14 * k, 0)
+      for (let i = 2; i <= 6; i++) p.rot(`tail_${i}`, 4 * k, -17 * k, 0)
     },
   },
   smug: {

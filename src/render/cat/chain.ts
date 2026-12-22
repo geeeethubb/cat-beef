@@ -1,7 +1,7 @@
 // Mango's gold Cuban chain: a closed loop of interlocking links simulated as a verlet ring around the
 // neck, drawn with one InstancedMesh (one draw call). The loop is always closed (GAME.md).
 import * as THREE from 'three'
-import { ChainRing } from './springs.ts'
+import { ChainRing, type ChainCollider } from './springs.ts'
 
 export interface GoldChain {
   mesh: THREE.InstancedMesh
@@ -31,7 +31,7 @@ export function createGoldChain(
   anchor: THREE.Object3D,
   restLocal: THREE.Vector3[],
   envMap: THREE.Texture | null,
-  collider: { center: THREE.Object3D; offset: THREE.Vector3; radius: number } | null,
+  collider: ChainCollider | ChainCollider[] | null,
 ): GoldChain {
   const n = restLocal.length
   // Stiff along the top/back of the neck, loose at the front so it swings.

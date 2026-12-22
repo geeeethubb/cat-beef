@@ -50,6 +50,9 @@ export const SHOW = {
   sleeperDelayMs: 2300,
   victoryDelayMs: 420,
   koBoxesCutMs: 280,
+  counterCamMs: 170,
+  counterCamHoldMs: 420,
+  counterCamBackMs: 560,
 } as const
 
 const STRIKE_REACH = 110
@@ -102,6 +105,8 @@ export class Director {
   private lastTension = 0
   private lastContact = -Infinity
   private koPending = false
+  /** The camera is pulled back for a counter exchange (art 05) and must ease back in afterwards. */
+  private counterCam = false
   private chargeGlowT = -Infinity
   private readonly bounce = new Spring(5.2, 0.32)
   private lastShow = 0
@@ -304,6 +309,11 @@ export class Director {
         this.act(mango, 'slap', e.t, { side, n: e.n })
         // up on the hind legs for the exchange (art 05), down again after the last slap's hold
         this.rearUntil(e.t, e.t + SLAP_CONTACT + 300)
+        // the punch needs room: pull back to the art 05 framing (deli left, El right, both cats whole)
+        if (e.n === 1 && !this.replay) {
+          this.cam.move('counter', this.show(e.t), SHOW.counterCamMs, 'out')
+          this.counterCam = true
+        }
         const c = e.t + SLAP_CONTACT
         this.lastContact = c
         this.at(c, () => {
@@ -375,9 +385,16 @@ export class Director {
         break
       case 'exchangeEnd': {
         const n = { ...e.nerve }
-        this.at(Math.max(e.t, this.lastContact), () => {
+        const settle = Math.max(e.t, this.lastContact)
+        this.at(settle, () => {
           this.nerveShown.mango = n.mango
           this.nerveShown.cash = n.cash
+        })
+        // ease back in to read the faces for the next chew, unless this exchange ended the round
+        this.at(settle + SHOW.counterCamHoldMs, () => {
+          if (!this.counterCam || this.koPending || this.outcome) return
+          this.counterCam = false
+          this.cam.move('combat', this.show(settle + SHOW.counterCamHoldMs), SHOW.counterCamBackMs, 'inOut')
         })
         break
       }
@@ -535,6 +552,8 @@ export class Director {
     this.at(land + SHOW.victoryDelayMs, () => {
       if (!this.replay) this.cam.cut('victory', this.show(land + SHOW.victoryDelayMs))
       this.act(mango, 'victory', land + SHOW.victoryDelayMs)
+      // art 08: he sits and looks straight down the lens (the replay keeps him on Cash)
+      if (!this.replay) mango.gaze = v3(layout.cameras.victory.pos)
       this.cue('winSting', land + SHOW.victoryDelayMs)
       this.showResult(land + SHOW.victoryDelayMs)
     })
@@ -666,6 +685,7 @@ export class Director {
     this.slowFrom = Infinity
     this.lastContact = -Infinity
     this.koPending = false
+    this.counterCam = false
     this.dodged = false
     this.tellT = NaN
     this.strikeStartT = NaN
@@ -683,6 +703,7 @@ export class Director {
       a.chew = null
       a.stance = 'fight'
       a.focus = null
+      a.gaze = null
       a.peekPaws = null
       a.holder.visible = true
       a.holder.position.set(pos[0]!, pos[1]!, pos[2]!)
