@@ -27,6 +27,15 @@ export interface ContactTrack {
   latch?: Record<string, unknown>
 }
 
+/** A lunge request: resolved after every clip has run, so it knows the final rear-up. */
+export interface ReachReq {
+  side: Side
+  goal: THREE.Vector3
+  k: number
+  extra: number
+  stretch: boolean
+}
+
 export interface PawTarget {
   /** World-space target for the paw socket. */
   pos: THREE.Vector3
@@ -58,6 +67,10 @@ export class Pose {
   /** Eyes locked on the rival (0..1) and how much the head aims at the rival (0..1). */
   look = 1
   headAim = 0.35
+  /** Rear-up on the hind legs 0..1 (art 05 boxing stance); clips max-combine it. */
+  rear = 0
+  /** Lunge requests for this frame (see ReachReq). */
+  readonly reach: ReachReq[] = []
   /** Fur puff multiplier (startle). */
   puff = 1
   /** Tail bottle-brush multiplier. */
@@ -82,6 +95,8 @@ export class Pose {
     this.headAim = 0.35
     this.puff = 1
     this.tailPuff = 1
+    this.rear = 0
+    this.reach.length = 0
   }
 
   /** Add joint angles (degrees, model frame) scaled by w. */

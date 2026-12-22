@@ -52,42 +52,89 @@ const MAX_LUNGE = 0.16
 
 /**
  * Explosive lunge that closes exactly the reach a planted cat lacks (GAME.md: plausible forelegs, reach
- * from the shoulders). Measured from the REST shoulder so it is stable frame to frame; distributed over
- * root (the whole body travels), chest (capped spine stretch) and scapula (capped protraction).
- * Returns the lunge length used.
+ * from the shoulders). Clips only REQUEST it; resolveReach() applies it after every clip has run, from the
+ * rest shoulder carried by this frame's rear-up, so it is stable frame to frame and knows the stance.
  */
-function reachLunge(p: Pose, a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0, stretch = true): number {
-  if (k <= 0) return 0
-  const sh = a.rig.restModelPos(`upperarm_${side}`, v())
-  const g = a.rig.root.worldToLocal(goal.clone())
-  const dir = g.sub(sh)
-  const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - (stretch ? STRETCHED_REACH : ARM_REACH)) + extra)
-  dir.normalize()
-  const L = need * k
-  const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize()
-  // the WHOLE BODY travels: skinned spines cannot stretch more than a couple of centimetres without the
-  // coat tearing into a tube, so the chest and shoulder blade take a small capped share and the root the rest
-  const chestL = Math.min(0.022, L * 0.16)
-  const scapL = Math.min(0.014, L * 0.1)
-  const rootL = Math.max(0, L - chestL - scapL)
-  p.root.x += flat.x * rootL
-  p.root.z += flat.z * rootL
-  p.root.y += 0.008 * k
-  p.off('chest', dir.x * chestL, dir.y * chestL + 0.012 * k, dir.z * chestL)
-  p.off(`scapula_${side}`, dir.x * scapL, dir.y * scapL, dir.z * scapL)
-  // the hind legs push off and partly slide with the body; the other forepaw unweights and comes along
-  const slide = Math.min(1, rootL / 0.06)
-  p.plant.footL = Math.min(p.plant.footL, 1 - 0.55 * slide)
-  p.plant.footR = Math.min(p.plant.footR, 1 - 0.55 * slide)
-  const offPaw = other(side) === 'L' ? 'pawL' : 'pawR'
-  p.plant[offPaw] = Math.min(p.plant[offPaw], 1 - 0.7 * slide)
-  // rise into it: shoulders come up toward the rival's head height; the chest turns the striking
-  // shoulder forward (ry + brings the RIGHT shoulder forward) and the head stays back and away, so
-  // the skulls never meet while the arm passes in front of the face
-  const fwd = side === 'R' ? 1 : -1
-  p.rot('pelvis', -6 * k).rot('chest', -7 * k, 10 * fwd * k, 0)
-  p.rot('neck', -20 * k, 6 * fwd * k, 0).rot('head', 4 * k, 4 * fwd * k, -8 * fwd * k)
-  return L
+function reachLunge(p: Pose, _a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0, stretch = true): void {
+  if (k > 0) p.reach.push({ side, goal: goal.clone(), k, extra, stretch })
+}
+
+/** Rear-up geometry: the body pitches up about the hind feet (model frame). */
+const REAR_DEG = 30
+const REAR_PIVOT = new THREE.Vector3(0, 0.02, -0.18)
+const _rq = new THREE.Quaternion()
+const _rx = new THREE.Vector3(1, 0, 0)
+
+/** Model-frame transform of the rear-up: x' = R·x + offset. */
+function rearXf(rear: number): { q: THREE.Quaternion; off: THREE.Vector3 } {
+  _rq.setFromAxisAngle(_rx, -REAR_DEG * rear * (Math.PI / 180))
+  const off = REAR_PIVOT.clone().sub(REAR_PIVOT.clone().applyQuaternion(_rq))
+  return { q: _rq, off }
+}
+
+/**
+ * Art 05: rear up on the hind legs to box. Root pitch about the hind feet, chest/neck/head pitch back down
+ * so the glare stays level, front paws leave the hood (free paws go up into a guard), tail counterweights.
+ */
+export function applyRear(p: Pose): void {
+  const r = Math.min(1, p.rear)
+  if (r <= 0) return
+  const { off } = rearXf(r)
+  const phi = REAR_DEG * r
+  p.root.pitch += -phi
+  p.root.y += off.y
+  p.root.z += off.z
+  p.rot('chest', 0.4 * phi).rot('neck', 0.25 * phi).rot('head', 0.3 * phi)
+  p.rot('pelvis', -0.15 * phi)
+  for (const s of ['L', 'R'] as const) {
+    const key = s === 'L' ? 'pawL' : 'pawR'
+    p.plant[key] = Math.min(p.plant[key], 1 - r)
+    const t = p.target[s]
+    const free = 1 - Math.min(1, t ? t.w : 0)
+    // boxer's guard: elbow tucked, paw up by the chin (art 05's left paw)
+    if (free > 0) arm(p, s, -58 * r, 96 * r, 34 * r, free, (s === 'L' ? 8 : -8) * r)
+  }
+  p.rot('tail_1', -14 * r).rot('tail_2', -8 * r)
+}
+
+/** Resolve this frame's lunge requests (see reachLunge). */
+export function resolveReach(p: Pose, a: CatActor): void {
+  if (p.reach.length === 0) return
+  const { q, off } = rearXf(Math.min(1, p.rear))
+  const lowRise = 1 - 0.7 * Math.min(1, p.rear)
+  for (const r of p.reach) {
+    const { side, goal, k, extra, stretch } = r
+    const sh = a.rig.restModelPos(`upperarm_${side}`, v()).applyQuaternion(q).add(off)
+    const g = a.rig.root.worldToLocal(goal.clone())
+    const dir = g.sub(sh)
+    const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - (stretch ? STRETCHED_REACH : ARM_REACH)) + extra)
+    dir.normalize()
+    const L = need * k
+    const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize()
+    // the WHOLE BODY travels: skinned spines cannot stretch more than a couple of centimetres without the
+    // coat tearing into a tube, so the chest and shoulder blade take a small capped share and the root the rest
+    const chestL = Math.min(0.022, L * 0.16)
+    const scapL = Math.min(0.014, L * 0.1)
+    const rootL = Math.max(0, L - chestL - scapL)
+    p.root.x += flat.x * rootL
+    p.root.z += flat.z * rootL
+    p.root.y += 0.008 * k
+    p.off('chest', dir.x * chestL, dir.y * chestL + 0.012 * k * lowRise, dir.z * chestL)
+    p.off(`scapula_${side}`, dir.x * scapL, dir.y * scapL, dir.z * scapL)
+    // the hind legs push off and partly slide with the body; the other forepaw unweights and comes along
+    const slide = Math.min(1, rootL / 0.06)
+    p.plant.footL = Math.min(p.plant.footL, 1 - 0.55 * slide)
+    p.plant.footR = Math.min(p.plant.footR, 1 - 0.55 * slide)
+    const offPaw = other(side) === 'L' ? 'pawL' : 'pawR'
+    p.plant[offPaw] = Math.min(p.plant[offPaw], 1 - 0.7 * slide)
+    // rise into it: shoulders come up toward the rival's head height (less when already reared); the chest
+    // turns the striking shoulder forward (ry + brings the RIGHT shoulder forward) and the head stays back and
+    // away, so the skulls never meet while the arm passes in front of the face
+    const fwd = side === 'R' ? 1 : -1
+    const kr = k * lowRise
+    p.rot('pelvis', -6 * kr).rot('chest', -7 * kr, 10 * fwd * k, 0)
+    p.rot('neck', -20 * kr, 6 * fwd * k, 0).rot('head', 4 * k, 4 * fwd * k, -8 * fwd * k)
+  }
 }
 
 /** Which side of the rival faces this actor's striking paw. */
@@ -189,6 +236,20 @@ const defs = {
       p.rot('chest', 8 * down).rot('neck', 22 * down).rot('head', -6 * down, 0, -4 * down)
       p.ears(1 * down, 0.55 * down).lids(0.45 * down).morph('snarl', 0.35 * down)
       p.rot('tail_1', 18 * down).rot('tail_2', 12 * down)
+    },
+  },
+  rear: {
+    dur: 60000,
+    group: 'rear',
+    exclusive: true,
+    fn(p, t, _a, d) {
+      // Art 05: up on the hind legs for the counters; d.until (local ms) brings him back down
+      const until = (d.until as number | undefined) ?? 460
+      const up = ramp(t, 0, 85, 'out') * (1 - ramp(t, until, until + 300, 'inOut'))
+      p.rear = Math.max(p.rear, up)
+      // landing: a small settle into the hood as the front paws come down
+      const land = envelope(t - until - 230, 30, 20, 160)
+      p.off('chest', 0, -0.012 * land, 0)
     },
   },
   slap: {
@@ -336,8 +397,10 @@ const defs = {
       const s: Side = 'R'
       const k = ramp(t, 0, 170, 'out')
       const shake = Math.sin(t * 0.13) * Math.min(1, t / 500) * 1.6
-      p.off('pelvis', 0, -0.03 * k, 0).off('chest', 0, 0.03 * k, -0.05 * k)
-      p.rot('spine', -10 * k, -6 * k, 0).rot('chest', -10 * k, -10 * k, -6 * k)
+      // he is already reared up (director): coil by TWISTING the right shoulder back (chest to camera,
+      // chain on show) rather than leaning back, so he stays over his hind feet and in frame
+      p.off('pelvis', 0, -0.02 * k, 0).off('chest', 0, 0.012 * k, -0.015 * k)
+      p.rot('spine', -3 * k, -8 * k, 0).rot('chest', -3 * k, -14 * k, -6 * k)
       p.plant.pawR = 1 - k
       arm(p, s, -112 * k, 98 * k, 52 * k, 1, 22 * k)
       p.off(`scapula_${s}`, 0, 0.012 * k, -0.012 * k)

@@ -9,7 +9,7 @@ import { Spring, Spring2 } from './springs.ts'
 import { solveTwoBone, setWorldQuaternion } from './ik.ts'
 import { noise1 } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
-import { CLIPS, type ClipName } from './actions.ts'
+import { CLIPS, applyRear, resolveReach, type ClipName } from './actions.ts'
 import { acting } from '../../tuning.ts'
 
 export type Style = 'mango' | 'cash' | 'spectator' | 'sleeper'
@@ -233,6 +233,9 @@ export class CatActor {
       def.fn(p, t, this, c.data)
     }
 
+    // stance after clips: rear-up first, then the lunges that depend on it
+    applyRear(p)
+    resolveReach(p, this)
     this.layerSecondary(p, dt)
     this.layerHeadAim(p)
     this.holder.position.copy(this.home).add(this.ground)

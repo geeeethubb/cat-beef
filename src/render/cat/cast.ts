@@ -51,10 +51,152 @@ async function tryTexture(url: string): Promise<THREE.Texture | null> {
   }
 }
 
+/**
+ * Safety net for exported skins: the glTF exporter binds vertices that had no deform weight to a
+ * top-level `neutral_bone`, which never moves with the rig, so those vertices stay behind and stretch into
+ * slabs as soon as the cat moves. Re-bind each such weight to the strongest other bone on the vertex, or to
+ * the bone nearest in bind pose. Returns how many vertices were fixed.
+ */
+export function rebindNeutralWeights(mesh: THREE.SkinnedMesh): number {
+  const bones = mesh.skeleton.bones
+  const neutral = bones.findIndex((b) => b.name === 'neutral_bone')
+  if (neutral < 0) return 0
+  const sk = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
+  const sw = mesh.geometry.attributes.skinWeight as THREE.BufferAttribute
+  const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+  // bind-pose bone positions in the mesh's bind space
+  const bindPos = bones.map((_, i) => {
+    const inv = mesh.skeleton.boneInverses[i]!
+    return new THREE.Vector3().setFromMatrixPosition(inv.clone().invert())
+  })
+  const candidates = bones.map((b, i) => (i !== neutral && !b.name.startsWith('socket_') ? i : -1)).filter((i) => i >= 0)
+  const p = new THREE.Vector3()
+  let fixed = 0
+  for (let v = 0; v < sk.count; v++) {
+    let nw = 0
+    let best = -1
+    let bestW = 0
+    for (let k = 0; k < 4; k++) {
+      const j = sk.getComponent(v, k)
+      const w = sw.getComponent(v, k)
+      if (j === neutral) nw += w
+      else if (w > bestW) {
+        bestW = w
+        best = j
+      }
+    }
+    if (nw <= 0) continue
+    if (best < 0) {
+      p.fromBufferAttribute(pos, v).applyMatrix4(mesh.bindMatrix)
+      let d = Infinity
+      for (const i of candidates) {
+        const di = bindPos[i]!.distanceToSquared(p)
+        if (di < d) {
+          d = di
+          best = i
+        }
+      }
+    }
+    for (let k = 0; k < 4; k++) {
+      if (sk.getComponent(v, k) === neutral) {
+        sk.setComponent(v, k, best)
+      }
+    }
+    fixed++
+  }
+  sk.needsUpdate = true
+  return fixed
+}
+
+/**
+ * Bone-heat weights leak limb influence into the chest and belly, so a reaching arm drags the bib into
+ * pleats. Fade each limb bone's weight out beyond its limb radius (bind pose, distance to the bone
+ * segment) and hand it to the parent body bone. Weights inside the radius (the real limb) are untouched.
+ * Returns how many vertices changed.
+ */
+export function limitLimbWeights(mesh: THREE.SkinnedMesh): number {
+  // clones share geometry: process each geometry once
+  if (mesh.geometry.userData.limbWeightsLimited) return 0
+  mesh.geometry.userData.limbWeightsLimited = true
+  const bones = mesh.skeleton.bones
+  const idx = new Map(bones.map((b, i) => [b.name, i]))
+  const jointPos = bones.map((_, i) => new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[i]!.clone().invert()))
+  // [bone, segment end bone, parent that inherits, r0 (full weight), r1 (no weight)] in metres
+  const rules: Array<[string, string, string, number, number]> = []
+  for (const s of ['L', 'R']) {
+    rules.push([`scapula_${s}`, `upperarm_${s}`, 'chest', 0.03, 0.055])
+    rules.push([`upperarm_${s}`, `forearm_${s}`, 'chest', 0.034, 0.058])
+    rules.push([`thigh_${s}`, `shin_${s}`, 'pelvis', 0.042, 0.068])
+  }
+  const live = rules
+    .map(([b, e, par, r0, r1]) => ({ b: idx.get(b), e: idx.get(e), par: idx.get(par), r0, r1 }))
+    .filter((r): r is { b: number; e: number; par: number; r0: number; r1: number } => r.b !== undefined && r.e !== undefined && r.par !== undefined)
+  if (live.length === 0) return 0
+  const sk = mesh.geometry.attributes.skinIndex as THREE.BufferAttribute
+  const sw = mesh.geometry.attributes.skinWeight as THREE.BufferAttribute
+  const pos = mesh.geometry.attributes.position as THREE.BufferAttribute
+  const p = new THREE.Vector3()
+  const ab = new THREE.Vector3()
+  const q = new THREE.Vector3()
+  let changed = 0
+  for (let v = 0; v < sk.count; v++) {
+    p.fromBufferAttribute(pos, v).applyMatrix4(mesh.bindMatrix)
+    let moved = false
+    for (let k = 0; k < 4; k++) {
+      const j = sk.getComponent(v, k)
+      const w = sw.getComponent(v, k)
+      if (w <= 0) continue
+      const r = live.find((x) => x.b === j)
+      if (!r) continue
+      const a = jointPos[r.b]!
+      ab.subVectors(jointPos[r.e]!, a)
+      const t = Math.min(1, Math.max(0, q.subVectors(p, a).dot(ab) / Math.max(1e-9, ab.lengthSq())))
+      const d = p.distanceTo(q.copy(a).addScaledVector(ab, t))
+      const keep = Math.min(1, Math.max(0, (r.r1 - d) / (r.r1 - r.r0)))
+      if (keep >= 1) continue
+      // move the shed weight onto the parent: reuse a slot already holding it, else this slot splits
+      const shed = w * (1 - keep)
+      let slot = -1
+      for (let k2 = 0; k2 < 4; k2++) if (sk.getComponent(v, k2) === r.par && sw.getComponent(v, k2) > 0) slot = k2
+      if (keep <= 0) {
+        if (slot >= 0) {
+          sw.setComponent(v, slot, sw.getComponent(v, slot) + shed)
+          sw.setComponent(v, k, 0)
+        } else sk.setComponent(v, k, r.par)
+      } else {
+        sw.setComponent(v, k, w * keep)
+        if (slot < 0) {
+          for (let k2 = 0; k2 < 4; k2++) if (sw.getComponent(v, k2) <= 0) slot = k2
+        }
+        if (slot >= 0) {
+          if (sk.getComponent(v, slot) !== r.par) {
+            sk.setComponent(v, slot, r.par)
+            sw.setComponent(v, slot, 0)
+          }
+          sw.setComponent(v, slot, sw.getComponent(v, slot) + shed)
+        } else sw.setComponent(v, k, w) // no free slot: leave this influence as it was
+      }
+      moved = true
+    }
+    if (moved) changed++
+  }
+  sk.needsUpdate = true
+  sw.needsUpdate = true
+  return changed
+}
+
 function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh
     if (!m.isMesh) return
+    if ((m as THREE.SkinnedMesh).isSkinnedMesh) {
+      const n = rebindNeutralWeights(m as THREE.SkinnedMesh)
+      if (n > 0) console.info(`[cast] ${m.name}: re-bound ${n} vertices from neutral_bone`)
+      if (m.name.startsWith('body')) {
+        const l = limitLimbWeights(m as THREE.SkinnedMesh)
+        if (l > 0) console.info(`[cast] ${m.name}: limb weights limited on ${l} vertices`)
+      }
+    }
     m.castShadow = m.name !== 'whiskers' && !m.name.startsWith('eye')
     m.receiveShadow = false
     m.frustumCulled = false // skinned + root motion: bounds are unreliable

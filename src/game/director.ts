@@ -146,6 +146,22 @@ export class Director {
     return this.slowFrom + SHOW.koSlowMoMs / SHOW.koSlowMo + (st - this.slowFrom - SHOW.koSlowMoMs)
   }
 
+  /** Bring Mango back down onto all fours from sim time `t`. */
+  private endRear(t: number): void {
+    const mango = this.cast.mango
+    const r = mango.instance('rear')
+    if (r) r.data.until = mango.localTime(r, this.show(t))
+  }
+
+  /** Keep Mango up on his hind legs (art 05) until sim time `untilT`; starts the rear if he is down. */
+  private rearUntil(t: number, untilT: number): void {
+    const mango = this.cast.mango
+    const r = mango.instance('rear')
+    const live = r && mango.localTime(r, this.show(t)) < ((r.data.until as number | undefined) ?? 460) + 300
+    if (r && live) r.data.until = Math.max((r.data.until as number | undefined) ?? 0, mango.localTime(r, this.show(untilT)))
+    else this.act(mango, 'rear', t, { until: Math.max(120, this.show(untilT) - this.show(t)) })
+  }
+
   /** Start a clip at sim time t (converted to show time). */
   private act(a: CatActor, clip: ClipName, t: number, data: Record<string, unknown> = {}): void {
     a.play(clip, this.show(t), data)
@@ -285,6 +301,8 @@ export class Director {
           duck.data.releaseMs = 80
         }
         this.act(mango, 'slap', e.t, { side, n: e.n })
+        // up on the hind legs for the exchange (art 05), down again after the last slap's hold
+        this.rearUntil(e.t, e.t + SLAP_CONTACT + 300)
         const c = e.t + SLAP_CONTACT
         this.lastContact = c
         this.at(c, () => {
@@ -306,12 +324,14 @@ export class Director {
         break
       case 'finisherPress':
         this.act(mango, 'finisherWindup', e.t)
+        this.rearUntil(e.t, e.t + 60000)
         this.windupHandle = this.cue('finisherWindup', e.t)
         break
       case 'finisherRelease': {
         if (this.windupHandle) this.audio?.stop?.(this.windupHandle, e.t)
         this.windupHandle = null
         this.cam.setPush(0)
+        this.endRear(e.t + (e.success ? FINISHER_CONTACT + 260 : 120))
         if (e.success) {
           this.act(mango, 'finisherSwing', e.t)
           const c = e.t + FINISHER_CONTACT
@@ -341,6 +361,7 @@ export class Director {
         break
       }
       case 'finisherExpire':
+        this.endRear(e.t + 80)
         if (this.windupHandle) this.audio?.stop?.(this.windupHandle, e.t)
         this.windupHandle = null
         this.cam.setPush(0)

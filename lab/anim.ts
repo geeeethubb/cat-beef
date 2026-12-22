@@ -81,8 +81,11 @@ function step(dt: number): void {
   }
 }
 
+/** Optional diagnostic hook run after the director poses the cats and before rendering. */
+let post: (() => void) | null = null
 function draw(): void {
   director.update(simNow, canvas.clientWidth / Math.max(1, canvas.clientHeight))
+  if (post) post()
   stage.render()
   log.textContent = `${round.state.phase.padEnd(8)} t=${Math.round(simNow)}  x${speed}  seed ${seed}\n${recent.join('\n')}`
 }
@@ -116,6 +119,11 @@ const lab = {
   play(s = 1): void {
     speed = s
     paused = false
+  },
+  /** Diagnostics: run `fn` after posing every frame (e.g. reset bones to isolate a deformation). */
+  post(fn: (() => void) | null): void {
+    post = fn
+    draw()
   },
   events: () => allEvents.map((e) => ({ type: e.type, t: e.t })),
   info: () => ({ ...stage.info(), loaded: cast.loaded, set: setHandles?.loaded ?? [], phase: round.state.phase, simNow }),
