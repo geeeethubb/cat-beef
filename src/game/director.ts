@@ -561,7 +561,7 @@ export class Director {
   }
 
   private bounceKick(k: number): void {
-    // a few px of visible suspension travel in the combat lens (≈6 mm for the finisher), not a millimetre
+    // a few px of visible suspension travel in the combat lens (≈7 mm on the KO hit), not a millimetre
     this.bounce.kick(-acting.bounceKick * k)
   }
 

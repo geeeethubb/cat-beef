@@ -106,7 +106,7 @@ export const acting = {
     restM: 0.25,
   },
   /** Car suspension kick per unit impact (m/s): a few px of hood bounce in the combat lens. */
-  bounceKick: 0.3,
+  bounceKick: 0.5,
   /**
    * Mango's gold chain (verlet loop): per-iteration pull toward the rest shape at the front (lowest) links and
    * extra at the top of the neck (× height^2.5), and the per-substep velocity damping (120 Hz substeps).
