@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import layout from './layout.json'
 import { render as budget } from '../tuning.ts'
 import { installToneCurve } from './tonecurve.ts'
+import { gpuTimer } from './gpu-timer.ts'
 
 export type ShotName = keyof typeof layout.cameras
 
@@ -65,7 +66,10 @@ export interface Stage {
    */
   resize(cssW?: number, cssH?: number): void
   render(): void
-  /** GPU time (ms) of a recent render() from EXT_disjoint_timer_query_webgl2; NaN without the extension. */
+  /**
+   * GPU time (ms) of a recent render() from EXT_disjoint_timer_query_webgl2 (gpu-timer.ts: one render in
+   * render.sampleEvery is timed, the reading held in between); NaN without the extension or a recent result.
+   */
   readonly gpuMs: number
   info(): { drawCalls: number; triangles: number; geometries: number; textures: number; programs: number; pixelRatio: number; width: number; height: number }
   dispose(): void
@@ -75,64 +79,6 @@ export interface Stage {
    * view mid-round. `draw`: then render once (shadow-pass programs), for use while the loading poster covers it.
    */
   precompile(draw?: boolean): Promise<void>
-}
-
-/**
- * GPU frame timer: one TIME_ELAPSED query around each render(), read back a few frames later (results are never
- * ready in the frame that issued them); a disjoint result (clock change, context switch) is dropped.
- */
-function gpuTimer(gl: WebGL2RenderingContext): { begin(): void; end(): void; reset(): void; readonly ms: number } {
-  type Ext = { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number }
-  let ext: Ext | null = null
-  const pending: WebGLQuery[] = []
-  const free: WebGLQuery[] = []
-  let active: WebGLQuery | null = null
-  let ms = Number.NaN
-  /** Renders since the last result: an old reading is no reading (the timer may be blocked or starved). */
-  let age = 0
-  const reset = (): void => {
-    ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as Ext | null
-    pending.length = 0
-    free.length = 0
-    active = null
-    ms = Number.NaN
-    age = 0
-  }
-  reset()
-  return {
-    begin() {
-      if (!ext || active || pending.length >= 4 || gl.isContextLost()) return
-      // someone else's timer is running (one query per target at a time): skip rather than raise GL errors
-      if (gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) return
-      const q = free.pop() ?? gl.createQuery()
-      if (!q) return
-      gl.beginQuery(ext.TIME_ELAPSED_EXT, q)
-      active = q
-    },
-    end() {
-      age++
-      if (!ext || !active) return
-      gl.endQuery(ext.TIME_ELAPSED_EXT)
-      pending.push(active)
-      active = null
-      while (pending.length) {
-        const q = pending[0]!
-        if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break
-        const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT) as boolean
-        const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number
-        pending.shift()
-        free.push(q)
-        if (!disjoint) {
-          ms = ns / 1e6
-          age = 0
-        }
-      }
-    },
-    reset,
-    get ms() {
-      return age > 30 ? Number.NaN : ms
-    },
-  }
 }
 
 /**
@@ -220,7 +166,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
   fill.target.position.copy(hood)
   scene.add(fill, fill.target)
 
-  const timer = gpuTimer(renderer.getContext() as WebGL2RenderingContext)
+  const timer = gpuTimer(renderer.getContext() as WebGL2RenderingContext, budget.sampleEvery)
   const stage: Stage = {
     renderer,
     scene,
@@ -237,7 +183,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
       camera.updateProjectionMatrix()
     },
     render() {
-      timer.begin()
+      timer.begin() // times one render in render.sampleEvery
       renderer.render(scene, camera)
       timer.end()
     },

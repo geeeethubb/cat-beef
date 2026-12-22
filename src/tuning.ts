@@ -250,6 +250,14 @@ export const render = {
     backoffMaxMs: 160000,
     settleMs: 300,
   },
+  /**
+   * The governor's instruments, the GPU timer query and the message that times a frame's whole main-thread work, run
+   * on one drawn frame in this many and their readings are held in between: its averages span seconds. At a 4x CPU
+   * throttle, against the same build without the GPU timer (probe on every frame), timing every frame raised the rAF
+   * callback p50 by a median 1.0 ms (9 interleaved pairs, -6.5 to +7.8 ms); sampling both one in four, by 0.4 ms
+   * (10 pairs, -0.9 to +6.0 ms).
+   */
+  sampleEvery: 4,
   /** Frames the governor does not judge (ms): after the first frame, a resume or a restored context, and after a catch-up slice, a tap or a camera cut. */
   quietMs: { boot: 3000, resume: 1500, catchUp: 500, tap: 300, cut: 400 },
   /** A camera move between drawn frames this big is a cut (metres, degrees of fov). */

@@ -769,7 +769,7 @@ export async function startApp(): Promise<void> {
   const lastCam = { pos: new THREE.Vector3(Number.NaN, 0, 0), fov: Number.NaN }
   // Main-thread time of a drawn frame including the style, layout and paint after its callback: a message posted
   // at the end of the callback is delivered once that rendering work is done. Without it, HUD style work looked
-  // like an idle main thread waiting on the GPU.
+  // like an idle main thread waiting on the GPU. Sampled on one drawn frame in render.sampleEvery, held in between.
   const frameDone = new MessageChannel()
   let frameStartAt = 0
   let frameMainMs = 0
@@ -831,10 +831,12 @@ export async function startApp(): Promise<void> {
       governor.quiet(realNow + budget.quietMs.boot)
     }
     noteCut(realNow)
-    // work: this callback, or the previous drawn frame's whole main-thread time if that was longer
+    // work: this callback, or a recent drawn frame's whole main-thread time (sampled) if that was longer
     const scale = governor.frame({ t: realNow, intervalMs: interval, workMs: Math.max(performance.now() - start, frameMainMs), gpuMs: stage.gpuMs, budgetMs: meter.budgetMs })
-    frameStartAt = start
-    frameDone.port2.postMessage(0)
+    if (loopCount.drawn % budget.sampleEvery === 0) {
+      frameStartAt = start
+      frameDone.port2.postMessage(0)
+    }
     if (scale !== stage.renderScale) {
       stage.renderScale = scale
       resizePending = true // applied before the next frame draws
