@@ -1,0 +1,72 @@
+{
+  "_doc": "Single source of truth for world placement, shared by the TypeScript runtime and the Blender scripts in assets-src/. Metres, +Y up (glTF/three.js). The combat camera looks toward -Z down the street. yawDeg is three.js rotation.y applied to a model whose front faces +Z (Blender: model faces -Y, Z up). Tune positions here, not in code.",
+  "ground": { "y": 0 },
+  "street": { "xMin": -1.15, "xMax": 7.8, "zNear": 12, "zFar": -80 },
+  "sidewalkLeft": { "xMin": -3.6, "xMax": -1.15, "height": 0.15 },
+  "sidewalkRight": { "xMin": 7.8, "xMax": 10.5, "height": 0.15 },
+  "deli": {
+    "facadeX": -3.6,
+    "zFrom": 4.0,
+    "zTo": -11.0,
+    "storefront": { "zFrom": -7.5, "zTo": 1.5, "height": 3.0 },
+    "awning": { "y": 3.05, "depth": 1.35, "zFrom": -7.2, "zTo": 1.2, "text": "MARLIN DELI" },
+    "floors": 4,
+    "floorHeight": 3.1
+  },
+  "car": {
+    "center": [0.0, 0.0, -0.9],
+    "length": 4.75,
+    "width": 1.78,
+    "frontZ": 1.45,
+    "hood": { "frontZ": 1.22, "rearZ": -0.3, "frontY": 0.93, "rearY": 1.0, "crown": 0.03 },
+    "dent": { "center": [0.05, 0.6], "radius": 0.28, "depth": 0.045 }
+  },
+  "fighters": {
+    "mango": { "pos": [-0.33, 0.985, 0.32], "yawDeg": 70 },
+    "cash": { "pos": [0.33, 0.985, 0.32], "yawDeg": -70 }
+  },
+  "sleeper": { "pos": [0.0, 0.99, 0.36], "yawDeg": 15 },
+  "boxes": { "pos": [1.75, 0.0, 0.55], "yawDeg": -12 },
+  "spectators": [
+    { "id": "crate", "pos": [-2.2, 0.47, -2.6], "yawDeg": 120, "coat": "brownTabby" },
+    { "id": "door", "pos": [-3.15, 0.15, -1.2], "yawDeg": 105, "coat": "black" },
+    { "id": "fence", "pos": [2.5, 0.0, -1.6], "yawDeg": -110, "coat": "calico" },
+    { "id": "curb", "pos": [-1.6, 0.15, -4.6], "yawDeg": 150, "coat": "grey" }
+  ],
+  "el": {
+    "deckY": 6.2,
+    "railY": 7.0,
+    "xCenter": 4.8,
+    "width": 4.4,
+    "columnsX": [2.7, 6.9],
+    "columnSpacingZ": 9.0,
+    "zFrom": 14,
+    "zTo": -90
+  },
+  "train": { "cars": 4, "carLength": 15.0, "width": 3.0, "height": 3.6, "x": 4.8, "speed": 13.0 },
+  "fence": { "x": 2.95, "zFrom": 3.0, "zTo": -26.0, "height": 2.4 },
+  "manhole": { "pos": [1.6, 0.0, -3.2] },
+  "streetLamp": { "pos": [-1.45, 0.15, -6.8] },
+  "parkedCar": { "pos": [-0.15, 0.0, -9.6], "yawDeg": 0 },
+  "lights": {
+    "_doc": "Environment sun (baked into the set) and character rig (real time). Directions point FROM the light toward the scene origin.",
+    "envSunDir": [-0.62, -0.36, 0.69],
+    "envSunColor": "#ffb46e",
+    "keyDir": [0.55, -0.42, -0.72],
+    "keyColor": "#ffc58a",
+    "rimDir": [-0.7, -0.15, 0.7],
+    "rimColor": "#ffd29a",
+    "skyColor": "#8ea3bf",
+    "groundColor": "#4a3a2e",
+    "fogColor": "#d39b6d",
+    "fogNear": 9,
+    "fogFar": 85
+  },
+  "cameras": {
+    "combat": { "pos": [0.22, 1.16, 1.78], "target": [-0.04, 1.24, 0.32], "fovDeg": 56 },
+    "intro": { "pos": [-2.6, 3.4, 5.6], "target": [0.25, 0.95, -0.6], "fovDeg": 48 },
+    "overShoulder": { "pos": [0.95, 1.36, 0.02], "target": [-0.35, 1.18, 0.42], "fovDeg": 46 },
+    "koFront": { "pos": [-0.6, 1.05, 2.15], "target": [0.7, 1.0, 0.25], "fovDeg": 58 },
+    "sleeper": { "pos": [0.0, 1.24, 2.45], "target": [0.0, 0.98, 0.2], "fovDeg": 44 }
+  }
+}

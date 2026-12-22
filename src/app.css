@@ -1,0 +1,49 @@
+/* App shell: a portrait frame that fills a phone and sits centered on wider screens. */
+:root {
+  --frame-aspect: 0.4615; /* 9 : 19.5 */
+  --bg: #140f0b;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#app {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(120% 80% at 50% 30%, #3a2618 0%, #1a120c 55%, #0c0907 100%);
+}
+#frame {
+  position: relative;
+  height: 100dvh;
+  width: min(100vw, calc(100dvh * var(--frame-aspect)));
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  background: #000;
+}
+/* On phones (portrait, narrow) the frame takes the whole screen. */
+@media (max-aspect-ratio: 10/16) {
+  #frame { width: 100vw; }
+}
+#view {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+#hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}

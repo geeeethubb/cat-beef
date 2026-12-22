@@ -1,0 +1,103 @@
+# Cat Beef / Marlin Deli — design and build contract
+
+This file turns GAME.md, AGENTS.md, the skills and the concept art into decisions the code can follow.
+GAME.md and `combat.mjs` stay authoritative for combat. Where this file interprets them, the interpretation is marked **Decision**.
+
+## 1. Target inspection (AGENTS.md step 1)
+
+**The one thing a player must notice in two seconds:** Cash's mouth. He chews invisible gum with a loud, wet "la-wu-la-wu", and the instant it stops, a paw is coming.
+
+| | Decision |
+|---|---|
+| Combat camera | Low side angle from art 04. The camera sits just above the hood, in front of the grille, looking slightly up. Mango is always on the left facing right, Cash always on the right facing left. Faces sit in the middle band of the screen, the hood and grille fill the lower third where the thumb prompts live. |
+| Intro and replays | Reverse and wide shots from art 02 (high establishing), 03/05 (over Cash's shoulder), 06 (low front KO), 07 (front of the car, sleeper). Never during active combat. |
+| Silhouettes | Mango: orange tabby, heavy shoulders, curled-up tail, a thick closed-loop gold Cuban chain. Cash: black tuxedo, white bib, muzzle and boots, notched left ear, tall bushy tail when arched. Both read as adult tomcats: broad cheeks, heavy brows, angular jaws. Forelegs at plausible length; reach comes from shoulders and chest. |
+| Palette | Low amber key, peach haze, cool grey concrete, warm dark asphalt, faded green awning, red-brown brick, rusty brown sedan, gold accents. HUD: Mango yellow `#ffc21a`, Cash cyan `#1ee6ff`, black slanted plates, white heavy italic type. |
+| Set | Dented rusty sedan facing the camera, parked at the left curb. Marlin Deli on the left with a worn green awning, fire escape, posters in the windows. The elevated train runs along the right side of the street and passes once. Chain-link fence and a cardboard box pile on the right. Spectator cats on the sidewalk and street. Steam from a manhole. |
+| Style | Stylized, faceted adult cats with painted textures, like an earlier-generation AAA console character: one continuous skinned mesh per cat, painted coat textures with baked AO, rim-lit. No visible primitive assemblies. |
+
+## 2. World conventions
+
+* Units are metres. +Y is up. The combat camera looks toward −Z.
+* The street runs along Z. The sedan's front faces +Z (the camera). Mango stands at −X on the hood, Cash at +X.
+* `src/render/layout.json` is the single source of truth for world positions. It is read by the TypeScript runtime **and** by the Blender scripts in `assets-src/`. Change positions there, not in code.
+
+## 3. Rules as implemented
+
+All timestamps are milliseconds on one monotonic timeline that **excludes pause**. The driver converts `PointerEvent.timeStamp`/`performance.now()` to this timeline. Outcomes never depend on frame count or frame rate: the controller processes each input at its own timestamp and closes windows by deadline.
+
+### Round
+* Tap to start. The round opens with a short `intro` (first round `introMs`, rematch `rematchIntroMs`). The 20 000 ms round clock starts at the first chew.
+* Nerve: Mango 4, Cash 4.
+* Exchange loop: `chew → tell → (dodge → counter → finisher?) → resolve → recover → chew …`
+* Every exchange is resolved by calling `exchange()` from `combat.mjs` with phase-relative times. The controller never re-implements a rule that `exchange()` decides.
+
+### 1. Chew and growl
+* Chew lasts `U[chewMinMs, chewMaxMs]` = 1200–1900 ms, drawn from the seeded RNG (integer ms).
+* A press that is held while the phase is `chew` is a growl. **Decision:** growl time is the overlap of the current continuous hold with this exchange's chew phase, so a hold that starts during `recover`/`intro` counts from chew start. A release or cancel discards partial growl.
+* When growl reaches `rules.charge` (400 ms) the charge banks immediately (`charged` event) and the gold ring completes. A charged player can skip further growls; growling again while charged is cosmetic.
+* A swipe is allowed while held.
+
+### 2. Tell and dodge
+* The tell starts at chew end. That instant is the visible tell start: the renderer stops the jaw, cuts the la-wu audio and starts the shoulder lift on that timestamp.
+* A swipe is recognized when the active pointer has moved ≥ `rules.swipe` (32 CSS px) in the dodge direction from where it went down (left, or right in left-handed mode). One swipe per gesture.
+* `dodge = swipe.t − tellStart`. Swipes before the tell are pre-swipes and are ignored mechanically (the renderer may show a small flinch).
+* Success is decided by `exchange()` with the swipe distance and dodge time.
+* **Decision (grace):** the tell window stays open for `graceMs` after 420 ms so that a swipe timestamped ≤ 420 ms but delivered a few milliseconds late still counts. A swipe inside the grace is evaluated with its true timestamp (so it fails). With no swipe, the exchange resolves as a hit at `tellStart + 420 + graceMs`.
+
+### 3. Counter
+* The counter window opens at the dodge timestamp. A tap is a **new press** (pointer down or key down) with `0 ≤ t − dodge ≤ 600`. The press and release of the gesture that produced the swipe are never taps.
+* The first tap is reported at its press time so the slap starts immediately. At most two distinct timestamps count (as `exchange()` does).
+* The counter ends at the second tap, or at `dodge + 600 + graceMs`.
+
+### 4. Finisher (and Gold Rush, locked)
+* Offered only when the player is charged and landed two counter taps. **Decision:** the 1200 ms finisher window opens at the second tap.
+* The finisher press is the first new press after the window opens (the second tap's own press and release do not count). `press = t − open`, `release = t − open`.
+* Success (via `exchange()`): press and release inside 1200 ms and the hold lasts 300–650 ms: two more points. A press that misses spends the charge. No press at all keeps the charge (as `exchange()` does).
+* Resolves at the release, or at `open + 1200 + graceMs`.
+* Gold Rush (`rush: true`, fish-market unlock, **off** in this encounter): one tap in the same window gives the barrage. The two are never stacked.
+
+### 5. End
+* After each resolution: zero nerve ends the round (KO). The round also ends when the clock runs out.
+* **Decision:** if the clock runs out during `chew`, `recover` or `intro` the round ends immediately. During `tell`, `counter` or `finisher` the exchange finishes first, so the player is never robbed mid-combo.
+* Higher nerve wins, equal nerve is a tie and triggers the car alarm. On a win Cash tumbles into the boxes.
+* **Decision (sleeper):** after a win the sleeper is revealed when `forceSleeper` is set by the driver (the first win of a session) or otherwise with probability `sleeperChance` from the seeded RNG. The win stands either way.
+* Tap to rematch: a press at least `resultLockMs` after the round ends emits `rematch`. Earlier presses are ignored so mashing a finisher does not skip the KO.
+
+### Input rules
+* Only one pointer is tracked; extra fingers are ignored until it lifts. Pointer capture is set on down.
+* `pointercancel`, lost capture, pause and blur cancel the active gesture: the hold and any finisher press in progress are discarded.
+* Keyboard: Space/Enter = press/release (key repeat ignored), ArrowLeft or A = swipe (ArrowRight or D in left-handed mode), P/Escape = pause, M = mute.
+* Pause on `visibilitychange` (hidden) and window `blur`. Resume requires a tap that is not passed to the game.
+
+## 4. Architecture
+
+```
+combat.mjs            pure exchange resolver (given, tested by tests/duel.test.mjs)
+src/tuning.ts         every tunable value; re-exports combat rules
+src/sim/              pure, deterministic, no DOM, no three.js — runs under `node --test`
+  types.ts            Input, GameEvent, RoundState contracts
+  rng.ts              seeded RNG
+  gestures.ts         pointer/keyboard → Input
+  round.ts            round controller (state machine)
+  bot.ts              deterministic scripted player for attract mode, captures and tests
+src/game/             browser driver: clock, DOM input, settings, director (events → actions), replay
+src/render/           three.js: stage, set loader, cat runtime (skeleton, morphs, IK, springs), camera shots, fx
+src/hud/              lightweight HTML HUD
+src/audio/            WebAudio synthesis, cue sheet
+assets-src/           Blender Python pipeline sources (cats, set), CC0 texture sources with provenance
+public/assets/        exported GLB/texture assets used at runtime
+tests/                node --test suites (combat + sim)
+e2e/                  Playwright phone playtests
+tools/                capture helpers (screenshots, frame sequences)
+```
+
+Data flow per frame: DOM events → `GestureRecognizer` → `Round.input()` (own timestamps) → `Round.advanceTo(now)` → `drain()` events → director schedules actor actions, camera, HUD and audio from event timestamps → renderer poses actors for sim time `now` → render.
+
+Presentation is a pure function of the event log and sim time wherever possible, so an instant replay is a re-simulation of the same seed and recorded inputs.
+
+## 5. Asset rules
+
+* Characters and set are authored by our own Blender Python scripts (`assets-src/`) or CC0 sources recorded in a provenance table. Concept art is reference only, never a texture or a flattened scene.
+* Audio is original WebAudio synthesis. No samples without a licence record.
+* Large raw recordings, renders and captures stay out of git (`captures/`, scratch folders).

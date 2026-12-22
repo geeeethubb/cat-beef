@@ -1,0 +1,30 @@
+{
+  "name": "cat-beef",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Cat Beef — Marlin Deli. A one-thumb portrait duel between two street cats.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:phone": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test",
+    "e2e": "playwright test",
+    "capture": "node tools/capture.mjs"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

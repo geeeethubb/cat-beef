@@ -12,3 +12,9 @@ test-results/
 *.key
 *.blend*
 coverage/
+
+# Review captures, renders and recordings stay out of git
+captures/
+*.webm
+*.mov
+assets-src/**/_build/
