@@ -22,6 +22,8 @@ interface Blend {
   start: number
   ms: number
   ease: Ease
+  /** Separate curve for the look-at (e.g. swing the aim onto the cats early in a long crane move). */
+  aimEase?: Ease
 }
 
 export class CameraRig {
@@ -67,8 +69,11 @@ export class CameraRig {
     this.pending.sort((a, b) => a.t - b.t)
   }
 
-  /** Move from the current framing to `name` over `ms`. Ends any follow (its aim is baked into the start). */
-  move(name: ShotName | Shot, t: number, ms: number, e: Ease = 'inOut'): void {
+  /**
+   * Move from the current framing to `name` over `ms`. Ends any follow (its aim is baked into the start). `aimEase`
+   * gives the look-at its own curve (default: the same as the position).
+   */
+  move(name: ShotName | Shot, t: number, ms: number, e: Ease = 'inOut', aimEase?: Ease): void {
     const to = typeof name === 'string' ? shot(name) : name
     this.pending.length = 0
     if (this.reducedMotion || ms <= 0) {
@@ -81,7 +86,7 @@ export class CameraRig {
       this.applyFollow(from, t)
       this.follow = null
     }
-    this.blend = { from, to, start: t, ms, ease: e }
+    this.blend = { from, to, start: t, ms, ease: e, aimEase }
   }
 
   /** Lean `s` (a sampled shot, modified in place) toward the active follow's point at show time `t`. */
@@ -112,10 +117,12 @@ export class CameraRig {
   private sample(t: number): Shot {
     const b = this.blend
     if (!b) return this.cur
-    const u = ease(b.ease, (t - b.start) / b.ms)
+    const x = (t - b.start) / b.ms
+    const u = ease(b.ease, x)
+    const ua = b.aimEase ? ease(b.aimEase, x) : u
     const s: Shot = {
       pos: b.from.pos.clone().lerp(b.to.pos, u),
-      target: b.from.target.clone().lerp(b.to.target, u),
+      target: b.from.target.clone().lerp(b.to.target, ua),
       fovDeg: b.from.fovDeg + (b.to.fovDeg - b.from.fovDeg) * u,
     }
     if (u >= 1) {
