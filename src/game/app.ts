@@ -187,9 +187,12 @@ export async function startApp(): Promise<void> {
   let replayInputs: Input[] = []
   const replayTime = (): number => replayOffset + (clock() - replayBase) * REPLAY_SPEED
 
+  const eventLog: Array<GameEvent & { mode: Mode }> = []
   function pump(): void {
     for (const e of round.drain()) {
       fresh.push(e)
+      eventLog.push({ ...e, mode })
+      if (eventLog.length > 400) eventLog.shift()
       director.handle(e)
       if (e.type === 'roundEnd') {
         endT = e.t
@@ -419,7 +422,31 @@ export async function startApp(): Promise<void> {
         stage.render()
       },
       state: () => round.state,
+      /** Recent game events (tests): each carries the app mode it happened in. */
+      events: () => eventLog.slice(),
+      /** Sim time now (pause-excluded). */
+      now: () => (manual ? manualNow : clock()),
+      mode: () => mode,
+      paused: () => paused(),
+      hudScreen: () => view.screen,
+      /** Screen-space (CSS px, frame-relative) head and paw positions of both fighters (clipping checks). */
+      faces: () => {
+        const r = canvas.getBoundingClientRect()
+        const proj = (v: THREE.Vector3) => {
+          const p = v.clone().project(stage.camera)
+          return { x: ((p.x + 1) / 2) * r.width, y: ((1 - p.y) / 2) * r.height, inFront: p.z < 1 }
+        }
+        return {
+          frame: { w: r.width, h: r.height },
+          mango: proj(cast.mango.rig.worldPos('head')),
+          cash: proj(cast.cash.rig.worldPos('head')),
+        }
+      },
       THREE,
+    },
+    render_game_to_text: () => {
+      const s = round.state
+      return JSON.stringify({ mode, screen: view.screen, phase: s.phase, nerve: s.nerve, charged: s.charged, taps: s.taps, timeLeftMs: Math.round(s.timeLeftMs), outcome: s.outcome })
     },
   })
 }
