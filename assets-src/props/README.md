@@ -73,7 +73,7 @@ camera through `tools/capture.mjs` (it overrides `layout.cameras.combat` in the 
    a little chalky. An art-directed sheen (`SHEEN_AT` (0, 0.50), `hood_sheen`) is a sharp lobe
    (exponent 40-200 by roughness) aimed to reflect into the combat camera between the fighters
    and the lip, like art/04 and art/07, carried only by the clear-coat islands. The lip's crest
-   and the crumple's ridges catch a thin, broken golden line. Rust sits on the lip, the hems, the
+   and the buckle's fold catch a thin, broken golden line. Rust sits on the lip, the hems, the
    impact notch and sparse blotches/flakes; scratches are a few dark grooves. It is baked for
    the combat camera. Measured display luminance (sRGB 0-255) of the combat view's hood:
    p5/p50/p95 about 33/57/155.
@@ -124,18 +124,21 @@ with `t = (z - rearZ) / (frontZ - rearZ)` (the -11.3 mm offset puts the fighters
 at y 0.985; `sedan_geo.hood_smooth`), rolled down tightly at the lip (`ROLL_A` 0.085, `ROLL_B`
 0.042), plus:
 
-- the front-end crumple (`sedan_geo.CRUMPLE_PTS`, art/04 and art/07): a hand-placed TIN
-  (piecewise-planar height field, Delaunay of 26 points, depths x1.3) over x -0.36..0.47,
-  z 0.78..1.22. Something hit the lip right of centre (x 0.06): the lip is notched down ~31 mm,
-  a valley runs back from the notch and kinks a transverse buckle ridge (+13 mm), and the facets
-  between are flat with crisp creases (`CREASE_EDGES`, 2-21 deg), so the low sun rakes them into
-  hard light/dark planes like the faceted cats. The outer ring is at depth 0: no crater rim.
-  It replaces the round dent of `layout.car.dent` (centre (0.05, 0.6), radius 0.28), whose rim
-  sat under the fighters' marks; nothing in `src/` reads `car.dent`.
+- the front-end buckle (`sedan_geo.CRUMPLE_PTS`, art/04 and art/07): laid out as a hand-placed
+  TIN (Delaunay of 26 points, depths x0.65) over x -0.36..0.47, z 0.78..1.22, then smoothed with
+  a 22 mm Gaussian (`CRUMPLE_BLUR`) into a shallow sheet-metal buckle. Something hit the lip
+  right of centre (x 0.06): the lip is notched down ~14 mm and a soft valley (`VALLEY_PTS`) runs
+  back from the notch to a transverse fold. The fold (`RIDGE_PTS`) is the one crisp crease, a
+  1.2 mm tent 24 mm wide on the smoothed sheet, so the low sun draws a single highlight line
+  across it. Relief -15 / +5 mm with slopes up to 13 deg; the cycle 2 faceted TIN (x1.3, -34 /
+  +13 mm, 17 deg, 2-21 deg creases) read as a black pyramid pit. The outer ring is at depth 0:
+  no crater rim. It replaces the round dent of `layout.car.dent` (centre (0.05, 0.6), radius
+  0.28), whose rim sat under the fighters' marks; nothing in `src/` reads `car.dent`.
 - a gentle oil-can sag of 7.5 mm (sigma 0.095 m) where the sleeper curls (`SAG`, at (0.10, 0.43)).
 
 Measured by ray casts on the exported, decimated hood: 0.9850 under mango, 0.9848 under cash,
-0.9776 under the sleeper; notch at the lip 0.9166.
+0.9776 under the sleeper; notch at the lip 0.9335 at (0.06, 1.22) (0.9148 before the cycle 3
+buckle).
 The fender tops and the fascia corners follow the hood's roll (`roll_y`, `fender_top_y`) and the
 header cap is clamped under them (`_header_cover`), so the front corners turn down with the hood.
 
@@ -214,7 +217,7 @@ deli.
 - The sleeper camera is framed tighter than art/07; the headlights sit just below its frame.
 - `layout.car.dent` no longer describes the hood: the crumple's extent is
   `sedan_geo.CRUMPLE_BOX` (x -0.36..0.47, z 0.78..1.22, deepest at (0.06, 1.22)). Suggested
-  layout value if anything should read it: `{"center": [0.06, 1.0], "radius": 0.25, "depth": 0.031}`.
+  layout value if anything should read it: `{"center": [0.06, 1.0], "radius": 0.25, "depth": 0.015}`.
 - `director.setHeadlights(0)` sets emissiveIntensity 0 at rest; the lens still shows through its
   lit base colour, but restoring the GLB's `cb_emissiveIntensity` (0.6) at rest matches the lab.
 - The koBoxes camera is ~1.7 m from box_1; anything closer magnifies the 1024 atlas.

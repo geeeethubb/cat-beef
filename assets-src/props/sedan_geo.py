@@ -62,12 +62,13 @@ DINGS = [  # (x, z, radius, depth) small hail/elbow dings, away from the fighter
 ]
 
 # ----------------------------------------------------------------------------- the crumple
-# Art-directed front-end crumple (art/04, art/07): something hit the hood's front lip right of
-# centre, notched the lip down and buckled the sheet behind it into flat facets with sharp
-# creases (a ridge across the hood, kinked where a valley runs back from the notch). It is a
-# hand-placed TIN (piecewise-planar height field): every triangle edge between two facets is
-# a crisp crease, every facet is flat, so the low sun rakes it into hard light/dark planes like
-# the faceted cats. Outer ring at depth 0 with gentle slopes, so there is no crater rim.
+# Art-directed front-end buckle (art/04, art/07): something hit the hood's front lip right of
+# centre, notched the lip down and buckled the sheet behind it (a ridge across the hood, kinked
+# where a valley runs back from the notch). The shape is laid out as a hand-placed TIN, then
+# smoothed (Gaussian, CRUMPLE_BLUR) into a shallow sheet-metal buckle: the TIN's flat facets and
+# star of creases read as a black pyramid pit under the low sun (art review, cycle 2). One crease
+# stays crisp: the transverse fold (RIDGE_PTS, a small tent on top of the smoothed sheet), which
+# catches the single highlight line. Outer ring at depth 0 with gentle slopes: no crater rim.
 #
 # This replaces the round dent of layout.car.dent (centre (0.05, 0.6), radius 0.28), whose rim
 # sat under the fighters' marks; the runtime does not read car.dent (checked src/ and the other
@@ -88,7 +89,14 @@ CRUMPLE_PTS = [  # (x, z, depth mm; negative = pushed down, positive = buckled u
     (-0.17, 1.14, -4.0), (0.23, 1.14, -7.0), (-0.14, 0.92, 1.0), (0.17, 0.92, 1.5),
 ]
 CRUMPLE_BOX = (-0.36, 0.47, 0.78, 1.22)      # x0, x1, z0, z1 (dense hood sampling)
-CRUMPLE_GAIN = 1.3                           # depth scale applied to CRUMPLE_PTS
+CRUMPLE_GAIN = 0.65                          # depth scale applied to CRUMPLE_PTS (half of cycle 2's 1.3)
+CRUMPLE_BLUR = 0.022                         # Gaussian sigma (m) that smooths the TIN into a buckle
+# the one crisp crease: the transverse fold, as a polyline (x, z) and a tent on the smoothed sheet
+RIDGE_PTS = [(-0.24, 1.035), (-0.11, 1.02), (0.035, 0.988), (0.15, 1.035), (0.30, 1.05)]
+RIDGE_H = 0.0012                             # tent height (m) at the middle of the fold
+RIDGE_W = 0.012                              # tent half width (m)
+# the valley running back from the notch: soft (no crease), but it holds grime in the paint
+VALLEY_PTS = [(NOTCH_X, 1.22), (0.05, 1.125), (0.00, 0.885)]
 
 # Gentle oil-can sag where the sleeper curls (layout.sleeper at (0.1, 0.42), y 0.975): the
 # smooth hood is 0.985 there, so the sheet is dished a few mm (no rim, ~0.3 mm at the fighters).
@@ -143,58 +151,94 @@ _CV = np.array([(x, z, d * 1e-3 * CRUMPLE_GAIN) for x, z, d in CRUMPLE_PTS], np.
 _CT = _delaunay(_CV[:, :2])
 
 
-def crumple_disp(x, z):
-    """Piecewise-planar crumple displacement (metres) at hood points (x, z); 0 outside."""
-    x, z = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(z, np.float64))
-    out = np.zeros(x.shape)
-    x0, x1, z0, z1 = CRUMPLE_BOX
-    box = (x > x0 - 0.02) & (x < x1 + 0.02) & (z > z0 - 0.02) & (z < z1 + 0.25)
-    if not box.any():
-        return out
-    xb, zb = x[box], np.minimum(z[box], CRUMPLE_BOX[3])
-    ob = np.zeros(xb.shape)
+def _tin_disp(x, z):
+    """Piecewise-planar TIN displacement (metres) at hood points (x, z), z clamped to the lip;
+    0 outside the TIN."""
+    ob = np.zeros(x.shape)
     for (i, j, k) in _CT:
         (xa, za, da), (xc, zc, dc), (xe, ze, de) = _CV[i], _CV[j], _CV[k]
         den = (zc - ze) * (xa - xe) + (xe - xc) * (za - ze)
-        l0 = ((zc - ze) * (xb - xe) + (xe - xc) * (zb - ze)) / den
-        l1 = ((ze - za) * (xb - xe) + (xa - xe) * (zb - ze)) / den
+        l0 = ((zc - ze) * (x - xe) + (xe - xc) * (z - ze)) / den
+        l1 = ((ze - za) * (x - xe) + (xa - xe) * (z - ze)) / den
         l2 = 1.0 - l0 - l1
         ins = (l0 >= -1e-9) & (l1 >= -1e-9) & (l2 >= -1e-9)
         ob = np.where(ins, l0 * da + l1 * dc + l2 * de, ob)
-    out[box] = ob
+    return ob
+
+
+def _polyline_dist(x, z, pts):
+    """Distance from (x, z) to a polyline, and the arc-length parameter (0..1) of the nearest point."""
+    best = np.full(x.shape, np.inf)
+    s_best = np.zeros(x.shape)
+    seg = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:])]
+    tot, acc = sum(seg), 0.0
+    for (a, b), L in zip(zip(pts[:-1], pts[1:]), seg):
+        ex, ez = b[0] - a[0], b[1] - a[1]
+        t = np.clip(((x - a[0]) * ex + (z - a[1]) * ez) / (L * L), 0, 1)
+        d = np.hypot(x - (a[0] + t * ex), z - (a[1] + t * ez))
+        better = d < best
+        best = np.where(better, d, best)
+        s_best = np.where(better, (acc + t * L) / tot, s_best)
+        acc += L
+    return best, s_best
+
+
+# the TIN sampled on a 2.5 mm grid around the box and Gaussian-blurred once (edge-replicated: the
+# TIN is constant in z past the lip and 0 at the other borders), then read back bilinearly
+_GH = 0.0025
+_GX = np.arange(CRUMPLE_BOX[0] - 0.09, CRUMPLE_BOX[1] + 0.09 + 1e-9, _GH)
+_GZ = np.arange(CRUMPLE_BOX[2] - 0.09, CRUMPLE_BOX[3] + 0.09 + 1e-9, _GH)
+
+
+def _blurred_tin():
+    X, Z = np.meshgrid(_GX, np.minimum(_GZ, CRUMPLE_BOX[3]))
+    D = _tin_disp(X, Z)
+    s = CRUMPLE_BLUR / _GH
+    r = int(math.ceil(3.0 * s))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / s) ** 2)
+    k /= k.sum()
+    Dp = np.pad(D, r, mode='edge')
+    Dp = np.stack([np.convolve(row, k, mode='valid') for row in Dp])            # along x
+    Dp = np.stack([np.convolve(col, k, mode='valid') for col in Dp.T]).T        # along z
+    return Dp
+
+
+_BLUR = _blurred_tin()
+
+
+def _grid_sample(G, x, z):
+    fx = np.clip((x - _GX[0]) / _GH, 0, len(_GX) - 1.001)
+    fz = np.clip((z - _GZ[0]) / _GH, 0, len(_GZ) - 1.001)
+    i, j = np.floor(fz).astype(int), np.floor(fx).astype(int)
+    tz, tx = fz - i, fx - j
+    return ((G[i, j] * (1 - tx) + G[i, j + 1] * tx) * (1 - tz)
+            + (G[i + 1, j] * (1 - tx) + G[i + 1, j + 1] * tx) * tz)
+
+
+def _ridge_tent(x, z):
+    """The fold's crease: a tent of RIDGE_H over RIDGE_W, smooth at its feet ((1 - u)^2), dying out
+    at both ends of RIDGE_PTS."""
+    d, s = _polyline_dist(x, z, RIDGE_PTS)
+    ends = np.sqrt(np.sin(math.pi * np.clip(s, 0, 1)))
+    u = np.clip(d / RIDGE_W, 0, 1)
+    return RIDGE_H * ends * (1 - u) ** 2
+
+
+def crumple_disp(x, z):
+    """Buckle displacement (metres) at hood points (x, z): the smoothed TIN plus the fold's crease;
+    0 outside the sampled box."""
+    x, z = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(z, np.float64))
+    out = np.zeros(x.shape)
+    box = (x > _GX[0]) & (x < _GX[-1]) & (z > _GZ[0]) & (z < CRUMPLE_BOX[3] + 0.25)
+    if not box.any():
+        return out
+    xb, zb = x[box], np.minimum(z[box], CRUMPLE_BOX[3])
+    out[box] = _grid_sample(_BLUR, xb, zb) + _ridge_tent(xb, zb)
     return out
 
 
-def _crease_edges(min_deg=2.0):
-    """Interior TIN edges whose facets meet at more than min_deg: [(p0, p1, angle_deg, sign)],
-    sign +1 = ridge (convex), -1 = valley."""
-    def nrm(t):
-        a, b, c = (np.array([_CV[i][0], _CV[i][2], _CV[i][1]]) for i in t)
-        n = np.cross(c - a, b - a)
-        return n / np.linalg.norm(n)
-    owner = {}
-    for t in _CT:
-        for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
-            owner.setdefault(tuple(sorted(e)), []).append(t)
-    out = []
-    for (i, j), ts in owner.items():
-        if len(ts) != 2:
-            continue
-        n0, n1 = nrm(ts[0]), nrm(ts[1])
-        ang = math.degrees(math.acos(float(np.clip(n0 @ n1, -1, 1))))
-        if ang < min_deg:
-            continue
-        # convex if the far vertex of the second facet lies below the first facet's plane
-        k = [v for v in ts[1] if v not in (i, j)][0]
-        a = np.array([_CV[i][0], _CV[i][2], _CV[i][1]])
-        q = np.array([_CV[k][0], _CV[k][2], _CV[k][1]])
-        n0u = n0 if n0[1] > 0 else -n0
-        sign = 1 if (q - a) @ n0u < 0 else -1
-        out.append(((_CV[i][0], _CV[i][1]), (_CV[j][0], _CV[j][1]), ang, sign))
-    return out
-
-
-CREASE_EDGES = _crease_edges()
+# crease lines for the paint: (polyline, sign (+1 ridge, -1 valley), weight)
+CREASE_LINES = [(RIDGE_PTS, 1, 1.0), (VALLEY_PTS, -1, 0.6)]
 
 
 def sag_disp(x, z):
@@ -215,21 +259,17 @@ def dent_disp(x, z, detail=True):
 
 
 def dent_crease(x, z, width=0.006, sign=None):
-    """0..1 mask of the crumple's crease lines for cracked paint / rust, weighted by fold angle.
-    width = half width (m) of the line; sign +1 = ridges only, -1 = valleys only."""
+    """0..1 mask of the buckle's crease lines for cracked paint / rust: the fold (sign +1, the one
+    crisp crease) and the soft valley back from the notch (sign -1).
+    width = half width (m) of the line; sign +1 = the ridge only, -1 = the valley only."""
     x, z = np.broadcast_arrays(np.asarray(x, np.float64), np.asarray(z, np.float64))
     m = np.zeros(x.shape)
-    for (a, b, ang, sgn) in CREASE_EDGES:
+    for pts, sgn, w in CREASE_LINES:
         if sign is not None and sgn != sign:
             continue
-        ax, az = a
-        bx, bz = b
-        ex, ez = bx - ax, bz - az
-        L2 = ex * ex + ez * ez
-        t = np.clip(((x - ax) * ex + (z - az) * ez) / L2, 0, 1)
-        d = np.hypot(x - (ax + t * ex), z - (az + t * ez))
-        w = min(1.0, ang / 9.0)
-        m = np.maximum(m, np.clip(1.0 - d / width, 0, 1) * w)
+        d, s = _polyline_dist(x, z, pts)
+        ends = np.sqrt(np.sin(math.pi * np.clip(s, 0, 1))) if sgn > 0 else 1.0
+        m = np.maximum(m, np.clip(1.0 - d / width, 0, 1) * w * ends)
     return m
 
 
@@ -239,7 +279,7 @@ def lip_disp(x):
     x = np.asarray(x, np.float64)
     d = 0.0010 * np.sin(x * 17.0 + 0.7) + 0.0006 * np.sin(x * 43.0 + 2.1)
     # the notch: a V pushed down and back at the impact x
-    d += -0.012 * np.maximum(0.0, 1.0 - np.abs(x - NOTCH_X) / 0.11)
+    d += -0.006 * np.maximum(0.0, 1.0 - np.abs(x - NOTCH_X) / 0.11)
     # right corner bent up a little
     d += 0.0015 * np.clip((x - 0.55) / 0.25, 0, 1) ** 2
     return d
@@ -406,7 +446,7 @@ def hood_shadow_part():
     zc = np.minimum(Z, HD['frontZ'])
     Y = hood_smooth(X, zc) + dent_disp(X, zc, detail=False) + 0.006
     # linear interpolation cuts across the crumple's ridges: keep clear of the crests
-    Y += 0.002 * (crumple_disp(X, zc) != 0)
+    Y += 0.002 * (np.abs(crumple_disp(X, zc)) > 1e-4)
     # follow the start of the roll-off
     over = np.clip(Z - HD['frontZ'], 0, None)
     Y -= (over / ROLL_A) ** 2 * ROLL_B * 0.5
