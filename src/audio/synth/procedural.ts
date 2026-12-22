@@ -1,7 +1,38 @@
 // Procedurally computed transients: gum smacks, slaps, chain ticks, wheel clacks, box crashes.
 // These need sample-exact micro-structure (single-sample crackles, ringing partials), so they are
 // computed in JS from seeded generators into small AudioBuffers, cached per context. No recordings.
-import { hash32, memo, mulberry32, type Rng } from '../dsp.ts'
+// The long ones (chain jingle, box crash) are generators that yield between partials, so the warm-up
+// (on the title screen, then after the first tap) builds them a slice at a time instead of freezing
+// the fight intro for ~0.1 s (desktop; several times that on a phone). A cue that needs one first
+// builds it whole, identically.
+import { hash32, memo, memoHas, mulberry32, type Rng } from '../dsp.ts'
+
+/** A buffer built in slices: each `next()` is one partial or grain, well under a millisecond. */
+type Build = Generator<void, AudioBuffer, void>
+
+/** Run sliced work to the end in one go (a cue needs the buffer now). */
+function drain<T>(g: Generator<void, T, void>): T {
+  for (;;) {
+    const r = g.next()
+    if (r.done) return r.value
+  }
+}
+
+/** One warm-up call: true once its buffer is cached, false while it has slices left. */
+export type WarmTask = () => boolean
+
+/** A warm task that advances `make()` one slice per call and caches the finished buffer under `key`. */
+function sliced(ctx: BaseAudioContext, key: string, make: () => Build): WarmTask {
+  let b: Build | null = null
+  return () => {
+    if (memoHas(ctx, key)) return true
+    b ??= make()
+    const r = b.next()
+    if (!r.done) return false
+    memo(ctx, key, () => r.value)
+    return true
+  }
+}
 
 interface Filt {
   type: 'bp' | 'lp' | 'hp'
@@ -67,13 +98,20 @@ class Pcm {
     const { sr, x } = this
     const n0 = Math.floor(t0 * sr)
     const n = Math.min(x.length - n0, Math.ceil(tau * 7 * sr))
+    // exp(-t / glide) and exp(-t / tau) as running products: the hot loop of every long buffer, about
+    // 2.5x faster than two Math.exp per sample (of every cached buffer, three samples moved, by < 4e-12)
+    const dGlide = Math.exp(-1 / (glide * sr))
+    const dEnv = Math.exp(-1 / (tau * sr))
+    const w = (2 * Math.PI) / sr
     let ph = 0
+    let g = 1
+    let e = 1
     for (let i = 0; i < n; i++) {
       const t = i / sr
-      const f = f1 + (f0 - f1) * Math.exp(-t / glide)
-      ph += (2 * Math.PI * f) / sr
-      const env = (t < attack ? t / attack : 1) * Math.exp(-t / tau)
-      x[n0 + i] = x[n0 + i]! + amp * env * Math.sin(ph)
+      ph += w * (f1 + (f0 - f1) * g)
+      x[n0 + i] = x[n0 + i]! + amp * (t < attack ? t / attack : 1) * e * Math.sin(ph)
+      g *= dGlide
+      e *= dEnv
     }
     return this
   }
@@ -217,8 +255,8 @@ export function struckBuffer(ctx: BaseAudioContext, variant: number): AudioBuffe
   })
 }
 
-/** One metallic tick of a heavy gold link. */
-function tick(p: Pcm, t: number, amp: number, rng: Rng, bright: number, decay: number): void {
+/** One metallic tick of a heavy gold link (yields after each partial). */
+function* tick(p: Pcm, t: number, amp: number, rng: Rng, bright: number, decay: number): Generator<void, void, void> {
   p.burst(t, 0.0001, 0.00012, 0.4 * amp, rng, { type: 'hp', f: 3000, q: 0.7 })
   const fs = [2280, 3530, 5260, 7350]
   const taus = [0.038, 0.026, 0.016, 0.009]
@@ -226,6 +264,7 @@ function tick(p: Pcm, t: number, amp: number, rng: Rng, bright: number, decay: n
   for (let k = 0; k < fs.length; k++) {
     const f = fs[k]! * bright * jit(rng, 0.04)
     p.ring(t, f, f, 1, taus[k]! * decay, as[k]! * amp, 0.0001)
+    yield
   }
 }
 
@@ -239,7 +278,7 @@ export function collarBuffer(ctx: BaseAudioContext, variant: number): AudioBuffe
     const amps = [1, 0.62, 0.36]
     let t = 0
     for (let k = 0; k < n; k++) {
-      tick(p, t, amps[k]! * (0.85 + 0.3 * rng()), rng, jit(rng, 0.05), 1)
+      drain(tick(p, t, amps[k]! * (0.85 + 0.3 * rng()), rng, jit(rng, 0.05), 1))
       t += 0.02 + rng() * 0.018
     }
     return p.normalize(0.9).fadeOut(0.01).toBuffer(ctx)
@@ -249,16 +288,18 @@ export function collarBuffer(ctx: BaseAudioContext, variant: number): AudioBuffe
 /** A burst of chain jingle (the gold chain shaking when the charge banks). */
 export function jingleBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer {
   const v = variant % 3
-  return memo(ctx, `jingle:${v}`, () => {
-    const rng = mulberry32(hash32('jingle', v))
-    const p = new Pcm(ctx.sampleRate, 0.42)
-    const n = 9 + Math.floor(rng() * 3)
-    for (let k = 0; k < n; k++) {
-      const t = Math.pow(k / n, 1.25) * 0.26 + rng() * 0.012
-      tick(p, t, (0.55 + 0.45 * rng()) * (1 - 0.5 * (k / n)), rng, 1.12 * jit(rng, 0.1), 0.8)
-    }
-    return p.normalize(0.9).fadeOut(0.02).toBuffer(ctx)
-  })
+  return memo(ctx, `jingle:${v}`, () => drain(jingleBuild(ctx, v)))
+}
+
+function* jingleBuild(ctx: BaseAudioContext, v: number): Build {
+  const rng = mulberry32(hash32('jingle', v))
+  const p = new Pcm(ctx.sampleRate, 0.42)
+  const n = 9 + Math.floor(rng() * 3)
+  for (let k = 0; k < n; k++) {
+    const t = Math.pow(k / n, 1.25) * 0.26 + rng() * 0.012
+    yield* tick(p, t, (0.55 + 0.45 * rng()) * (1 - 0.5 * (k / n)), rng, 1.12 * jit(rng, 0.1), 0.8)
+  }
+  return p.normalize(0.9).fadeOut(0.02).toBuffer(ctx)
 }
 
 /** Rail-joint clack of one wheel set on the elevated track. */
@@ -279,8 +320,8 @@ export function clackBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer
   })
 }
 
-/** Tin can hit (used inside the box crash). */
-function clank(p: Pcm, t: number, amp: number, rng: Rng, decay = 1): void {
+/** Tin can hit (used inside the box crash; yields after each partial). */
+function* clank(p: Pcm, t: number, amp: number, rng: Rng, decay = 1): Generator<void, void, void> {
   p.burst(t, 0.0001, 0.0003, 0.35 * amp, rng, { type: 'hp', f: 2500, q: 0.7 })
   const fs = [1180, 1960, 3150, 4380, 5900]
   const taus = [0.08, 0.055, 0.04, 0.028, 0.018]
@@ -289,46 +330,53 @@ function clank(p: Pcm, t: number, amp: number, rng: Rng, decay = 1): void {
   for (let k = 0; k < fs.length; k++) {
     const f = fs[k]! * k0 * jit(rng, 0.02)
     p.ring(t, f, f, 1, taus[k]! * decay, as[k]! * amp, 0.0001)
+    yield
   }
 }
 
 /** Cash tumbling into the cardboard pile: impact, crumple, box thuds, a tin can bouncing away. */
 export function boxCrashBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer {
   const v = variant % 2
-  return memo(ctx, `box:${v}`, () => {
-    const rng = mulberry32(hash32('boxcrash', v))
-    const sr = ctx.sampleRate
-    const p = new Pcm(sr, 2)
-    // Body hitting cardboard.
-    p.burst(0, 0.002, 0.04, 0.7, rng, { type: 'lp', f: 700, q: 0.9 })
-    const boom = new Pcm(sr, 0.6).ring(0, 95, 52, 0.06, 0.09, 1).saturate(2)
-    p.mix(boom.x, 0, 0.85)
-    p.ring(0.002, 190, 170, 0.05, 0.05, 0.35)
-    p.ring(0.002, 420, 400, 0.05, 0.03, 0.25)
-    // Crumple: grains of filtered noise, dense at first.
-    for (let t = 0.005; t < 0.95; ) {
-      const density = 150 * Math.exp(-t / 0.3) + 12
-      t += -Math.log(1 - rng() * 0.999) / density
-      const a = (0.15 + 0.45 * rng()) * Math.exp(-t / 0.45)
-      p.burst(t, 0.0005, 0.002 + rng() * 0.008, a, rng, { type: 'bp', f: 500 + rng() * 2600, q: 1.5 + rng() * 2.5 })
-    }
-    // Boxes landing.
-    for (const [tt, a] of [[0.17, 0.7], [0.36, 0.5], [0.53, 0.42], [0.84, 0.3]] as const) {
-      p.burst(tt, 0.002, 0.03, a * 0.7, rng, { type: 'lp', f: 450, q: 0.8 })
-      p.ring(tt, 140 * jit(rng, 0.1), 75, 0.04, 0.05, a)
-      p.ring(tt, 260 * jit(rng, 0.1), 230, 0.04, 0.03, a * 0.4)
-    }
-    // A tin can: first hit, bounces with shrinking gaps, then a rolling rattle.
-    let tc = 0.27, a = 0.65, gap = 0.2
-    for (let k = 0; k < 9; k++) {
-      clank(p, tc, a, rng)
-      tc += gap
-      gap *= 0.74
-      a *= 0.72
-    }
-    for (let t = tc; t < 1.85; t += 0.02 + rng() * 0.03) clank(p, t, 0.09 * (1 - (t - tc) / (1.9 - tc)), rng, 0.4)
-    return p.normalize(0.9).fadeOut(0.05).toBuffer(ctx)
-  })
+  return memo(ctx, `box:${v}`, () => drain(boxCrashBuild(ctx, v)))
+}
+
+function* boxCrashBuild(ctx: BaseAudioContext, v: number): Build {
+  const rng = mulberry32(hash32('boxcrash', v))
+  const sr = ctx.sampleRate
+  const p = new Pcm(sr, 2)
+  // Body hitting cardboard.
+  p.burst(0, 0.002, 0.04, 0.7, rng, { type: 'lp', f: 700, q: 0.9 })
+  const boom = new Pcm(sr, 0.6).ring(0, 95, 52, 0.06, 0.09, 1).saturate(2)
+  p.mix(boom.x, 0, 0.85)
+  yield
+  p.ring(0.002, 190, 170, 0.05, 0.05, 0.35)
+  p.ring(0.002, 420, 400, 0.05, 0.03, 0.25)
+  yield
+  // Crumple: grains of filtered noise, dense at first.
+  for (let t = 0.005; t < 0.95; ) {
+    const density = 150 * Math.exp(-t / 0.3) + 12
+    t += -Math.log(1 - rng() * 0.999) / density
+    const a = (0.15 + 0.45 * rng()) * Math.exp(-t / 0.45)
+    p.burst(t, 0.0005, 0.002 + rng() * 0.008, a, rng, { type: 'bp', f: 500 + rng() * 2600, q: 1.5 + rng() * 2.5 })
+    yield
+  }
+  // Boxes landing.
+  for (const [tt, a] of [[0.17, 0.7], [0.36, 0.5], [0.53, 0.42], [0.84, 0.3]] as const) {
+    p.burst(tt, 0.002, 0.03, a * 0.7, rng, { type: 'lp', f: 450, q: 0.8 })
+    p.ring(tt, 140 * jit(rng, 0.1), 75, 0.04, 0.05, a)
+    p.ring(tt, 260 * jit(rng, 0.1), 230, 0.04, 0.03, a * 0.4)
+    yield
+  }
+  // A tin can: first hit, bounces with shrinking gaps, then a rolling rattle.
+  let tc = 0.27, a = 0.65, gap = 0.2
+  for (let k = 0; k < 9; k++) {
+    yield* clank(p, tc, a, rng)
+    tc += gap
+    gap *= 0.74
+    a *= 0.72
+  }
+  for (let t = tc; t < 1.85; t += 0.02 + rng() * 0.03) yield* clank(p, t, 0.09 * (1 - (t - tc) / (1.9 - tc)), rng, 0.4)
+  return p.normalize(0.9).fadeOut(0.05).toBuffer(ctx)
 }
 
 /** The crack layer of the finisher slap. */
@@ -342,20 +390,26 @@ export function crackBuffer(ctx: BaseAudioContext): AudioBuffer {
   })
 }
 
-/** Build every cached transient for this context (call off the critical path). Returns task list. */
-export function warmTasks(ctx: BaseAudioContext): Array<() => void> {
-  const tasks: Array<() => void> = []
+/**
+ * Build every cached transient for this context, off the critical path: call each task until it
+ * returns true, a few per turn. Each call is one short slice (a short buffer whole, or one partial of
+ * a long one), so a turn can stop on a time budget. Order follows first use in a fight: the chew's
+ * smacks, the chain jingle when the growl banks, then the exchange, the finisher crack, the train's
+ * clacks and last the KO's box crash.
+ */
+export function warmTasks(ctx: BaseAudioContext): WarmTask[] {
+  const once = (build: () => unknown): WarmTask => () => (build(), true)
+  const tasks: WarmTask[] = []
   for (let v = 0; v < SMACK_VARIANTS; v++) {
-    tasks.push(() => smackBuffer(ctx, 'tk', v))
-    tasks.push(() => smackBuffer(ctx, 'pop', v))
+    tasks.push(once(() => smackBuffer(ctx, 'tk', v)))
+    tasks.push(once(() => smackBuffer(ctx, 'pop', v)))
   }
-  for (let v = 0; v < 4; v++) tasks.push(() => slapBuffer(ctx, v))
-  for (let v = 0; v < 3; v++) tasks.push(() => struckBuffer(ctx, v))
-  for (let v = 0; v < 6; v++) tasks.push(() => collarBuffer(ctx, v))
-  for (let v = 0; v < 3; v++) tasks.push(() => jingleBuffer(ctx, v))
-  for (let v = 0; v < 4; v++) tasks.push(() => clackBuffer(ctx, v))
-  tasks.push(() => crackBuffer(ctx))
-  tasks.push(() => boxCrashBuffer(ctx, 0))
-  tasks.push(() => boxCrashBuffer(ctx, 1))
+  for (let v = 0; v < 3; v++) tasks.push(sliced(ctx, `jingle:${v}`, () => jingleBuild(ctx, v)))
+  for (let v = 0; v < 4; v++) tasks.push(once(() => slapBuffer(ctx, v)))
+  for (let v = 0; v < 3; v++) tasks.push(once(() => struckBuffer(ctx, v)))
+  for (let v = 0; v < 6; v++) tasks.push(once(() => collarBuffer(ctx, v)))
+  tasks.push(once(() => crackBuffer(ctx)))
+  for (let v = 0; v < 4; v++) tasks.push(once(() => clackBuffer(ctx, v)))
+  for (let v = 0; v < 2; v++) tasks.push(sliced(ctx, `box:${v}`, () => boxCrashBuild(ctx, v)))
   return tasks
 }

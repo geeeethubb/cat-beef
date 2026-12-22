@@ -104,6 +104,32 @@ export function memo<T>(ctx: BaseAudioContext, key: string, make: () => T): T {
   return v
 }
 
+/** Whether `memo` already holds `key` for this context. */
+export function memoHas(ctx: BaseAudioContext, key: string): boolean {
+  return caches.get(ctx)?.has(key) ?? false
+}
+
+/**
+ * Give `to` every entry `from` has cached and `to` lacks; returns how many. Only for context-free
+ * values such as AudioBuffers (any context can play them), never nodes or PeriodicWaves.
+ */
+export function memoAdopt(from: BaseAudioContext, to: BaseAudioContext): number {
+  const src = caches.get(from)
+  if (!src) return 0
+  let m = caches.get(to)
+  if (!m) {
+    m = new Map()
+    caches.set(to, m)
+  }
+  let n = 0
+  for (const [k, v] of src) {
+    if (m.has(k)) continue
+    m.set(k, v)
+    n++
+  }
+  return n
+}
+
 export type NoiseKind = 'white' | 'pink' | 'brown'
 
 /** 4 s of seeded noise per context and colour (mono). Loop it with a random start offset. */

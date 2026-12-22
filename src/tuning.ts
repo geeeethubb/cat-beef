@@ -164,4 +164,16 @@ export const render = {
 export const audio = {
   master: 0.9,
   music: 0.0,
+  /** Rate the title screen pre-builds the procedural buffers at (phones run 48 kHz); another live rate builds its own. */
+  prewarmRate: 48000,
+  /**
+   * Main-thread share of the buffer warm-up: a turn works for `k` x the time since the last turn
+   * (`k / (1 + k)` of the thread), at most `capMs`. `intro` runs from the first tap through the round
+   * intro, before the first chew; `idle` is the title and the rest of the fight.
+   */
+  warm: {
+    introMs: round.introMs,
+    intro: { k: 1, capMs: 50 },
+    idle: { k: 0.3, capMs: 20 },
+  },
 } as const

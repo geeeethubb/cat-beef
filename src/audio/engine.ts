@@ -6,9 +6,9 @@
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
 import { CUES, lateAllowanceMs, type CueDef, type CueName, type CueParamMap } from './cues.ts'
-import { Graph, dbToGain, hash32, mulberry32 } from './dsp.ts'
+import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { createMix, type Mix } from './mix.ts'
-import { warmTasks } from './synth/procedural.ts'
+import { warmTasks, type WarmTask } from './synth/procedural.ts'
 import type { CommonParams, SynthOut } from './synth/types.ts'
 
 export interface VoiceHandle {
@@ -37,11 +37,21 @@ export interface AudioInfo {
   sampleRate: number
   baseLatencyMs: number
   outputLatencyMs: number
+  /** Procedural buffers the warm-up (title prewarm, then post-unlock) has still to build; 0 once done. */
+  warmLeft: number
+  /** Buffers the live context took over from the title prewarm at unlock. */
+  prewarmed: number
 }
 
 export interface AudioEngine {
   /** Call inside a user gesture: creates (webkit fallback) or resumes the AudioContext. Safe to repeat. */
   unlock(): void
+  /**
+   * Call once on the title screen: builds the procedural buffers in short slices before any tap, on an
+   * offline context at `tuning.audio.prewarmRate`. Unlock adopts them when the live rate matches, so the
+   * fight builds nothing. No AudioContext is created and nothing sounds.
+   */
+  prewarm(): void
   readonly muted: boolean
   /** Persisted in localStorage 'catbeef.muted'; ramps the master mute gain. */
   setMuted(muted: boolean): void
@@ -100,7 +110,12 @@ interface Voice {
 /** Clock offset error that forces a re-snap. */
 const SNAP_S = 0.075
 
-type WindowAudio = { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }
+type WindowAudio = {
+  AudioContext?: typeof AudioContext
+  webkitAudioContext?: typeof AudioContext
+  OfflineAudioContext?: typeof OfflineAudioContext
+  webkitOfflineAudioContext?: typeof OfflineAudioContext
+}
 
 export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   const storageKey = opts.storageKey === undefined ? 'catbeef.muted' : opts.storageKey
@@ -137,14 +152,49 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     return simMs / 1000 + offset
   }
 
-  function warm(c: BaseAudioContext): void {
-    const tasks = warmTasks(c)
+  // ── warm-up of the procedural buffers (synth/procedural.ts warmTasks) ────────
+  let warmLeft = 0
+  let prewarmed = 0
+  let pre: { ctx: BaseAudioContext; stop: () => void } | null = null
+
+  /**
+   * Build `tasks` a slice at a time, a turn every 16 ms. A turn works for a share of the time since the
+   * last turn ended (`tuning.warm`: about half the thread until `introUntil`, a quarter after), so when
+   * frames run long (a slow phone) the turns grow with them instead of starving. No call is long (a
+   * long buffer takes many). Returns a stop.
+   */
+  function runWarm(tasks: WarmTask[], introUntil = -Infinity): () => void {
+    let stopped = false
+    let lastEnd = performance.now()
+    warmLeft = tasks.length
     const step = (): void => {
+      if (stopped) return
       const t0 = performance.now()
-      while (tasks.length && performance.now() - t0 < 4) tasks.shift()!()
+      const share = t0 < introUntil ? tuning.warm.intro : tuning.warm.idle
+      const budget = Math.min(share.capMs, Math.max(4, share.k * (t0 - lastEnd)))
+      while (tasks.length && performance.now() - t0 < budget) if (tasks[0]!()) tasks.shift()
+      warmLeft = tasks.length
+      lastEnd = performance.now()
       if (tasks.length) setTimeout(step, 16)
     }
     setTimeout(step, 0)
+    return () => {
+      stopped = true
+    }
+  }
+
+  /**
+   * The live context's warm-up: adopt what the title prewarm finished at the same rate, build the rest
+   * in slices, hardest during the round intro (nothing to answer yet). A cue that needs a buffer before
+   * then builds it whole (identical bytes).
+   */
+  function warm(c: AudioContext): void {
+    if (pre) {
+      pre.stop()
+      if (pre.ctx.sampleRate === c.sampleRate) prewarmed = memoAdopt(pre.ctx, c)
+      pre = null
+    }
+    runWarm(warmTasks(c), performance.now() + tuning.warm.introMs)
   }
 
   function onState(): void {
@@ -261,6 +311,20 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   }
 
   const engine: AudioEngine = {
+    prewarm() {
+      if (offline || live || pre || unsupported) return
+      const w = globalThis as unknown as WindowAudio
+      const Off = w.OfflineAudioContext ?? w.webkitOfflineAudioContext
+      if (!Off) return
+      let c: OfflineAudioContext
+      try {
+        c = new Off(1, 1, tuning.prewarmRate)
+      } catch {
+        return
+      }
+      pre = { ctx: c, stop: runWarm(warmTasks(c)) }
+    },
+
     unlock() {
       if (offline || unsupported) return
       if (!live) {
@@ -449,6 +513,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         sampleRate: ctx?.sampleRate ?? 0,
         baseLatencyMs: (lc?.baseLatency ?? 0) * 1000,
         outputLatencyMs: (lc?.outputLatency ?? 0) * 1000,
+        warmLeft,
+        prewarmed,
       }
     },
   }

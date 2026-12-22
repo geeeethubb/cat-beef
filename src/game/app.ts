@@ -59,6 +59,8 @@ export async function startApp(): Promise<void> {
 
   // ── audio + HUD ─────────────────────────────────────────────────────────
   const audio: AudioEngine = createAudio()
+  // build the procedural buffers in slices while the title plays, so the first fight builds none
+  if (!capture) audio.prewarm()
   let showNow = 0
   /** Sim time of the frame on screen (replay time during a replay): the nerve bars' clock. */
   let simShown = 0
