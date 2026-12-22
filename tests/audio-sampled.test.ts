@@ -245,10 +245,15 @@ describe('layers and aliases', () => {
   test('a registry cue keeps its own entry; an alias applies only to names without one', () => {
     assert.equal(resolveCue('struck')?.cue, 'struck')
     for (const name of Object.keys(ALIASES)) if (name in CUES) assert.equal(resolveCue(name)?.cue, name)
+    // The combat track gives bapHit and growlHold registry entries of their own; the aliases cover them only
+    // in a build without those entries.
     const hit = resolveCue('bapHit', { gainDb: 2 })
-    assert.equal(hit?.cue, 'slap')
-    assert.deepEqual(hit?.params, { n: 1, gainDb: 2 })
-    assert.equal(resolveCue('growlHold')?.cue, 'growl')
+    if ('bapHit' in CUES) assert.equal(hit?.cue, 'bapHit')
+    else {
+      assert.equal(hit?.cue, 'slap')
+      assert.deepEqual(hit?.params, { n: 1, gainDb: 2 })
+    }
+    assert.equal(resolveCue('growlHold')?.cue, 'growlHold' in CUES ? 'growlHold' : 'growl')
     assert.equal(resolveCue('guardUp')?.cue ?? null, 'guardUp' in CUES ? 'guardUp' : null)
     assert.equal(resolveCue('noSuchCue'), null)
   })
@@ -266,7 +271,7 @@ describe('layers and aliases', () => {
   test('the combat names play, held or not, and a name nothing is defined for plays nothing', () => {
     const { e } = engine()
     const g = e.play('growlHold' as CueName, 100)
-    assert.equal(g?.cue, 'growl')
+    assert.equal(g?.cue, 'growlHold' in CUES ? 'growlHold' : 'growl')
     e.stop(g, 800)
     assert.ok(e.play('bapSwing' as CueName, 1000))
     assert.ok(e.play('bapHit' as CueName, 1500))
