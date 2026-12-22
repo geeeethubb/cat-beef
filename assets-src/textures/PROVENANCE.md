@@ -43,6 +43,7 @@ Physical size of one tile, from source metadata: `red_brick` 1.4 m, `book_patter
 
 ## Deviations and gaps
 
+- `sidewalk_concrete/` (ambientCG `PavingStones112`) was downloaded but no build uses it: the sidewalk atlas (`assets-src/street/tex/make_textures.py` `street_walk`) is cut from `curb_concrete`. It is therefore not committed; the downloaded copy is kept outside the repo in `../.cat-beef-tools/unused-textures/sidewalk_concrete/`. Its row and checksums stay below as the record of what was fetched.
 - `chainlink_fence/opacity.jpg` was added beyond the requested map list (color, normal, rough, ao). The fence is an alpha-masked wire texture and cannot be used without the mask. Delete it if it is not wanted.
 - ambientCG offers no AO map for `Metal025`, `Fence003`, `Cardboard004` or `Plastic017B`.
 - Metalness maps exist for `Metal025` and `Fence003` but were not downloaded. Use constant metalness instead: about 1.0 for the fence wire, 0 for car paint and painted steel.

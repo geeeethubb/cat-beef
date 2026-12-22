@@ -1,0 +1,621 @@
+"""Procedural painted coats evaluated per texel in 3D (glTF space).
+
+Inputs per texel: P position, N smooth normal, C face centroid (for facet-snapped pattern edges),
+aux (part id / local params), ao. Output: sRGB uint8 texture.
+
+Layers (bottom to top): base coat with dorsal/ventral countershading, markings (stripes, patches,
+bib, muzzle, boots), facial details (nose leather, inner ears, lip line, eye rims, mouth interior),
+warm/cool mottling, stroke-like fur noise along the fur flow, per-facet value jitter, baked AO.
+"""
+import math
+
+import numpy as np
+
+from . import anatomy
+from .sdf import normalize
+
+# ----------------------------------------------------------------------------- colour utils
+
+
+def hex_lin(h):
+    h = h.lstrip("#")
+    c = np.array([int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)])
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def lin_srgb(c):
+    c = np.clip(c, 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
+
+
+def sstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def mix(a, b, t):
+    t = np.asarray(t)
+    if t.ndim == 1:
+        t = t[:, None]
+    return a * (1 - t) + b * t
+
+
+# ----------------------------------------------------------------------------- noise
+
+def _hash3(ix, iy, iz, seed):
+    h = (ix.astype(np.int64) * 73856093) ^ (iy.astype(np.int64) * 19349663) ^ (iz.astype(np.int64) * 83492791) ^ (seed * 2654435761)
+    h = h & 0xFFFFFFFF
+    h = ((h >> 16) ^ h) * 0x45D9F3B & 0xFFFFFFFF
+    h = ((h >> 16) ^ h) * 0x45D9F3B & 0xFFFFFFFF
+    h = (h >> 16) ^ h
+    return (h & 0xFFFFFF).astype(np.float64) / float(0xFFFFFF)
+
+
+def vnoise(P, freq, seed=0):
+    """Value noise in [0,1] with quintic interpolation."""
+    q = P * freq
+    i = np.floor(q)
+    f = q - i
+    u = f * f * f * (f * (f * 6 - 15) + 10)
+    ix, iy, iz = i[:, 0].astype(np.int64), i[:, 1].astype(np.int64), i[:, 2].astype(np.int64)
+    acc = 0.0
+    for dx in (0, 1):
+        wx = u[:, 0] if dx else 1 - u[:, 0]
+        for dy in (0, 1):
+            wy = u[:, 1] if dy else 1 - u[:, 1]
+            for dz in (0, 1):
+                wz = u[:, 2] if dz else 1 - u[:, 2]
+                acc = acc + wx * wy * wz * _hash3(ix + dx, iy + dy, iz + dz, seed)
+    return acc
+
+
+def fbm(P, freq, octaves=4, seed=0, gain=0.5):
+    s, a, tot = 0.0, 1.0, 0.0
+    for o in range(octaves):
+        s = s + a * vnoise(P, freq * (2.0 ** o), seed + 17 * o)
+        tot += a
+        a *= gain
+    return s / tot
+
+
+def hash_point(C, seed=0):
+    q = np.floor(C * 2000.0)
+    return _hash3(q[:, 0].astype(np.int64), q[:, 1].astype(np.int64), q[:, 2].astype(np.int64), seed)
+
+
+# ----------------------------------------------------------------------------- anatomy fields
+
+def _seg_dist(P, a, b):
+    ab = b - a
+    t = np.clip(((P - a) @ ab) / max(1e-12, float(ab @ ab)), 0.0, 1.0)
+    q = a + t[:, None] * ab
+    return np.linalg.norm(P - q, axis=1), t
+
+
+def flow_and_parts(P, J):
+    """Fur flow direction per texel (blend of two nearest segments) and a coarse part label."""
+    segs = []
+    labels = []
+    torso = [("pelvis", "spine"), ("spine", "chest"), ("chest", "neck"), ("neck", "head")]
+    for a, b in torso:
+        segs.append((J[b], J[a]))  # flow from head toward tail
+        labels.append("torso")
+    segs.append((J["head"] + np.array([0, 0.01, 0.08]), J["head"]))
+    labels.append("head")
+    for s in ("L", "R"):
+        for a, b, lab in (("scapula_", "upperarm_", "fore"), ("upperarm_", "forearm_", "fore"), ("forearm_", "paw_", "fore"),
+                          ("paw_", "toes_", "forepaw"), ("thigh_", "shin_", "hind"), ("shin_", "hock_", "hind"),
+                          ("hock_", "foot_", "hind")):
+            segs.append((J[a + s], J[b + s]))
+            labels.append(lab + "_" + s)
+        segs.append((J["foot_" + s] + np.array([0, 0.004, -0.01]), J["foot_" + s] + np.array([0, -0.004, 0.03])))
+        labels.append("hindpaw_" + s)
+    pts, rad = anatomy.tail_curve(J)
+    for i in range(0, len(pts) - 1, 2):
+        segs.append((pts[i], pts[min(i + 2, len(pts) - 1)]))
+        labels.append("tail")
+    D = np.stack([_seg_dist(P, a, b)[0] for a, b in segs], 1)
+    order = np.argsort(D, axis=1)[:, :2]
+    d0 = np.take_along_axis(D, order[:, :1], 1)[:, 0]
+    d1 = np.take_along_axis(D, order[:, 1:2], 1)[:, 0]
+    dirs = np.stack([normalize(b - a) for a, b in segs])
+    w0 = 1.0 / (d0 + 1e-3) ** 2
+    w1 = 1.0 / (d1 + 1e-3) ** 2
+    flow = dirs[order[:, 0]] * w0[:, None] + dirs[order[:, 1]] * w1[:, None]
+    flow /= np.linalg.norm(flow, axis=1, keepdims=True) + 1e-9
+    lab = np.array(labels)[order[:, 0]]
+    return flow, lab, D, segs, labels
+
+
+def stroke_noise(P, flow, freq, stretch=5.0, seed=0):
+    along = np.einsum("ij,ij->i", P, flow)
+    q = P - flow * (along * (1 - 1.0 / stretch))[:, None]
+    return fbm(q, freq, 3, seed, 0.55)
+
+
+# ----------------------------------------------------------------------------- region masks
+
+class Regions:
+    def __init__(self, P, N, C, J, L):
+        self.P, self.N, self.C, self.J, self.L = P, N, C, J, L
+        x, y, z = P[:, 0], P[:, 1], P[:, 2]
+        self.ax = np.abs(x)
+        self.flow, self.lab, self.D, self.segs, self.labels = flow_and_parts(P, J)
+        # head membership
+        hc = np.array([0.0, 0.338, 0.248])
+        self.head = sstep(0.072, 0.052, np.linalg.norm((P - hc) * np.array([1.0, 1.05, 0.95]), axis=1)) * (z > 0.17)
+        # slot frame coords
+        H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
+        rel = P - H
+        self.sa = rel @ n_s
+        self.sb = rel @ f_s
+        self.in_slot = (np.abs(self.sa) < L["slot_t"] / 2 + 0.0009) & (self.ax < L["slot_w"] + 0.0012) & (self.sb > L["slot_back"] - 0.002)
+        # eye windows
+        self.win = np.full(len(P), 1.0)
+        for side in ("L", "R"):
+            alm = anatomy.Almond(L, side)
+            d = alm.fn(x, y, z)
+            self.win = np.minimum(self.win, d)
+
+    def ellipsoid(self, c, r, P=None):
+        P = self.P if P is None else P
+        q = (P - np.asarray(c)) / np.asarray(r)
+        return np.sqrt((q * q).sum(1))
+
+    def ear_coords(self, side, P=None):
+        P = self.P if P is None else P
+        L = self.L
+        d = P - L["ear_B_" + side]
+        return d @ L["ear_up_" + side], d @ L["ear_v_" + side], d @ L["ear_fwd_" + side]
+
+    def inner_ear(self, P=None, N=None):
+        P = self.P if P is None else P
+        N = self.N if N is None else N
+        L = self.L
+        from .sdf import _sd_triangle2d
+        m = np.zeros(len(P))
+        for side in ("L", "R"):
+            u, v, w = self.ear_coords(side, P)
+            d2 = _sd_triangle2d(u, v, *L["ear_pts"])
+            facing = N @ L["ear_fwd_" + side]
+            front = (w > -0.0005) & (u > 0.004)
+            mm = sstep(-0.0010, -0.0042, d2) * sstep(-0.1, 0.35, facing) * front
+            m = np.maximum(m, mm)
+        return m
+
+    def ear_any(self, P=None):
+        P = self.P if P is None else P
+        from .sdf import _sd_triangle2d
+        m = np.zeros(len(P))
+        for side in ("L", "R"):
+            u, v, w = self.ear_coords(side, P)
+            d2 = _sd_triangle2d(u, v, *self.L["ear_pts"])
+            m = np.maximum(m, (d2 < 0.002) & (u > 0.0) & (np.abs(w) < 0.012))
+        return m.astype(np.float64)
+
+    def muzzle(self, P=None, width=1.0):
+        P = self.P if P is None else P
+        L = self.L
+        d = np.full(len(P), 9.0)
+        for side in ("L", "R"):
+            d = np.minimum(d, self.ellipsoid(L["pad_c_" + side] + np.array([0, -0.001, 0.002]), np.array([0.021, 0.0175, 0.02]) * width, P))
+        d = np.minimum(d, self.ellipsoid(L["chin"] + np.array([0, -0.002, -0.004]), np.array([0.022, 0.016, 0.022]) * width, P))
+        return sstep(1.12, 0.92, d)
+
+    def bib(self, P=None, width=1.0):
+        P = self.P if P is None else P
+        pts = [np.array([0, 0.282, 0.27]), np.array([0, 0.255, 0.225]), np.array([0, 0.205, 0.185]), np.array([0, 0.155, 0.15]), np.array([0, 0.13, 0.09])]
+        wid = [0.022, 0.034, 0.044, 0.042, 0.030]
+        m = np.zeros(len(P))
+        for i in range(len(pts) - 1):
+            dd, t = _seg_dist(P * np.array([1.0, 1.0, 0.85]), pts[i] * np.array([1.0, 1.0, 0.85]), pts[i + 1] * np.array([1.0, 1.0, 0.85]))
+            w = (wid[i] * (1 - t) + wid[i + 1] * t) * width
+            m = np.maximum(m, sstep(w * 1.15, w * 0.85, dd))
+        return m
+
+    def belly(self, P=None, N=None):
+        P = self.P if P is None else P
+        N = self.N if N is None else N
+        y, z = P[:, 1], P[:, 2]
+        down = sstep(0.05, -0.55, N[:, 1])
+        torso_z = sstep(-0.24, -0.2, z) * sstep(0.2, 0.15, z)
+        low = sstep(0.215, 0.17, y)
+        return down * torso_z * low
+
+    def belly_strip(self, half=0.022, P=None, N=None):
+        """Narrow white strip along the underside continuing the bib (Cash, art 01/02)."""
+        P = self.P if P is None else P
+        N = self.N if N is None else N
+        y, z = P[:, 1], P[:, 2]
+        ax = np.abs(P[:, 0])
+        hw = half * (1 + 0.18 * np.sin(z * 55.0))
+        under = sstep(0.25, -0.35, N[:, 1])
+        zr = sstep(-0.15, -0.10, z) * sstep(0.16, 0.11, z)
+        return sstep(hw * 1.12, hw * 0.88, ax) * under * zr * sstep(0.19, 0.15, y)
+
+    def blaze(self, P=None):
+        """White blaze up the nose bridge, narrow between the eyes (inverted V, art 01)."""
+        P = self.P if P is None else P
+        top = np.array([0.0, 0.3575, 0.2905])
+        bot = np.array([0.0, 0.3330, 0.3080])
+        dd, t = _seg_dist(P * np.array([1.0, 1.0, 0.4]), top * np.array([1.0, 1.0, 0.4]), bot * np.array([1.0, 1.0, 0.4]))
+        w = 0.0032 + 0.0085 * t
+        return sstep(w * 1.15, w * 0.85, dd) * (P[:, 2] > 0.27)
+
+    def pads(self):
+        """Toe beans + palm pad on the soles (paw undersides, seen in art 05/06)."""
+        P, N = self.P, self.N
+        y = P[:, 1]
+        sole = sstep(-0.35, -0.75, N[:, 1]) * sstep(0.008, 0.003, y)
+        m = np.zeros(len(P))
+        for s in (1.0, -1.0):
+            for cx, cz, toe_z, dxs, rt, rp in ((0.0565, 0.1455, 0.1690, (0.0262, 0.0088), (0.0072, 0.0086), (0.0185, 0.0150)),
+                                               (0.0505, -0.1590, -0.1355, (0.0232, 0.0078), (0.0064, 0.0078), (0.0165, 0.0135))):
+                for dx in dxs:
+                    for sg in (1.0, -1.0):
+                        fz = -0.0045 if dx > 0.02 else 0.0042
+                        c = np.array([s * cx + sg * dx, 0.0, toe_z + fz * (0.85 if cz < 0 else 1.0) - 0.001])
+                        m = np.maximum(m, sstep(1.1, 0.85, self.ellipsoid(c, (rt[0], 0.02, rt[1]))))
+                m = np.maximum(m, sstep(1.1, 0.85, self.ellipsoid(np.array([s * cx, 0.0, cz - 0.004]), (rp[0], 0.02, rp[1]))))
+        return m * sole
+
+    def inner_legs(self):
+        x = self.P[:, 0]
+        is_limb = np.char.startswith(self.lab.astype(str), "fore") | np.char.startswith(self.lab.astype(str), "hind")
+        inward = -np.sign(x) * self.N[:, 0]
+        return is_limb * sstep(0.0, 0.6, inward) * sstep(0.2, 0.12, self.P[:, 1])
+
+    def paws(self, h_front=0.03, h_rear=0.03, soft=0.008):
+        y, z = self.P[:, 1], self.P[:, 2]
+        limb = self.ax > 0.028
+        front = (z > 0.06) & limb
+        rear = (z < -0.08) & limb
+        hf = h_front + 0.004 * np.sin(self.P[:, 0] * 300.0)
+        hr = h_rear + 0.004 * np.sin(self.P[:, 0] * 280.0 + 1.0)
+        return np.where(front, sstep(hf + soft, hf - soft, y), 0.0) + np.where(rear, sstep(hr + soft, hr - soft, y), 0.0)
+
+    def nose(self):
+        L = self.L
+        nt = L["nose_tip"]
+        P = self.P
+        # triangle in x-y facing forward, slightly inset
+        from .sdf import _sd_triangle2d
+        pts = [(u * 1.06, v * 1.06) for u, v in L["nose_pts"]]
+        d2 = _sd_triangle2d(P[:, 0], P[:, 1] - nt[1], *pts)
+        front = sstep(-0.012, -0.004, P[:, 2] - nt[2])
+        return sstep(0.0012, -0.0006, d2) * front * (self.N[:, 2] > -0.2)
+
+    def nose_outline(self):
+        L = self.L
+        nt = L["nose_tip"]
+        P = self.P
+        from .sdf import _sd_triangle2d
+        pts = [(u * 1.06, v * 1.06) for u, v in L["nose_pts"]]
+        d2 = _sd_triangle2d(P[:, 0], P[:, 1] - nt[1], *pts)
+        front = sstep(-0.012, -0.004, P[:, 2] - nt[2])
+        outline = sstep(0.0022, 0.0008, np.abs(d2)) * front
+        # philtrum: thin line from the nose point down to the lip line
+        below_nose = sstep(L["nose_pts"][2][1] + 0.0008, L["nose_pts"][2][1] - 0.0006, P[:, 1] - nt[1])
+        above_lip = sstep(L["slot_t"] / 2, L["slot_t"] / 2 + 0.0015, self.sa)
+        philtrum = sstep(0.0011, 0.0004, self.ax) * below_nose * above_lip * (P[:, 2] > 0.292)
+        return np.maximum(outline, philtrum)
+
+    def lips(self):
+        t = self.L["slot_t"]
+        edge = (np.abs(self.sa) < t / 2 + 0.0026) & (self.ax < self.L["slot_w"] + 0.003) & (self.sb > 0.035)
+        return edge.astype(np.float64) * sstep(0.0028, 0.0012, np.abs(self.sa) - t / 2) * self.head
+
+    def mouth_inside(self):
+        t = self.L["slot_t"]
+        return (self.in_slot & (np.abs(self.sa) < t / 2 + 0.0006)).astype(np.float64)
+
+    def eye_rim(self):
+        """Dark lid margin: the upper window edge and the two corners only (the lower edge stays fur)."""
+        base = sstep(0.0016, 0.0003, self.win) * self.head
+        keep = np.zeros(len(self.P))
+        for side in ("L", "R"):
+            d = self.P - self.L["eye_c_" + side]
+            v = d @ self.L["eye_up_" + side] - self.L["win_drop"]
+            u = np.abs(d @ self.L["eye_u_" + side]) / self.L["win_a"]
+            near = np.linalg.norm(d, axis=1) < 0.03
+            k = np.maximum(sstep(-0.0025, 0.0015, v), sstep(0.62, 0.9, u))
+            keep = np.maximum(keep, np.where(near, k, 0.0))
+        return base * keep
+
+
+# ----------------------------------------------------------------------------- coats
+
+COATS = {
+    "mango": dict(kind="tabby", base="#d39c64", back="#bf8248", stripe="#a3642f", cream="#f0dcb8", belly_tint="#ecd2a8",
+                  nose="#d88884", nose_line="#8e4a44", ear="#d79a8c", lip="#3b2219", rim="#4a2a1a", stripes=1.0,
+                  stripe_w=0.50, stripe_freq=0.92, paw_h=(0.034, 0.03), muzzle=1.0, bib=1.0, belly=1.0, mottle=0.08, strokes=0.08),
+    "cash": dict(kind="tuxedo", base="#2b2422", back="#221c1b", sheen="#5a463a", white="#ebe4d8", nose="#d48c8a",
+                 nose_line="#5a3434", ear="#c48680", lip="#1a1212", rim="#0e0a0a", paw_h=(0.062, 0.05), mottle=0.10, strokes=0.10),
+    "sleeper": dict(kind="tabby", base="#908777", back="#776e60", stripe="#3e372f", cream="#d8d0c0", belly_tint="#cbc3b2",
+                    nose="#c98a86", nose_line="#5a3a34", ear="#c39a90", lip="#2a201a", rim="#2a201a", stripes=1.0,
+                    stripe_w=0.40, stripe_freq=1.45, paw_h=(0.026, 0.024), muzzle=0.85, bib=0.55, belly=0.8, mottle=0.08, strokes=0.09),
+    "brownTabby": dict(kind="tabby", base="#8e6a45", back="#6f5033", stripe="#36261a", cream="#d2bb98", belly_tint="#c6ad88",
+                       nose="#b9746c", nose_line="#4a2e26", ear="#b88a80", lip="#2a1c14", rim="#2a1c14", stripes=1.0,
+                       stripe_w=0.5, stripe_freq=1.15, paw_h=(0.03, 0.028), muzzle=0.8, bib=0.6, belly=0.8, mottle=0.08, strokes=0.09),
+    "black": dict(kind="solid", base="#26201f", back="#1d1818", sheen="#4a3c35", nose="#3a2a2a", nose_line="#140f0f",
+                  ear="#5a3a38", lip="#120d0d", rim="#0c0909", mottle=0.08, strokes=0.10),
+    "calico": dict(kind="calico", base="#ebe4d8", orange="#cf7a34", black="#2a2321", nose="#d99a96", nose_line="#7a4c48",
+                   ear="#d8a49a", lip="#4a3632", rim="#3a2a26", mottle=0.06, strokes=0.07),
+    "grey": dict(kind="solid", base="#7b828c", back="#666d78", sheen="#a7adb6", nose="#8e7c82", nose_line="#3e3a40",
+                 ear="#b09296", lip="#2c2a30", rim="#26252a", muzzle_light="#aeb2b8", mottle=0.07, strokes=0.16),
+}
+
+# soft painted key in model space (top-front): plane lift, sheen
+KEY = np.array([0.0, 0.82, 0.57]) / np.linalg.norm([0.0, 0.82, 0.57])
+
+EYE_TINTS = {"mango": "#c8d43a", "cash": "#f2c21a", "sleeper": "#b8b040", "brownTabby": "#d2a826",
+             "black": "#62c048", "calico": "#d6b62a", "grey": "#e0c02a"}
+
+
+def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3):
+    """Stripe intensity (0..1) for a mackerel/bold tabby, from 3D position P (glTF).
+
+    Torso, shoulders and haunches share one set of broad bands that wrap the barrel (curving back
+    as they run down the flank); the lower legs get horizontal bands; the tail gets rings along
+    its spline; the head gets the forehead 'M' and cheek bars. Every coordinate is continuous, so
+    no segment seams (which read as scribbles at a distance).
+    """
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    ax = np.abs(x)
+    J = R.J
+    warp = (fbm(P, 13.0, 3, seed) - 0.5) * 0.030
+    warp2 = (fbm(P, 38.0, 2, seed + 1) - 0.5) * 0.009
+    # torso bands
+    phi = np.arctan2(ax, y - 0.205)                  # 0 at the spine top, ~pi/2 at the flank
+    period = 0.066 / freq
+    phase_t = (z - 0.023 * phi ** 1.6 + warp + warp2) / period
+    band_t = 0.5 + 0.5 * np.cos(2 * math.pi * phase_t)
+    bands = sstep(1 - width - 0.14, 1 - width + 0.14, band_t)
+    torso = bands * (1 - sstep(1.95, 2.45, phi))
+    dorsal = sstep(0.020, 0.007, ax + warp2) * sstep(0.22, 0.25, y) * sstep(-0.26, -0.2, z) * sstep(0.17, 0.12, z)
+    torso = np.maximum(torso, dorsal * 0.8)
+    # lower legs: horizontal bands, upper legs continue the torso bands
+    lp = (y + 0.6 * warp + warp2) / (0.036 / freq)
+    legs = sstep(1 - width * 0.95 - 0.15, 1 - width * 0.95 + 0.15, 0.5 + 0.5 * np.cos(2 * math.pi * lp))
+    labs = R.lab.astype(str)
+    fore = np.char.startswith(labs, "fore")
+    hind = np.char.startswith(labs, "hind")
+    up_w = np.where(fore, sstep(0.122, 0.17, y), sstep(0.105, 0.15, y))
+    leg = legs * (1 - up_w) + bands * up_w
+    # tail rings
+    pts, rad = anatomy.tail_curve(J)
+    dmin = np.full(len(P), 9.0)
+    smin_ = np.zeros(len(P))
+    acc = 0.0
+    for i in range(len(pts) - 1):
+        d, t = _seg_dist(P, pts[i], pts[i + 1])
+        L_ = np.linalg.norm(pts[i + 1] - pts[i])
+        better = d < dmin
+        dmin = np.where(better, d, dmin)
+        smin_ = np.where(better, acc + t * L_, smin_)
+        acc += L_
+    ring = 0.5 + 0.5 * np.cos(2 * math.pi * (smin_ + 0.006 * (fbm(P, 30, 2, seed + 9) - 0.5)) / (0.045 / freq))
+    tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * (dmin < 0.03)
+    # head: forehead M + cheek bars
+    head = np.zeros(len(P))
+    fh = (y > 0.352) & (z > 0.19)
+    wig = 0.0015 * np.sin((y - 0.35) * 260 + 0.6) + 0.0010 * (fbm(P, 90.0, 2, seed + 7) - 0.5)
+    q = np.stack([ax + wig, y, z], 1)
+    m_d = np.full(len(P), 9.0)
+    for a, b in (((0.0225, 0.3600, 0.2840), (0.0215, 0.3840, 0.2630)),     # outer strokes (upright)
+                 ((0.0075, 0.3600, 0.2950), (0.0125, 0.3830, 0.2700))):    # inner strokes (the V of the M)
+        dd, _ = _seg_dist(q * np.array([1.0, 1.0, 0.35]), np.array(a) * np.array([1.0, 1.0, 0.35]), np.array(b) * np.array([1.0, 1.0, 0.35]))
+        m_d = np.minimum(m_d, dd)
+    m_fore = sstep(0.0022, 0.0012, m_d) * fh
+    cheek_phase = (y - 0.326 + 0.32 * (z - 0.262)) / 0.0105
+    bars = 0.5 + 0.5 * np.cos(2 * math.pi * cheek_phase)
+    m_cheek = sstep(0.55, 0.78, bars) * sstep(0.03, 0.045, ax) * sstep(0.30, 0.312, y) * sstep(0.35, 0.338, y) * (z > 0.2)
+    head = np.maximum(m_fore, m_cheek)
+    # neck necklace rings (faint)
+    neck_phase = (y * 0.6 - z * 0.8) / 0.028
+    neck = sstep(0.6, 0.85, 0.5 + 0.5 * np.cos(2 * math.pi * neck_phase)) * 0.6
+    is_limb = fore | hind
+    is_tail = R.lab == "tail"
+    is_torso = (R.lab == "torso") & ~(R.head > 0.5)
+    out = np.where(is_limb, leg, 0.0)
+    out = np.where(is_tail, np.maximum(tail, out), out)
+    out = np.where(is_torso, torso, out)
+    neck_zone = sstep(0.15, 0.2, z) * (1 - R.head) * (y > 0.21)
+    out = np.maximum(out * (1 - neck_zone), neck * neck_zone)
+    out = np.where(R.head > 0.5, head, out * (1 - R.head))
+    return np.clip(out, 0, 1)
+
+
+def paint(R, coat_name, aux, ao, P_snap=None):
+    """Return linear RGB (M,3)."""
+    cfg = COATS[coat_name]
+    P, N = R.P, R.N
+    M = len(P)
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    seed = sum(ord(ch) * (i + 1) for i, ch in enumerate(coat_name)) % 997
+    C = R.C if P_snap is None else P_snap
+    snap = 0.55
+    kind = cfg["kind"]
+    pale = np.zeros(M)
+    pid = np.round(aux[:, 0] * 10).astype(int)
+    lidm = pid == 1
+    base = hex_lin(cfg["base"])
+    col = np.tile(base, (M, 1))
+    # countershading: darker along the back, lighter underneath
+    top = sstep(0.0, 0.85, N[:, 1]) * sstep(0.17, 0.26, y) * (1 - R.head)
+    if "back" in cfg:
+        col = mix(col, np.tile(hex_lin(cfg["back"]), (M, 1)), top * 0.75)
+    if kind == "tabby":
+        st_p = _tabby_stripes(R, P, cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed)
+        st_c = _tabby_stripes(R, C, cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed)
+        st = st_p * (1 - snap * 0.55) + st_c * snap * 0.55   # cleaner bands; facets still nudge the edge
+        st = sstep(0.25, 0.75, st)
+        stripe = hex_lin(cfg["stripe"])
+        cream = hex_lin(cfg["cream"])
+        light = np.maximum.reduce([R.muzzle() * cfg.get("muzzle", 1.0), R.bib(width=0.85) * cfg.get("bib", 1.0),
+                                   R.belly() * cfg.get("belly", 1.0), R.inner_legs() * 0.85,
+                                   np.clip(R.paws(*cfg["paw_h"]), 0, 1)])
+        lightC = np.maximum.reduce([R.muzzle(C) * cfg.get("muzzle", 1.0), R.bib(C, width=0.85) * cfg.get("bib", 1.0)])
+        light = np.clip(light * (1 - snap * 0.5) + lightC * snap * 0.5, 0, 1)
+        col = mix(col, np.tile(stripe, (M, 1)), st * (1 - light) * 0.92)
+        col = mix(col, np.tile(cream, (M, 1)), light)
+        pale = light
+        # lighter fur around the eyes / under the eye (classic tabby "spectacles")
+        spect = np.zeros(M)
+        for side in ("L", "R"):
+            e = R.L["eye_c_" + side]
+            spect = np.maximum(spect, sstep(1.25, 0.9, R.ellipsoid(e + np.array([0, -0.008, 0.004]), (0.024, 0.012, 0.02))))
+        col = mix(col, np.tile(cream, (M, 1)), spect * 0.45 * (R.win > 0.001))
+    elif kind == "tuxedo":
+        white = hex_lin(cfg["white"])
+        mz = R.muzzle(width=1.18)
+        # white blaze up the sides of the nose (inverted V), lower cheeks white
+        lower_cheek = sstep(0.307, 0.296, y) * sstep(0.058, 0.04, R.ax) * R.head * (z > 0.225)
+        w = np.maximum.reduce([mz, lower_cheek, R.blaze(), R.bib(width=1.2), R.belly_strip(),
+                               np.clip(R.paws(*cfg["paw_h"], soft=0.006), 0, 1)])
+        wC = np.maximum.reduce([R.muzzle(C, width=1.18), R.bib(C, width=1.2)])
+        w = np.clip(w * (1 - snap * 0.6) + wC * snap * 0.6, 0, 1)
+        w = sstep(0.35, 0.65, w)
+        pale = w
+        # sheen on the black: warm brown lift on the up / key facing planes only
+        sheen = sstep(0.2, 0.9, fbm(P, 9.0, 3, seed + 4)) * 0.5 * sstep(0.15, 0.75, N @ KEY)
+        col = mix(col, np.tile(hex_lin(cfg["sheen"]), (M, 1)), sheen * (1 - w))
+        col = mix(col, np.tile(white, (M, 1)), w)
+        # the white gets a faint grey shading in the creases
+        col = col * (1 - 0.08 * w * (1 - fbm(P, 40.0, 2, seed + 2)))[:, None]
+    elif kind == "calico":
+        orange, black = hex_lin(cfg["orange"]), hex_lin(cfg["black"])
+        # big bold patches (art 08): low-frequency noise, biased to the back, head and tail
+        n1 = fbm(P * np.array([1.0, 1.0, 0.7]), 4.6, 4, seed + 1)
+        n2 = fbm(P * np.array([1.0, 1.0, 0.7]) + 3.1, 4.2, 4, seed + 2)
+        c1 = fbm(C * np.array([1.0, 1.0, 0.7]), 4.6, 4, seed + 1)
+        c2 = fbm(C * np.array([1.0, 1.0, 0.7]) + 3.1, 4.2, 4, seed + 2)
+        n1 = n1 * (1 - snap) + c1 * snap
+        n2 = n2 * (1 - snap) + c2 * snap
+        whiteish = np.maximum.reduce([R.muzzle(width=1.25), R.bib(width=1.3), R.belly(), np.clip(R.paws(0.05, 0.045), 0, 1)])
+        topside = sstep(-0.2, 0.5, N[:, 1]) * 0.6 + 0.4
+        patchy = (1 - whiteish) * topside
+        # one side of the face orange, the other black (classic split calico mask)
+        face_bias = R.head * np.where(x > 0, 0.12, -0.12)
+        o = sstep(0.47, 0.52, n1 + face_bias) * patchy
+        b = sstep(0.50, 0.55, n2 - face_bias) * patchy * (1 - o * 0.85)
+        col = mix(col, np.tile(orange, (M, 1)), o)
+        col = mix(col, np.tile(black, (M, 1)), b)
+        pale = whiteish * (1 - o) * (1 - b)
+    elif kind == "solid":
+        if "sheen" in cfg:
+            sheen = sstep(0.25, 0.95, fbm(P, 8.0, 3, seed + 4)) * 0.45 * sstep(0.1, 0.75, N @ KEY)
+            col = mix(col, np.tile(hex_lin(cfg["sheen"]), (M, 1)), sheen)
+        if "muzzle_light" in cfg:
+            col = mix(col, np.tile(hex_lin(cfg["muzzle_light"]), (M, 1)), np.maximum(R.muzzle(width=1.1), R.bib(width=0.9) * 0.6) * 0.8)
+
+    # ----------------------------------------------------------- fur texture layers
+    warm_cool = fbm(P, 7.0, 3, seed + 11) - 0.5
+    mottle = (fbm(P, 26.0, 3, seed + 12) - 0.5) * 2
+    strokes = (stroke_noise(P, R.flow, 160.0, 5.0, seed + 13) - 0.5) * 2
+    # dry brush: long streaks along the fur flow (75 / m, stretched 7x), hard-edged like a loaded brush
+    db = stroke_noise(P, R.flow, 75.0, 7.0, seed + 14)
+    dry = (sstep(0.40, 0.62, db) - 0.5) * 2
+    lum = 1 + cfg["mottle"] * mottle + cfg["strokes"] * strokes + cfg.get("dry", 0.14) * dry * (1 - 0.5 * lidm)
+    col = col * lum[:, None]
+    # painted plane light: each plane lifted / dropped by how much it faces a soft top-front key (+-9%)
+    kd = np.clip(N @ KEY, -1, 1)
+    col = col * (1 + 0.09 * np.maximum(kd, 0) - 0.04 * np.maximum(-kd, 0))[:, None]
+    col = col * (1 + warm_cool[:, None] * np.array([0.10, 0.02, -0.08]))
+    # per-facet value/temperature jitter (painterly planes): per cluster, plus a little per triangle
+    CC = getattr(R, "CC", C)
+    jit = (hash_point(CC, seed + 21) - 0.5) * 2
+    jt = (hash_point(CC, seed + 22) - 0.5) * 2
+    jtri = (hash_point(C, seed + 23) - 0.5) * 2
+    col = col * (1 + 0.055 * jit + 0.015 * jtri)[:, None]
+    col = col * (1 + jt[:, None] * np.array([0.025, 0.0, -0.025]))
+
+    # ----------------------------------------------------------- facial details
+    inner = R.inner_ear()
+    ear_pink = hex_lin(cfg["ear"])
+    ear_detail = 1 + 0.18 * (stroke_noise(P, np.tile(np.array([0, 1.0, 0]), (M, 1)), 260.0, 6.0, seed + 31) - 0.5)
+    col = mix(col, ear_pink[None, :] * ear_detail[:, None], inner * 0.92)
+    nose = R.nose()
+    col = mix(col, np.tile(hex_lin(cfg["nose"]), (M, 1)), nose)
+    col = mix(col, np.tile(hex_lin(cfg["nose_line"]), (M, 1)), R.nose_outline() * 0.85)
+    col = mix(col, np.tile(hex_lin(cfg["lip"]), (M, 1)), R.lips() * 0.95)
+    rim = R.eye_rim() * (1 - lidm)
+    col = mix(col, np.tile(hex_lin(cfg["rim"]), (M, 1)), rim * 0.95)
+    col = mix(col, np.tile(hex_lin(cfg.get("pad", cfg["nose"])), (M, 1)), R.pads() * 0.92)
+    # mouth interior (slot walls): palate pink-red, darker toward the throat
+    mi = R.mouth_inside()
+    depth = sstep(0.065, 0.02, R.sb)
+    gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth)
+    # the first few mm behind the lip line are lip-dark, so the closed mouth reads as a line
+    sbf = 0.0686 - 0.035 * np.clip(R.ax / 0.0245, 0, 1.2) ** 2
+    gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.012, sbf - 0.004, R.sb))
+    ridges = 1 + 0.18 * np.cos(R.sb / 0.0042 * 2 * math.pi) * (R.sa > 0)
+    col = mix(col, gum * ridges[:, None], mi)
+
+    # ----------------------------------------------------------- parts (lids / teeth / tongue)
+    if np.any(lidm):
+        # lids wear the surrounding fur (painted at a point pushed out to the brow, see build.paint_atlas);
+        # only the last ~1.5 mm before the edge is the dark lid margin
+        edge = aux[lidm, 1]  # 0 top .. 1 edge
+        lc = col[lidm]
+        lc = mix(lc, np.tile(hex_lin(cfg["rim"]), (lidm.sum(), 1)), sstep(0.915, 0.955, edge))
+        col[lidm] = lc
+    tooth = pid == 2
+    if np.any(tooth):
+        tip = aux[tooth, 1]
+        col[tooth] = mix(np.tile(hex_lin("#e9e2cf"), (tooth.sum(), 1)), np.tile(hex_lin("#fbf8ef"), (tooth.sum(), 1)), tip)
+    gumm = pid == 3
+    if np.any(gumm):
+        col[gumm] = hex_lin("#7a2c30")
+    tongue = pid == 4
+    if np.any(tongue):
+        fu, fv = aux[tongue, 1], aux[tongue, 2]
+        tcol = mix(np.tile(hex_lin("#b2545c"), (tongue.sum(), 1)), np.tile(hex_lin("#de8a8e"), (tongue.sum(), 1)), sstep(0.0, 0.8, fu))
+        groove = np.exp(-((fv - 0.5) / 0.08) ** 2)
+        tcol = tcol * (1 - 0.25 * groove)[:, None]
+        col[tongue] = tcol
+
+    # ----------------------------------------------------------- baked AO
+    a = np.clip(ao, 0, 1)
+    body_part = pid == 0
+    throat = sstep(1.0, 0.6, R.ellipsoid((0.0, 0.262, 0.212), (0.045, 0.034, 0.045)))
+    soft = np.clip(np.maximum(pale, throat), 0, 1)
+    strength = np.where(body_part, 0.72 - 0.27 * soft, 0.45)
+    occl = 1 - strength * (1 - a)
+    tint = np.stack([occl ** 0.9, occl ** 1.0, occl ** 1.12], 1)  # warm shadows
+    col = col * tint
+    return np.clip(col, 0, 1)
+
+
+def iris_texture(res=256):
+    """Greyscale-structured iris (tinted by the material colour): slit pupil, limbal ring, streaks."""
+    yy, xx = np.mgrid[0:res, 0:res]
+    u = (xx + 0.5) / res
+    v = (yy + 0.5) / res
+    dx, dy = u - 0.5, v - 0.5
+    r = np.sqrt(dx * dx + dy * dy)          # 0.5 == back pole; theta = r * pi * 2
+    theta = r * 2 * 180.0                    # degrees from the front pole
+    ang = np.arctan2(dy, dx)
+    iris_edge = 62.0
+    col = np.ones((res, res, 3))
+    # radial streaks + inner brighter ring
+    P = np.stack([np.cos(ang) * 3, np.sin(ang) * 3, theta / 20.0], -1).reshape(-1, 3)
+    streak = fbm(P * np.array([6.0, 6.0, 1.0]), 1.0, 3, 5).reshape(res, res)
+    lum = 0.70 + 0.30 * sstep(iris_edge - 6, 6.0, theta) + 0.30 * (streak - 0.5)
+    lum *= 1 - 0.62 * sstep(iris_edge - 22, iris_edge, theta)      # darker toward the limbus
+    col = col * lum[..., None]
+    # limbal ring and outside (barely visible sclera, dark)
+    ring = sstep(iris_edge - 3, iris_edge + 1, theta)
+    col = col * (1 - 0.85 * ring)[..., None]
+    # slit pupil (vertical): ellipse in the projected disc
+    px = dx / 0.5 * 180 / iris_edge
+    py = dy / 0.5 * 180 / iris_edge
+    pupil = (px / 0.10) ** 2 + (py / 0.82) ** 2
+    pm = sstep(1.15, 0.85, pupil)
+    col = col * (1 - 0.97 * pm)[..., None]
+    out = np.clip(col, 0, 1)
+    return out
+
+
+def to_srgb8(lin):
+    return (lin_srgb(lin) * 255 + 0.5).astype(np.uint8)

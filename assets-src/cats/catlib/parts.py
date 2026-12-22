@@ -1,0 +1,329 @@
+"""Procedural secondary meshes, all in glTF/contract model space.
+
+Each builder returns a dict:
+  verts (N,3), faces (list or (F,3)), uv (N,2) or None, groups {bone: weights (N,)},
+  aux (N,3) float attribute baked into the coat atlas (part id + local params).
+Part ids in aux[:,0]:  0 body, 0.1 lid, 0.2 tooth, 0.3 gum, 0.4 tongue.
+"""
+import math
+
+import numpy as np
+
+from .anatomy import tail_curve  # noqa: F401  (re-export for callers)
+from .sdf import normalize
+
+AUX_LID, AUX_TOOTH, AUX_GUM, AUX_TONGUE = 0.1, 0.2, 0.3, 0.4
+
+
+def _frame_eye(L, side):
+    return L["eye_c_" + side], L["eye_n_" + side], L["eye_up_" + side], L["eye_u_" + side]
+
+
+# ----------------------------------------------------------------------------- eyes
+
+def eyeball(L, side, seg=20, rings=12):
+    """UV sphere with its pole on the eye's forward axis; azimuthal-equidistant UVs."""
+    E, n, up, u = _frame_eye(L, side)
+    r = L["eye_r"]
+    side_u = u if side == "L" else -u  # right-handed tangent basis (x_t, y_t, n)
+    xt = normalize(np.cross(up, n))
+    yt = np.cross(n, xt)
+    verts, uvs = [], []
+    # pole vertex
+    verts.append(E + n * r)
+    uvs.append((0.5, 0.5))
+    for i in range(1, rings):
+        th = math.pi * i / rings
+        for j in range(seg):
+            ph = 2 * math.pi * j / seg
+            d = n * math.cos(th) + (xt * math.cos(ph) + yt * math.sin(ph)) * math.sin(th)
+            verts.append(E + d * r)
+            rr = 0.5 * th / math.pi
+            uvs.append((0.5 + rr * math.cos(ph), 0.5 + rr * math.sin(ph)))
+    verts.append(E - n * r)
+    uvs.append((0.5, 0.0))
+    faces = []
+    for j in range(seg):
+        faces.append((0, 1 + j, 1 + (j + 1) % seg))
+    for i in range(rings - 2):
+        a0 = 1 + i * seg
+        b0 = 1 + (i + 1) * seg
+        for j in range(seg):
+            j1 = (j + 1) % seg
+            faces.append((a0 + j, b0 + j, b0 + j1))
+            faces.append((a0 + j, b0 + j1, a0 + j1))
+    last = len(verts) - 1
+    a0 = 1 + (rings - 2) * seg
+    for j in range(seg):
+        faces.append((a0 + j, last, a0 + (j + 1) % seg))
+    verts = np.array(verts)
+    faces = np.array(faces)
+    nrm = np.cross(verts[faces[:, 1]] - verts[faces[:, 0]], verts[faces[:, 2]] - verts[faces[:, 0]])
+    if np.mean(np.einsum("ij,ij->i", nrm, verts[faces].mean(1) - E)) < 0:
+        faces = faces[:, ::-1]
+    return dict(verts=verts, faces=faces, uv=np.array(uvs), groups={"eye_" + side: np.ones(len(verts))},
+                aux=None)
+
+
+def lid(L, side, edge_deg=4.0, pre_tilt_deg=17.0, seg=24, rings=10):
+    """Upper-lid shell: spherical cap above a plane through the eye centre.
+
+    The cap axis is the eye's up vector, pre-tilted about the eye normal so the lid edge follows
+    the window slant (outer side higher). Lid edge elevation = edge_deg at rest.
+    """
+    E, n, up, u = _frame_eye(L, side)
+    s = 1.0 if side == "L" else -1.0
+    r = L["lid_r"]
+    # pre-tilt: rotate `up` about n so the outer side (u) is higher
+    a = math.radians(pre_tilt_deg)
+    axis = normalize(up * math.cos(a) - u * math.sin(a))
+    xt = normalize(np.cross(axis, n))   # horizontal along the lid edge
+    yt = np.cross(axis, xt)             # ~ forward (toward n)
+    if np.dot(yt, n) < 0:
+        yt = -yt
+    polar_edge = math.pi / 2 - math.radians(edge_deg)
+    verts, aux, uv = [], [], []
+    verts.append(E + axis * r)
+    aux.append((AUX_LID, 0.0, 0.5))
+    uv.append((0.5, 0.5))
+    for i in range(1, rings + 1):
+        th = polar_edge * i / rings
+        for j in range(seg):
+            ph = 2 * math.pi * j / seg
+            d = axis * math.cos(th) + (xt * math.cos(ph) + yt * math.sin(ph)) * math.sin(th)
+            verts.append(E + d * r)
+            aux.append((AUX_LID, i / rings, j / seg))
+            # one azimuthal-equidistant island per lid (smart projection split the cap into slivers
+            # that sampled the neighbouring mouth island's colour)
+            rho = 0.5 * i / rings
+            uv.append((0.5 + rho * math.cos(ph), 0.5 + rho * math.sin(ph)))
+    faces = []
+    for j in range(seg):
+        faces.append((0, 1 + (j + 1) % seg, 1 + j))
+    for i in range(rings - 1):
+        a0 = 1 + i * seg
+        b0 = 1 + (i + 1) * seg
+        for j in range(seg):
+            j1 = (j + 1) % seg
+            faces.append((a0 + j, a0 + j1, b0 + j1))
+            faces.append((a0 + j, b0 + j1, b0 + j))
+    verts = np.array(verts)
+    # make outward-facing (normal pointing away from E)
+    f = np.array(faces)
+    c = verts[f].mean(1)
+    nrm = np.cross(verts[f[:, 1]] - verts[f[:, 0]], verts[f[:, 2]] - verts[f[:, 0]])
+    if np.mean(np.einsum("ij,ij->i", nrm, c - E)) < 0:
+        f = f[:, ::-1]
+    return dict(verts=verts, faces=f, uv=np.array(uv), groups={"lid_" + side: np.ones(len(verts))}, aux=np.array(aux))
+
+
+# ----------------------------------------------------------------------------- mouth
+
+def _slot_point(L, x, a, b):
+    """Slot frame: x lateral, a along the slot normal (up), b forward from the hinge."""
+    return L["slot_H"] + np.array([x, 0.0, 0.0]) + L["slot_n"] * a + L["slot_f"] * b
+
+
+def _cone(L, base_c, tip, r_base, seg=6, kind=AUX_TOOTH, flat=1.0):
+    """Tooth cone: ring of `seg` verts around base_c, tip vertex, closed base."""
+    ax = normalize(tip - base_c)
+    t1 = normalize(np.cross(ax, np.array([0.0, 0.0, 1.0])) if abs(ax[2]) < 0.9 else np.cross(ax, np.array([1.0, 0, 0])))
+    t2 = np.cross(ax, t1)
+    verts = []
+    for j in range(seg):
+        ph = 2 * math.pi * j / seg
+        verts.append(base_c + (t1 * math.cos(ph) * flat + t2 * math.sin(ph)) * r_base)
+    verts.append(tip)
+    verts.append(base_c - ax * r_base * 0.3)
+    faces = []
+    for j in range(seg):
+        j1 = (j + 1) % seg
+        faces.append((j, j1, seg))
+        faces.append((j1, j, seg + 1))
+    v = np.array(verts)
+    f = np.array(faces)
+    cen = v.mean(0)
+    nrm = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    if np.mean(np.einsum("ij,ij->i", nrm, v[f].mean(1) - cen)) < 0:
+        f = f[:, ::-1]
+    aux = np.tile([kind, 0.0, 0.0], (len(v), 1))
+    aux[seg, 1] = 1.0  # tip
+    return v, f, aux
+
+
+def _box(c, half, R, kind):
+    """Small oriented box (8 verts, 12 tris). R rows = local axes."""
+    sx, sy, sz = half
+    loc = np.array([[x, y, z] for x in (-sx, sx) for y in (-sy, sy) for z in (-sz, sz)])
+    v = c + loc @ R
+    f = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1],
+                  [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+    cen = v.mean(0)
+    nrm = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    flip = np.einsum("ij,ij->i", nrm, v[f].mean(1) - cen) < 0
+    f[flip] = f[flip][:, ::-1]
+    aux = np.tile([kind, 0.0, 0.0], (len(v), 1))
+    return v, f, aux
+
+
+def mouth(L):
+    """Upper fangs/incisors (head), lower fangs/incisors + tongue (jaw), gum ridges."""
+    t = L["slot_t"]
+    pieces = []  # (verts, faces, aux, bone)
+    R_slot = np.stack([np.array([1.0, 0, 0]), L["slot_n"], L["slot_f"]])
+    # upper canines: roots inside the upper lip, tips reach into the lower jaw at rest
+    for s in (1.0, -1.0):
+        base = _slot_point(L, s * 0.0118, t / 2 + 0.0022, 0.0598)
+        tip = _slot_point(L, s * 0.0112, -t / 2 - 0.0026, 0.0590)
+        v, f, a = _cone(L, base, tip, 0.00235, seg=6, flat=0.8)
+        pieces.append((v, f, a, "head"))
+        # lower canines
+        base = _slot_point(L, s * 0.0090, -t / 2 - 0.0020, 0.0560)
+        tip = _slot_point(L, s * 0.0094, t / 2 + 0.0012, 0.0566)
+        v, f, a = _cone(L, base, tip, 0.0019, seg=6, flat=0.8)
+        pieces.append((v, f, a, "jaw"))
+    # incisors: small blocks between the canines
+    for i in range(6):
+        x = -0.0064 + i * 0.00256
+        cu = _slot_point(L, x, t / 2 + 0.0005, 0.0600 - 0.0012 * (abs(x) / 0.0064) ** 2)
+        v, f, a = _box(cu, (0.0010, 0.0013, 0.0007), R_slot, AUX_TOOTH)
+        pieces.append((v, f, a, "head"))
+        cl = _slot_point(L, x * 0.92, -t / 2 - 0.0004, 0.0570 - 0.0012 * (abs(x) / 0.0064) ** 2)
+        v, f, a = _box(cl, (0.0009, 0.0011, 0.0006), R_slot, AUX_TOOTH)
+        pieces.append((v, f, a, "jaw"))
+    # gum ridges along the tooth rows (dark pink), just inside the walls
+    for bone, aa, bb in (("head", t / 2 + 0.0006, 0.0585), ("jaw", -t / 2 - 0.0006, 0.0552)):
+        segs = 8
+        for k in range(segs):
+            th0 = math.pi * (k / segs)
+            th1 = math.pi * ((k + 1) / segs)
+            rx, rz = 0.0128, 0.0075
+            p0 = _slot_point(L, rx * math.cos(th0), aa, bb - rz * (1 - math.sin(th0)) * 0.0 - 0.006 * (1 - math.sin(th0)))
+            p1 = _slot_point(L, rx * math.cos(th1), aa, bb - 0.006 * (1 - math.sin(th1)))
+            c = (p0 + p1) / 2
+            dirv = normalize(p1 - p0)
+            R = np.stack([dirv, L["slot_n"], np.cross(dirv, L["slot_n"])])
+            v, f, a = _box(c, (np.linalg.norm(p1 - p0) / 2 + 0.0004, 0.0011, 0.0012), R, AUX_GUM)
+            pieces.append((v, f, a, bone))
+    # tongue: flattened half-ellipsoid on the mouth floor (jaw)
+    nu, nv = 10, 7
+    tv, ta = [], []
+    for i in range(nu + 1):
+        fu = i / nu                       # back (0) -> tip (1)
+        b = 0.016 + fu * 0.037
+        half_w = 0.0108 * math.sin(math.pi * (0.18 + 0.82 * fu) ** 0.8) if fu < 1 else 0.0
+        for j in range(nv + 1):
+            fv = j / nv * 2 - 1           # -1..1 across
+            x = fv * max(half_w, 0.0006)
+            hump = (1 - fv * fv) ** 0.6
+            groove = 0.00045 * math.exp(-(fv / 0.22) ** 2)
+            a = -t / 2 + 0.0004 + 0.0013 * hump * math.sin(math.pi * min(1.0, 0.15 + fu)) - groove
+            if j in (0, nv):
+                a = -t / 2 - 0.0016
+            tv.append(_slot_point(L, x, a, b))
+            ta.append((AUX_TONGUE, fu, (fv + 1) / 2))
+    tf = []
+    for i in range(nu):
+        for j in range(nv):
+            a0 = i * (nv + 1) + j
+            b0 = (i + 1) * (nv + 1) + j
+            tf.append((a0, a0 + 1, b0 + 1))
+            tf.append((a0, b0 + 1, b0))
+    tv = np.array(tv)
+    tf = np.array(tf)
+    # orient upward (+slot_n)
+    nrm = np.cross(tv[tf[:, 1]] - tv[tf[:, 0]], tv[tf[:, 2]] - tv[tf[:, 0]])
+    if np.mean(nrm @ L["slot_n"]) < 0:
+        tf = tf[:, ::-1]
+    pieces.append((tv, tf, np.array(ta), "jaw"))
+    # merge
+    verts, faces, aux, gh, gj = [], [], [], [], []
+    off = 0
+    for v, f, a, bone in pieces:
+        verts.append(v)
+        faces.append(f + off)
+        aux.append(a)
+        w = np.ones(len(v))
+        gh.append(w if bone == "head" else w * 0)
+        gj.append(w if bone == "jaw" else w * 0)
+        off += len(v)
+    return dict(verts=np.concatenate(verts), faces=np.concatenate(faces), uv=None,
+                groups={"head": np.concatenate(gh), "jaw": np.concatenate(gj)}, aux=np.concatenate(aux))
+
+
+# ----------------------------------------------------------------------------- whiskers
+
+def whiskers(L, per_side=4, seg=6):
+    """Tapered crossed ribbons fanning out of each whisker pad."""
+    verts, faces, gl, gr, uvs = [], [], [], [], []
+    off = 0
+    for s, side in ((1.0, "L"), (-1.0, "R")):
+        pad = L["pad_c_" + side]
+        for k in range(per_side):
+            fk = k / (per_side - 1) - 0.5           # -0.5 .. 0.5 (top .. bottom)
+            root = pad + np.array([s * 0.0105, 0.0042 - 0.0062 * (fk + 0.5), 0.0085 - 0.0018 * abs(fk)])
+            length = 0.068 - 0.010 * abs(fk) + (0.006 if k == 1 else 0.0)
+            elev = math.radians(14 - 22 * (fk + 0.5))           # fan from up to down
+            yaw = math.radians(16 + 8 * (fk + 0.5))             # outward, slightly forward
+            d0 = normalize(np.array([s * math.cos(elev) * math.cos(yaw), math.sin(elev), math.cos(elev) * math.sin(yaw)]))
+            droop = np.array([0.0, -1.0, -0.25])
+            pts = []
+            for i in range(seg + 1):
+                tt = i / seg
+                p = root + d0 * length * tt + droop * 0.010 * tt * tt
+                pts.append(p)
+            pts = np.array(pts)
+            for ribbon in range(2):
+                for i in range(seg + 1):
+                    tt = i / seg
+                    w = 0.00105 * (1 - tt) + 0.00018 * tt
+                    tang = normalize(pts[min(i + 1, seg)] - pts[max(i - 1, 0)])
+                    side_v = normalize(np.cross(tang, np.array([0.0, 1.0, 0.0]))) if ribbon == 0 else normalize(np.cross(tang, np.cross(tang, np.array([0.0, 1.0, 0.0]))))
+                    verts.append(pts[i] + side_v * w)
+                    verts.append(pts[i] - side_v * w)
+                    uvs.append((0.0, tt))
+                    uvs.append((1.0, tt))
+                    gl += [1.0 if side == "L" else 0.0] * 2
+                    gr += [1.0 if side == "R" else 0.0] * 2
+                for i in range(seg):
+                    a = off + 2 * i
+                    faces.append((a, a + 1, a + 3))
+                    faces.append((a, a + 3, a + 2))
+                off += 2 * (seg + 1)
+    verts = np.array(verts)
+    return dict(verts=verts, faces=np.array(faces), uv=np.array(uvs),
+                groups={"whisker_L": np.array(gl), "whisker_R": np.array(gr)}, aux=None)
+
+
+# ----------------------------------------------------------------------------- chain guide
+
+def chain_guide(L, J, sdf_sample, n=24, offset=0.0068):
+    """Closed 24-vertex loop around the neck base, lowest point near socket_chain.
+
+    sdf_sample(points (M,3)) -> signed distance. Ray-marches outward from the loop centre in
+    a tilted plane to find the fur surface, then pushes the loop out by `offset`.
+    """
+    sc = J["socket_chain"]
+    c = np.array([0.0, 0.287, 0.152])
+    front = normalize(sc - c)
+    side = np.array([1.0, 0.0, 0.0])
+    pts = []
+    for k in range(n):
+        ph = 2 * math.pi * k / n
+        d = normalize(front * math.cos(ph) + side * math.sin(ph))
+        # march
+        ts = np.linspace(0.0, 0.12, 241)
+        q = c[None, :] + ts[:, None] * d[None, :]
+        f = sdf_sample(q)
+        idx = np.nonzero(f > 0)[0]
+        i = int(idx[0]) if len(idx) else len(ts) - 1
+        t0 = ts[max(i - 1, 0)]
+        t1 = ts[i]
+        f0, f1 = f[max(i - 1, 0)], f[i]
+        tz = t0 + (t1 - t0) * (0 - f0) / (f1 - f0 + 1e-12)
+        pts.append(c + d * (tz + offset))
+    pts = np.array(pts)
+    # smooth the loop a little (2 passes)
+    for _ in range(2):
+        pts = 0.5 * pts + 0.25 * (np.roll(pts, 1, 0) + np.roll(pts, -1, 0))
+    return pts

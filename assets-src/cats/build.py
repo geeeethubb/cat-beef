@@ -1,0 +1,601 @@
+"""Cat Beef cat pipeline (headless Blender 5.2).
+
+  blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- [--only mango,cash,base] [--voxel 1.5] [--tris 6800]
+
+Builds public/assets/cats/{mango,cash,cat_base}.glb, coat_<name>.jpg, coats.json and
+assets-src/cats/_build/report.json. Everything is procedural: SDF anatomy -> OpenVDB surface ->
+QEM decimation (faceted) -> UV atlas -> Cycles bakes (position/normal/centroid/aux/AO) ->
+numpy-painted coats -> contract rig + weights + shape keys -> glTF -> JSON post-process.
+"""
+import json
+import math
+import os
+import sys
+import time
+
+sys.dont_write_bytecode = True  # keep __pycache__ out of the source tree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bpy  # noqa: E402
+import numpy as np  # noqa: E402
+
+from catlib import anatomy, atlas, bake, bl, contract, export, mesher, paint, parts, planes, rig, sdf  # noqa: E402
+from catlib.contract import bl_to_gl, gl_to_bl  # noqa: E402
+
+T = {}
+REPORT = {"timings_s": T}
+FUR_BOUNCE = (0.085, 0.063, 0.042)   # emissive = coat x this (linear): warm fill in the shadow sides
+
+
+def tick(key, t0):
+    T[key] = round(time.perf_counter() - t0, 3)
+    print("[cats] %-28s %7.2fs" % (key, T[key]))
+    sys.stdout.flush()
+
+
+def parse_args():
+    a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2}
+    i = 0
+    while i < len(a):
+        k = a[i].lstrip("-")
+        if i + 1 < len(a) and not a[i + 1].startswith("--"):
+            opt[k] = a[i + 1]
+            i += 2
+        else:
+            opt[k] = True
+            i += 1
+    opt["only"] = [s.strip() for s in str(opt["only"]).split(",") if s.strip()]
+    opt["voxel"] = float(opt["voxel"]) / 1000.0
+    opt["tris"] = int(opt["tris"])
+    opt["res"] = int(opt["res"])
+    opt["ss"] = max(1, int(opt["ss"]))
+    return opt
+
+
+# ----------------------------------------------------------------------------- geometry
+
+def build_geometry(J, geo_variant, opt):
+    t0 = time.perf_counter()
+    node, L = anatomy.build_body(J, geo_variant)
+    grid = sdf.Grid((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34), opt["voxel"])
+    f = sdf.evaluate(node, grid)
+    tick(geo_variant + ".sdf_eval", t0)
+    t0 = time.perf_counter()
+    high, _ = mesher.build_high("high_" + geo_variant, f, grid, smooth_iters=3)
+    tick(geo_variant + ".extract", t0)
+    REPORT.setdefault(geo_variant, {})["high_verts"] = len(high.data.vertices)
+    t0 = time.perf_counter()
+    low = bpy.data.objects.new("body", high.data.copy())
+    low.data.name = "body_geo"
+    bl.link(low)
+    w = mesher.detail_weights(mesher.verts_gl(low))
+    n = mesher.decimate(low, opt["tris"], detail=w, detail_factor=float(opt.get("detail_factor", mesher.DETAIL_FACTOR)))
+    tick(geo_variant + ".decimate", t0)
+    REPORT[geo_variant]["body_tris"] = n
+    bpy.data.objects.remove(high, do_unlink=True)
+    t0 = time.perf_counter()
+    REPORT[geo_variant]["planes"] = planes.planarize_body(low, L)
+    planes.set_region_normals(low)      # one shared normal per designed plane (custom split normals)
+    tick(geo_variant + ".planes", t0)
+
+    # sampler for the chain guide (trilinear on the grid)
+    def sample(Q):
+        g = (Q - grid.lo[None, :]) / grid.h
+        i0 = np.clip(np.floor(g).astype(int), 0, np.array(grid.shape) - 2)
+        fr = g - i0
+        acc = 0.0
+        for dx in (0, 1):
+            for dy in (0, 1):
+                for dz in (0, 1):
+                    wgt = (fr[:, 0] if dx else 1 - fr[:, 0]) * (fr[:, 1] if dy else 1 - fr[:, 1]) * (fr[:, 2] if dz else 1 - fr[:, 2])
+                    acc = acc + wgt * f[i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
+        return acc
+
+    return low, L, sample
+
+
+def make_part(name, d, smooth=False):
+    ob = bl.obj_from_gl(name, d["verts"], d["faces"].tolist() if isinstance(d["faces"], np.ndarray) else d["faces"])
+    ob.data.name = name + "_geo"
+    if d.get("uv") is not None:
+        uvl = ob.data.uv_layers.new(name="UVMap")
+        lv = np.empty(len(ob.data.loops), np.int32)
+        ob.data.loops.foreach_get("vertex_index", lv)
+        uvl.data.foreach_set("uv", np.ascontiguousarray(d["uv"][lv], np.float32).ravel())
+    if d.get("aux") is not None:
+        bake.add_point_vec_attr(ob, "aux", d["aux"])
+    rig.assign_groups(ob, list(d["groups"].keys()), np.stack(list(d["groups"].values()), 1))
+    if smooth:
+        bl.shade_smooth(ob.data)
+    return ob
+
+
+# ----------------------------------------------------------------------------- UV atlas
+
+def _uv_area_ratio(ob, face_mask):
+    me = ob.data
+    tri = bl.tris_np(me)
+    co = bl.verts_np(me)
+    uv = np.empty(len(me.loops) * 2, np.float32)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 3, 2).astype(np.float64)
+    a3 = 0.5 * np.linalg.norm(np.cross(co[tri[:, 1]] - co[tri[:, 0]], co[tri[:, 2]] - co[tri[:, 0]]), axis=1)
+    e1 = uv[:, 1] - uv[:, 0]
+    e2 = uv[:, 2] - uv[:, 0]
+    a2 = 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0])
+    m = face_mask
+    return a2[m].sum() / max(a3[m].sum(), 1e-12)
+
+
+def _scale_uv_faces(ob, face_mask, s):
+    me = ob.data
+    uv = np.empty(len(me.loops) * 2, np.float32)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    uv = uv.reshape(-1, 2)
+    ls = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_start", ls)
+    lt = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_total", lt)
+    loops = np.concatenate([np.arange(a, a + b) for a, b in zip(ls[face_mask], lt[face_mask])]) if face_mask.any() else np.array([], int)
+    uv[loops] *= s
+    me.uv_layers.active.data.foreach_set("uv", uv.ravel())
+
+
+def _smart(ob, face_mask, angle=66.0):
+    me = ob.data
+    if not me.uv_layers:
+        me.uv_layers.new(name="UVMap")
+    bl.make_active(ob)
+    me.polygons.foreach_set("select", face_mask)
+    me.update()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(angle), island_margin=0.0, area_weight=0.0,
+                             correct_aspect=True, scale_to_bounds=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def _loop_uvs(me):
+    uv = np.empty(len(me.loops) * 2, np.float32)
+    me.uv_layers.active.data.foreach_get("uv", uv)
+    return uv.reshape(-1, 2).astype(np.float64)
+
+
+def _set_loop_uvs(me, uv):
+    me.uv_layers.active.data.foreach_set("uv", np.ascontiguousarray(uv, np.float32).ravel())
+
+
+def _island_loops(ob):
+    """Loop indices of each UV island (faces joined across edges whose UVs match at both ends)."""
+    import bmesh
+    me = ob.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    uvl = bm.loops.layers.uv.active
+    parent = list(range(len(bm.faces)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for e in bm.edges:
+        lk = list(e.link_loops)
+        if len(lk) != 2:
+            continue
+        la, lb = lk
+        a1, a2 = la[uvl].uv, la.link_loop_next[uvl].uv
+        if lb.vert == la.vert:
+            b1, b2 = lb[uvl].uv, lb.link_loop_next[uvl].uv
+        else:
+            b1, b2 = lb.link_loop_next[uvl].uv, lb[uvl].uv
+        if (a1 - b1).length < 1e-6 and (a2 - b2).length < 1e-6:
+            ra, rb = find(la.face.index), find(lb.face.index)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+    roots = [find(f.index) for f in bm.faces]
+    bm.free()
+    ls = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_start", ls)
+    lt = np.empty(len(me.polygons), np.int32)
+    me.polygons.foreach_get("loop_total", lt)
+    groups = {}
+    for fi, r in enumerate(roots):
+        groups.setdefault(r, []).append(fi)
+    return [np.concatenate([np.arange(ls[f], ls[f] + lt[f]) for f in faces]) for _, faces in sorted(groups.items())]
+
+
+def _pad_islands(ob, pad):
+    """Inflate every UV island of `ob` along its principal axes by `pad` (UV units) so the next pack leaves a moat
+    of about `pad` around it. Returns what _unpad_islands needs."""
+    me = ob.data
+    uv = _loop_uvs(me)
+    rec = []
+    for loops in _island_loops(ob):
+        q = uv[loops]
+        c = q.mean(0)
+        d = q - c
+        _, E = np.linalg.eigh(d.T @ d)
+        loc = d @ E
+        h = np.maximum(np.abs(loc).max(0), 1e-5)
+        infl = (loc * ((h + pad) / h)) @ E.T
+        rec.append((loops, d.copy(), infl))
+        uv[loops] = c + infl
+    _set_loop_uvs(me, uv)
+    return rec
+
+
+def _unpad_islands(ob, rec):
+    """Put each island's own shape where the packer placed its inflated copy (same rotation and scale)."""
+    me = ob.data
+    uv = _loop_uvs(me)
+    for loops, d, infl in rec:
+        b = uv[loops]
+        c2 = b.mean(0)
+        A = infl[:, 0] + 1j * infl[:, 1]
+        B = (b[:, 0] - c2[0]) + 1j * (b[:, 1] - c2[1])
+        z = (np.conj(A) * B).sum() / max(float((np.abs(A) ** 2).sum()), 1e-18)
+        r = (c2[0] + 1j * c2[1]) + z * (d[:, 0] + 1j * d[:, 1])
+        uv[loops] = np.stack([r.real, r.imag], 1)
+    _set_loop_uvs(me, uv)
+
+
+def _pack(objs, margin):
+    bl.make_active(objs[0], also_select=objs[1:])
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")
+    try:
+        bpy.ops.uv.pack_islands(rotate=True, rotate_method="ANY", scale=True, margin_method="FRACTION", margin=margin,
+                                shape_method="CONCAVE")
+    except TypeError as exc:
+        print("pack_islands fallback:", exc)
+        bpy.ops.uv.pack_islands(rotate=True, margin=margin)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def unwrap_atlas(body, extras, L, head_density=1.8, margin=0.0035, mouth_moat=0.006):
+    """Body: charts + seams + angle-based unwrap (catlib/atlas), one texel density per zone.
+    Lids: their own single azimuthal island (parts.lid). Mouth: smart projection.
+    Then everything is packed into one atlas. The mouth's many small islands (red gums, white teeth, pink tongue)
+    get an extra moat of `mouth_moat` so their colours do not bleed into a neighbouring fur chart through
+    mipmaps and JPEG chroma subsampling."""
+    lab, head, st = atlas.body_atlas(body)
+    ref = atlas.normalize_density(body, lab, head, head_density)
+    for ob, dens in extras:
+        m = np.ones(len(ob.data.polygons), bool)
+        if not ob.data.uv_layers:
+            _smart(ob, m, 70.0)
+        r = _uv_area_ratio(ob, m)
+        _scale_uv_faces(ob, m, math.sqrt(ref * dens / r))
+    # pack everything together; then once more with the mouth islands inflated, and shrink them back
+    objs = [body] + [o for o, _ in extras]
+    _pack(objs, margin)
+    pads = [(o, _pad_islands(o, mouth_moat)) for o, _ in extras if o.name.startswith("mouth")] if mouth_moat > 0 else []
+    if pads:
+        _pack(objs, margin)
+        for o, rec in pads:
+            _unpad_islands(o, rec)
+        st["mouth_islands"] = sum(len(rec) for _, rec in pads)
+    # report usage + texel density (px / cm at 1024)
+    tot2 = 0.0
+    for ob in objs:
+        uv = atlas.uv_tris(ob.data)
+        e1 = uv[:, 1] - uv[:, 0]
+        e2 = uv[:, 2] - uv[:, 0]
+        tot2 += 0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]).sum()
+    r, a3 = atlas.stretch(body)
+    dens = np.sqrt(r) * 1024 / 100.0
+    st.update({"uv_used": round(float(tot2), 3), "head_faces": int(head.sum()),
+               "px_per_cm_body": round(float(np.average(dens[~head], weights=a3[~head])), 2),
+               "px_per_cm_head": round(float(np.average(dens[head], weights=a3[head])), 2),
+               "flipped_after_pack": int(atlas.flipped(body.data, lab).sum())})
+    return st
+
+
+# ----------------------------------------------------------------------------- textures
+
+def save_jpg(rgb8, path, quality=90):
+    """rgb8: (h, w, 3) uint8, row 0 = bottom (Blender convention)."""
+    h, w, _ = rgb8.shape
+    img = bpy.data.images.new("_save", w, h, alpha=False, float_buffer=False)
+    img.colorspace_settings.name = "sRGB"
+    px = np.concatenate([rgb8.astype(np.float32) / 255.0, np.ones((h, w, 1), np.float32)], -1)
+    img.pixels.foreach_set(px.ravel())
+    img.filepath_raw = path
+    img.file_format = "JPEG"
+    sc = bpy.context.scene
+    sc.render.image_settings.file_format = "JPEG"
+    sc.render.image_settings.quality = quality
+    try:
+        img.save(filepath=path, quality=quality)
+    except TypeError:
+        img.save_render(path, scene=sc)
+    bpy.data.images.remove(img)
+
+
+def paint_atlas(maps, J, L, coat, stride=1, chunk=900_000):
+    """Paint the coat at every covered texel of the bake maps (every `stride`-th texel per axis),
+    in chunks so a supersampled (2x) atlas stays within memory."""
+    if stride > 1:
+        maps = {k: v[::stride, ::stride] for k, v in maps.items()}
+    mask = maps["mask"]
+    res = mask.shape[0]
+    flat = {k: maps[k][mask] for k in ("position", "normal", "fc", "cc", "aux", "ao")}
+    n = int(mask.sum())
+    lin = np.zeros((n, 3))
+    for a in range(0, n, chunk):
+        b = min(n, a + chunk)
+        lin[a:b] = _paint_texels({k: v[a:b] for k, v in flat.items()}, J, L, coat)
+    out = np.zeros((res, res, 3))
+    out[mask] = lin
+    out[~mask] = lin.mean(0)
+    return out
+
+
+def _paint_texels(m, J, L, coat):
+    P = bl_to_gl(m["position"][:, :3].astype(np.float64))
+    N = bl_to_gl(m["normal"][:, :3].astype(np.float64))
+    N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
+    C = m["fc"][:, :3].astype(np.float64)
+    zero = np.linalg.norm(C, axis=1) < 1e-9
+    C = bl_to_gl(C)
+    C[zero] = P[zero]
+    CC = m["cc"][:, :3].astype(np.float64)
+    zc = np.linalg.norm(CC, axis=1) < 1e-9
+    CC = bl_to_gl(CC)
+    CC[zc] = C[zc]
+    aux = m["aux"][:, :3].astype(np.float64)
+    ao = m["ao"][:, 0].astype(np.float64)
+    # lid texels are painted with the fur just outside the eye (pushed out radially to the brow)
+    lid = np.round(aux[:, 0] * 10).astype(int) == 1
+    if np.any(lid):
+        E = np.where((P[lid, 0] > 0)[:, None], L["eye_c_L"][None, :], L["eye_c_R"][None, :])
+        for A in (P, C, CC):
+            A[lid] = E + (A[lid] - E) * 1.3
+    R = paint.Regions(P, N, C, J, L)
+    R.CC = CC
+    return paint.paint(R, coat, aux, ao)
+
+
+def downsample(lin, f):
+    h, w, c = lin.shape
+    return lin.reshape(h // f, f, w // f, f, c).mean((1, 3))
+
+
+# ----------------------------------------------------------------------------- materials
+
+def fur_material(name, img_path, double_sided=False, image=None):
+    mat = bpy.data.materials.new(name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = image or bpy.data.images.load(img_path, check_existing=False)
+    tex.image.colorspace_settings.name = "sRGB"
+    mat.use_backface_culling = not double_sided
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.88
+    bsdf.inputs["Metallic"].default_value = 0.0
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def plain_material(name, rgb, rough=0.5, img_path=None):
+    mat = bpy.data.materials.new(name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (*rgb, 1.0)
+    bsdf.inputs["Roughness"].default_value = rough
+    if img_path:
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(img_path, check_existing=False)
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    mat.use_backface_culling = False
+    return mat
+
+
+def set_material(ob, mat):
+    ob.data.materials.clear()
+    ob.data.materials.append(mat)
+
+
+# ----------------------------------------------------------------------------- main
+
+def build_variant_geometry(J, C, geo_variant, opt, with_chain):
+    """Everything up to (and including) bakes for one geometric variant."""
+    body, L, sample = build_geometry(J, geo_variant, opt)
+    t0 = time.perf_counter()
+    eyes = {s: make_part("eye_" + s, parts.eyeball(L, s), smooth=True) for s in ("L", "R")}
+    lids = {s: make_part("lid_" + s, parts.lid(L, s), smooth=True) for s in ("L", "R")}
+    mouth = make_part("mouth", parts.mouth(L))
+    wh = make_part("whiskers", dict(parts.whiskers(L), uv=None))   # plain material: no UVs (validator: unused TEXCOORD_0)
+    tick(geo_variant + ".parts", t0)
+    chain = None
+    if with_chain:
+        loop = parts.chain_guide(L, J, sample)
+        me = bpy.data.meshes.new("chain_guide_geo")
+        me.from_pydata(gl_to_bl(loop).tolist(), [(i, (i + 1) % len(loop)) for i in range(len(loop))], [])
+        me.update()
+        chain = bpy.data.objects.new("chain_guide", me)
+        bl.link(chain)
+        REPORT[geo_variant]["chain_guide_lowest_y"] = round(float(loop[:, 1].min()), 4)
+    # atlas
+    t0 = time.perf_counter()
+    bake.add_point_vec_attr(body, "aux", np.zeros((len(body.data.vertices), 3)))
+    bake.add_face_centroid_attr(body)
+    for o in (lids["L"], lids["R"], mouth):
+        bake.add_face_centroid_attr(o)
+        bake.add_face_centroid_attr(o, "cc")
+    uvinfo = unwrap_atlas(body, [(lids["L"], 1.6), (lids["R"], 1.6), (mouth, 1.4)], L)
+    REPORT[geo_variant]["uv"] = uvinfo
+    tick(geo_variant + ".uv", t0)
+    # bakes
+    t0 = time.perf_counter()
+    targets = [body, lids["L"], lids["R"], mouth]
+    occl = [eyes["L"], eyes["R"]]
+    wh.hide_render = True
+    ss = opt["ss"]
+    maps, bt = bake.bake_maps(targets, occl, res=opt["res"] * ss, margin=12 * ss, ao_samples=int(opt.get("ao_spp", 128)),
+                              ao_distance=0.055)
+    wh.hide_render = False
+    T.update({geo_variant + "." + k: v for k, v in bt.items()})
+    tick(geo_variant + ".bakes", t0)
+    return dict(body=body, L=L, eyes=eyes, lids=lids, mouth=mouth, whiskers=wh, chain=chain, maps=maps)
+
+
+def rig_variant(G, J, C):
+    t0 = time.perf_counter()
+    rg = rig.build_armature(C, "rig")
+    names, W = rig.body_weights(G["body"], J, G["L"], C)
+    tick("weights", t0)
+    t0 = time.perf_counter()
+    rig.shape_keys(G["body"], G["L"], J)
+    tick("shape_keys", t0)
+    for o in [G["body"], G["eyes"]["L"], G["eyes"]["R"], G["lids"]["L"], G["lids"]["R"], G["mouth"], G["whiskers"]]:
+        rig.bind(o, rg)
+    if G["chain"] is not None:
+        ch = G["chain"]
+        mw = ch.matrix_world.copy()
+        ch.parent = rg
+        ch.parent_type = "BONE"
+        ch.parent_bone = "neck"
+        ch.matrix_world = mw
+    # custom properties -> glTF extras
+    G["body"]["cb_part"] = "body"
+    for s in ("L", "R"):
+        G["eyes"][s]["cb_part"] = "eye_" + s
+        G["eyes"][s]["cb_smooth"] = True
+        G["lids"][s]["cb_part"] = "lid_" + s
+    G["mouth"]["cb_part"] = "mouth"
+    G["whiskers"]["cb_part"] = "whiskers"
+    G["whiskers"]["cb_doubleSide"] = True
+    if G["chain"] is not None:
+        G["chain"]["cb_part"] = "chain_guide"
+        G["chain"]["cb_guide"] = True
+    return rg
+
+
+def main():
+    opt = parse_args()
+    t_all = time.perf_counter()
+    bl.clear_scene()
+    C = contract.load_contract()
+    J = contract.joints(C)
+    os.makedirs(contract.PUBLIC_DIR, exist_ok=True)
+    os.makedirs(contract.BUILD_DIR, exist_ok=True)
+    pub = contract.PUBLIC_DIR
+    bone_names = [b["name"] for b in C["bones"]]
+    # iris
+    iris = paint.iris_texture(256)
+    iris_path = os.path.join(contract.BUILD_DIR, "iris.jpg").replace("\\", "/")
+    save_jpg(paint.to_srgb8(iris), iris_path, 92)
+    coats_manifest = {}
+    jobs = []
+    if "base" in opt["only"] or "mango" in opt["only"]:
+        jobs.append(("base", [c for c in ("base", "mango") if c in opt["only"]]))
+    if "cash" in opt["only"]:
+        jobs.append(("cash", ["cash"]))
+    for geo, outs in jobs:
+        bl.clear_scene()
+        G = build_variant_geometry(J, C, geo, opt, with_chain=("mango" in outs))
+        # paint coats for this geometry
+        t0 = time.perf_counter()
+        textures = {}
+        coat_list = []
+        if geo == "base":
+            if "mango" in outs:
+                coat_list.append(("mango", 1024))
+            if "base" in outs:
+                coat_list += [("sleeper", 512), ("brownTabby", 512), ("black", 512), ("calico", 512), ("grey", 512)]
+        else:
+            coat_list.append(("cash", 1024))
+        bake_res = G["maps"]["mask"].shape[0]
+        for coat, size in coat_list:
+            t1 = time.perf_counter()
+            # paint at 2x the output size (or the bake size if smaller), then box-filter down: 4 samples/texel
+            stride = max(1, bake_res // (size * opt["ss"])) if bake_res >= size * opt["ss"] else 1
+            lin = paint_atlas(G["maps"], J, G["L"], coat, stride=stride)
+            if size < lin.shape[0]:
+                lin = downsample(lin, lin.shape[0] // size)
+            path = os.path.join(pub, "coat_%s.jpg" % coat).replace("\\", "/")
+            save_jpg(paint.to_srgb8(lin), path, 90 if size >= 1024 else 88)
+            textures[coat] = path
+            coats_manifest[coat] = {"texture": "coat_%s.jpg" % coat, "size": size, "iris": paint.EYE_TINTS[coat],
+                                    "glb": "cash.glb" if coat == "cash" else ("mango.glb" if coat == "mango" else "cat_base.glb")}
+            tick("paint." + coat, t1)
+        tick(geo + ".paint_all", t0)
+        rg = rig_variant(G, J, C)
+        # materials + export per output
+        for out_name in outs:
+            coat = {"base": "sleeper", "mango": "mango", "cash": "cash"}[out_name]
+            for o in [G["body"], G["lids"]["L"], G["lids"]["R"], G["mouth"], G["eyes"]["L"], G["eyes"]["R"], G["whiskers"]]:
+                o.data.materials.clear()
+            for mname in ("fur", "fur_parts", "eye", "whisker"):
+                if mname in bpy.data.materials:
+                    bpy.data.materials.remove(bpy.data.materials[mname])
+            fur = fur_material("fur", textures[coat])
+            fur_parts = fur_material("fur_parts", None, double_sided=True,
+                                     image=fur.node_tree.nodes["Image Texture"].image)
+            eye = plain_material("eye", (1, 1, 1), 0.25, iris_path)
+            whm = plain_material("whisker", (0.9, 0.88, 0.84), 0.6)
+            set_material(G["body"], fur)
+            for o in [G["lids"]["L"], G["lids"]["R"], G["mouth"]]:
+                set_material(o, fur_parts)
+            for s in ("L", "R"):
+                set_material(G["eyes"][s], eye)
+            set_material(G["whiskers"], whm)
+            objs = [rg, G["body"], G["eyes"]["L"], G["eyes"]["R"], G["lids"]["L"], G["lids"]["R"], G["mouth"], G["whiskers"]]
+            if out_name == "mango" and G["chain"] is not None:
+                objs.append(G["chain"])
+            rg["cb_cat"] = out_name
+            rg["cb_coat"] = coat
+            fname = {"base": "cat_base.glb", "mango": "mango.glb", "cash": "cash.glb"}[out_name]
+            path = os.path.join(pub, fname).replace("\\", "/")
+            t1 = time.perf_counter()
+            export.export_glb(path, objs, rg, normals=True)
+            tint = paint.hex_lin(paint.EYE_TINTS[coat]).tolist()
+            # warm bounce in the shadow sides (the coat itself as a faint emissive): hero cats only, the
+            # runtime's applyCoat swaps only .map on the shared cat_base material
+            fur_spec = {"roughnessFactor": 0.86, "metallicFactor": 0.0}
+            if out_name in ("mango", "cash"):
+                fur_spec["emissiveFromBase"] = list(FUR_BOUNCE)
+            info = export.postprocess(path, bone_names, materials={
+                "eye": {"baseColorFactor": tint + [1.0], "roughnessFactor": 0.22, "metallicFactor": 0.0,
+                        "emissiveFromBase": [t * 0.28 for t in tint], "doubleSided": False},   # closed spheres
+                "fur": dict(fur_spec, doubleSided=False),
+                "fur_parts": dict(fur_spec, doubleSided=True),
+                "whisker": {"baseColorFactor": [0.86, 0.84, 0.8, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.0, "doubleSided": True},
+            }, extras={"cb_cat": out_name, "cb_coat": coat, "generator": "assets-src/cats/build.py"},
+                smooth_meshes=("eye_L_geo", "eye_R_geo"), plane_meshes=("body_geo",),
+                prim_extras={"body_geo": {"limbWeightsLimited": True}})
+            tick("export." + out_name, t1)
+            REPORT.setdefault("files", {})[fname] = {"bytes": os.path.getsize(path), "summary": export.summarize(path),
+                                                     "postprocess": info}
+    # manifest
+    man_path = os.path.join(pub, "coats.json")
+    old = {}
+    if os.path.exists(man_path):
+        with open(man_path, "r", encoding="utf-8") as fh:
+            try:
+                old = json.load(fh).get("coats", {})
+            except Exception:
+                old = {}
+    old.update(coats_manifest)
+    with open(man_path, "w", encoding="utf-8") as fh:
+        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout (mango.glb uses the same mesh; cash.glb has its own notched-ear mesh and UVs). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
+                   "bounce": [round(float(t), 4) for t in FUR_BOUNCE],
+                   "coats": old}, fh, indent=2)
+    tick("total", t_all)
+    with open(os.path.join(contract.BUILD_DIR, "report.json"), "w", encoding="utf-8") as fh:
+        json.dump(REPORT, fh, indent=2, default=str)
+    print("REPORT_JSON: " + json.dumps(REPORT, default=str))
+
+
+if __name__ == "__main__":
+    main()

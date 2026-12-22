@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Lab — cats</title>
+    <link rel="stylesheet" href="../src/app.css" />
+    <style>
+      #labels { position: absolute; inset: 0; pointer-events: none; font: 600 11px/1.2 system-ui, sans-serif; color: #fff8ee; }
+      #labels div { position: absolute; padding: 3px 6px; text-shadow: 0 1px 2px #0009; letter-spacing: 0.02em; }
+      #bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; justify-content: center; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+      #bar button { font: 600 12px system-ui, sans-serif; padding: 7px 9px; border-radius: 8px; border: 0; background: #2a1d16cc; color: #ffe9cf; }
+      #bar button.on { background: #ffb25ccc; color: #2a1d16; }
+      body.capture #bar { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="frame">
+        <canvas id="view"></canvas>
+        <div id="labels"></div>
+        <div id="bar"></div>
+      </div>
+    </div>
+    <script type="module" src="./cat.ts"></script>
+  </body>
+</html>

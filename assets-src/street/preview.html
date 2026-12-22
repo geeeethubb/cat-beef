@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Street set — proposal preview</title>
+    <link rel="stylesheet" href="../../src/app.css" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="frame">
+        <canvas id="view"></canvas>
+        <div id="hud"></div>
+      </div>
+    </div>
+    <!-- vite.config.ts keeps assets-src out of the file watcher, so the dev server caches this module: bump rev
+         after editing preview.ts (or restart the server) -->
+    <script type="module" src="./preview.ts?rev=2"></script>
+  </body>
+</html>
