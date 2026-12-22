@@ -12,6 +12,14 @@ Needs Node 24.
     npm run dev          # http://localhost:5173 (on a desktop the game sits in a centred portrait column)
     npm run dev:phone    # serves on your LAN; open the printed Network address on a phone
 
+Open the address Vite prints. The first load takes a few seconds while Vite prepares three.js, then tap the title. On a desktop, the browser's device toolbar (390x844, touch) gives the phone layout.
+
+If `npm run dev` stops with an error:
+- `Found another Vite dev process for this project at http://localhost:5173/`: a dev server for this folder is already running (Vite 8 allows one per folder). Open that address, or stop the other server (close its terminal) and run `npm run dev` again.
+- `Port 5173 is in use, trying another one...` is not an error: open the address it prints instead.
+- `npm.ps1 cannot be loaded because running scripts is disabled`: Windows PowerShell blocks npm's script shim. Run `npm.cmd install` and `npm.cmd run dev`, or use Command Prompt or Git Bash.
+- Vite asks for a newer Node.js: install Node 24 (`node -v` should print v24 or later).
+
 | Action | Touch | Keyboard |
 | --- | --- | --- |
 | Start, rematch | tap | Space or Enter |
