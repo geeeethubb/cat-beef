@@ -135,6 +135,17 @@ The held growl under the chew (the mix minus the mix without `growl`, over each 
 
 All of this comes from measurements and spectrograms. None of it has been checked by ear.
 
+### Natural yowl contours (checked, not adopted)
+
+Cash's takes are held on their pitch, and the game draws each la's rise and each wu's fall over them (`ARTIC`). Measured over the part a beat plays (0.3 s), their roughness is 23 c for the la (6–49) and 6 c for the wu (3–14). Roughness is the cents spread of the pitch contour around a parabola, in 200 ms windows. The synthesized voice measures 25–35 c on its wu. To replace the drawn glides with real contours, every voiced yowl of 0.45 s or more in bsb-0903, bsb-0817 and the two CC0 tomcat recordings on Commons ("Tomcat calling", "Tomcats conflict") was measured. That is 39 runs, and these numbers decided it:
+
+- A la and its wu come from one yowl, and every group needs at least five takes. Only four of the 39 runs rise at least 2 st over their first 250 ms and fall at least 2 st over their last 250 ms. Two are in bsb-0817 (HNR 10 and 12 dB). The other two are short, noisy calls in "Tomcats conflict" (0.5–0.7 s, HNR under 7 dB).
+- bsb-0817 is a distant recording of a night fight: −30 to −47 dBFS RMS and a harmonics-to-noise ratio of 8–16 dB, against 18–28 dB for most of bsb-0903's close yowls. Its rises and falls take a second or more, not the length of a syllable.
+- Natural roughness varies from 2 to 68 c, around 11 c on falling tails. 25–35 c is the synth's jitter, not what these cats do.
+- "Cat roar" 1–3 are hisses, and "Growling cat" 2 and 3 are low moans with no la or wu shape.
+
+So the held takes stay. Two things remain open: the la still starts after bsb-0903's opening leap, and the hot takes are still processed copies.
+
 ## The voice bank (recorded cats)
 
 `public/assets/audio/cats.mp3` is one MP3 sprite: mono, 44.1 kHz, 80 kbps, 65.7 s, 657,241 bytes. It holds 106 clips in 21 groups. `src/audio/samples/bank.ts` is its generated manifest: each clip's start, length, level and pitch, and the groups. Both are built by `assets-src/audio/build.py` from the 24 recordings listed in `assets-src/audio/SOURCES.md` (all CC0 or public domain).
