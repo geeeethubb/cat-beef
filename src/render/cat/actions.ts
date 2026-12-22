@@ -44,27 +44,43 @@ function arm(p: Pose, s: Side, up: number, fore: number, paw: number, w = 1, yaw
 
 /** Shoulder (upperarm joint) to paw-socket length at a slightly bent contact (m). Contract: 0.09 + 0.082 + 0.042. */
 const ARM_REACH = 0.172
+/** Strike arms may smear up to this length ratio (art 04/05 show long, stretched reaches)... */
+const STRETCH = 1.3
+/** ...so a lunge only closes what a stretched, slightly bent arm still lacks. */
+const STRETCHED_REACH = 0.25
 const MAX_LUNGE = 0.16
 
 /**
  * Explosive lunge that closes exactly the reach a planted cat lacks (GAME.md: plausible forelegs, reach
  * from the shoulders). Measured from the REST shoulder so it is stable frame to frame; distributed over
- * root (whole body shifts, hind paws stay planted), chest (spine stretches) and scapula (protraction).
+ * root (the whole body travels), chest (capped spine stretch) and scapula (capped protraction).
  * Returns the lunge length used.
  */
-function reachLunge(p: Pose, a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0): number {
+function reachLunge(p: Pose, a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0, stretch = true): number {
   if (k <= 0) return 0
   const sh = a.rig.restModelPos(`upperarm_${side}`, v())
   const g = a.rig.root.worldToLocal(goal.clone())
   const dir = g.sub(sh)
-  const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - ARM_REACH) + extra)
+  const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - (stretch ? STRETCHED_REACH : ARM_REACH)) + extra)
   dir.normalize()
   const L = need * k
   const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize()
-  p.root.x += flat.x * L * 0.35
-  p.root.z += flat.z * L * 0.35
-  p.off('chest', dir.x * L * 0.45, dir.y * L * 0.3 + 0.012 * k, dir.z * L * 0.45)
-  p.off(`scapula_${side}`, dir.x * L * 0.2, dir.y * L * 0.2, dir.z * L * 0.2)
+  // the WHOLE BODY travels: skinned spines cannot stretch more than a couple of centimetres without the
+  // coat tearing into a tube, so the chest and shoulder blade take a small capped share and the root the rest
+  const chestL = Math.min(0.022, L * 0.16)
+  const scapL = Math.min(0.014, L * 0.1)
+  const rootL = Math.max(0, L - chestL - scapL)
+  p.root.x += flat.x * rootL
+  p.root.z += flat.z * rootL
+  p.root.y += 0.008 * k
+  p.off('chest', dir.x * chestL, dir.y * chestL + 0.012 * k, dir.z * chestL)
+  p.off(`scapula_${side}`, dir.x * scapL, dir.y * scapL, dir.z * scapL)
+  // the hind legs push off and partly slide with the body; the other forepaw unweights and comes along
+  const slide = Math.min(1, rootL / 0.06)
+  p.plant.footL = Math.min(p.plant.footL, 1 - 0.55 * slide)
+  p.plant.footR = Math.min(p.plant.footR, 1 - 0.55 * slide)
+  const offPaw = other(side) === 'L' ? 'pawL' : 'pawR'
+  p.plant[offPaw] = Math.min(p.plant[offPaw], 1 - 0.7 * slide)
   // rise into it: shoulders come up toward the rival's head height; the chest turns the striking
   // shoulder forward (ry + brings the RIGHT shoulder forward) and the head stays back and away, so
   // the skulls never meet while the arm passes in front of the face
@@ -94,7 +110,9 @@ const defs = {
       p.lids(0.22 * lift).morph('brow_angry', 0.35 * lift).ears(0.55 * lift, 0.3 * lift, 0)
       p.rot('head', 5 * lift, 0, 0).rot('neck', -5 * lift)
       // shoulder lifts and the paw leaves the hood
-      p.off(`scapula_${s}`, 0.004 * wind, 0.032 * lift, -0.012 * wind)
+      // (shoulder blade offsets tent the coat into a fin; lift mostly by rolling the chest instead)
+      p.off(`scapula_${s}`, 0.003 * wind, 0.014 * lift, -0.008 * wind)
+      p.rot('chest', 0, 0, 6 * lift)
       p.plant.pawL = 1 - lift
       arm(p, s, -62 * wind, 74 * wind, 42 * wind, 1, 14 * wind)
       // weight transfers to the right legs, torso coils
@@ -140,7 +158,7 @@ const defs = {
       const back = ramp(t, reach + hang, reach + hang + 300, 'inOut')
       const pos = t < reach ? bez(p0, ctrl, goal, u) : goal
       const track = { actor: rival, socket: `socket_cheek_${facingCheek(s)}`, ref, k: t < reach ? u * (1 - wf) : 0 }
-      p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track }
+      p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track, stretch: STRETCH + 0.06 }
       p.plant.pawL = back
       // lunge: the shoulders and chest drive the reach (forelegs stay plausible)
       const lunge = Math.min(ramp(t, 0, reach, 'out'), 1 - back)
@@ -201,7 +219,7 @@ const defs = {
       const back = ramp(t, S.contactMs + S.holdMs, S.retractMs, 'inOut')
       const settle = 1 - ramp(t, S.retractMs, S.resumeMs, 'inOut')
       // 1) draw the shoulder back
-      p.off(`scapula_${s}`, 0, 0.012 * antic, -0.026 * antic * (1 - strikeU))
+      p.off(`scapula_${s}`, 0, 0.008 * antic, -0.014 * antic * (1 - strikeU))
       p.rot('chest', 0, (s === 'R' ? -9 : 9) * antic * (1 - strikeU), 0)
       p.plant[s === 'L' ? 'pawL' : 'pawR'] = back
       // 2) arc to the cheek, 3) hold, 4) retract
@@ -218,7 +236,7 @@ const defs = {
           ? { actor: rival, socket, ref, k: 0, latch: d }
           : { actor: rival, socket, ref, k: t < S.anticipationMs ? 0 : strikeU }
         : undefined
-      p.target[s] = { pos, w: 1 - back, track }
+      p.target[s] = { pos, w: 1 - back, track, stretch: STRETCH }
       p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
       // weight transfer into the slap: the lunge closes exactly the missing reach
       const into = Math.max(strikeU * (1 - back), 0) * settle
@@ -322,7 +340,7 @@ const defs = {
       p.rot('spine', -10 * k, -6 * k, 0).rot('chest', -10 * k, -10 * k, -6 * k)
       p.plant.pawR = 1 - k
       arm(p, s, -112 * k, 98 * k, 52 * k, 1, 22 * k)
-      p.off(`scapula_${s}`, 0, 0.03 * k, -0.03 * k)
+      p.off(`scapula_${s}`, 0, 0.012 * k, -0.012 * k)
       p.rot('head', -8 * k + shake * 0.3, -6 * k, shake * 0.4)
       p.jawOpen += 18 * k
       p.morph('snarl', k).morph('nose_wrinkle', 0.7 * k).lids(-0.15 * k).ears(0.6 * k, 0.2 * k)
@@ -346,7 +364,7 @@ const defs = {
       if (t < reach) pos = bez(cocked, ctrl, cheek, ease('in', t / reach))
       else pos = cheek.clone().lerp(through, ramp(t, reach + 60, reach + 260, 'out'))
       const back = ramp(t, 520, 900, 'inOut')
-      p.target[s] = { pos, w: 1 - back }
+      p.target[s] = { pos, w: 1 - back, stretch: STRETCH + 0.1 }
       p.plant.pawR = back
       const lunge = curve(t, [[0, 0], [reach, 1, 'out'], [420, 0.85], [900, 0, 'inOut']])
       reachLunge(p, a, s, cheek, lunge, 0.03)

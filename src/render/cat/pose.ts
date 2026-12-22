@@ -33,6 +33,8 @@ export interface PawTarget {
   /** 0..1 blend from planted/FK to this target. */
   w: number
   track?: ContactTrack
+  /** Cartoon reach (art 04/05): the arm may lengthen up to this ratio to land on an out-of-reach target. */
+  stretch?: number
 }
 
 export class Pose {

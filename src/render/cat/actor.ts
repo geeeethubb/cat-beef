@@ -47,6 +47,10 @@ const _v = new THREE.Vector3()
 const _v2 = new THREE.Vector3()
 const _v3 = new THREE.Vector3()
 const _v4 = new THREE.Vector3()
+const _s1 = new THREE.Vector3()
+const _s2 = new THREE.Vector3()
+const _s3 = new THREE.Vector3()
+const _s4 = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 
 export class CatActor {
@@ -271,8 +275,9 @@ export class CatActor {
       if (tgt && tgt.w > 0) {
         // the paw SOCKET (pad contact point) is the end effector: it lands exactly on the target
         const eff = rig.bone(`socket_paw_${s}`) ?? pw
-        const cur = eff.getWorldPosition(_v3)
-        this.ikResidual[s] = solveTwoBone(up, fo, eff, cur.lerp(tgt.pos, Math.min(1, tgt.w)), leftAxis, 1)
+        const goal = eff.getWorldPosition(_v3).lerp(tgt.pos, Math.min(1, tgt.w))
+        if (tgt.stretch && tgt.stretch > 1) this.stretchArm(up, fo, pw, eff, goal, tgt.stretch)
+        this.ikResidual[s] = solveTwoBone(up, fo, eff, goal, leftAxis, 1)
       } else if (pl && plantW > 0) {
         solveTwoBone(up, fo, pw, _v2.copy(pl.pos).add(this.ground), leftAxis, plantW)
         setWorldQuaternion(pw, pl.quat, plantW)
@@ -524,6 +529,40 @@ export class CatActor {
           ry: ej.ry + Math.max(-lim, Math.min(lim, yaw)) * p.look,
         })
       }
+    }
+  }
+
+  /**
+   * Smear-style reach: lengthen the upper arm and forearm segments (joint positions scale along their own
+   * bone axes; resetPose restores them every frame) by just enough to land on `goal`, up to `maxRatio`.
+   */
+  private stretchArm(
+    up: THREE.Object3D,
+    fo: THREE.Object3D,
+    pw: THREE.Object3D,
+    eff: THREE.Object3D,
+    goal: THREE.Vector3,
+    maxRatio: number,
+  ): void {
+    up.updateWorldMatrix(true, true)
+    let total = 1
+    // the effective lower segment is forearm→pad (a bent wrist shortens it), so measure and re-measure
+    for (let i = 0; i < 3; i++) {
+      const A = up.getWorldPosition(_s1)
+      const B = fo.getWorldPosition(_s2)
+      const P = pw.getWorldPosition(_s3)
+      const C = eff.getWorldPosition(_s4)
+      const lab = A.distanceTo(B)
+      const lbp = B.distanceTo(P)
+      const reach = lab + B.distanceTo(C)
+      const short = A.distanceTo(goal) - reach * 0.99
+      if (short <= 1e-4) break
+      const k = Math.min(1 + short / (lab + lbp), maxRatio / total)
+      if (k <= 1.0001) break
+      total *= k
+      fo.position.multiplyScalar(k)
+      pw.position.multiplyScalar(k)
+      up.updateWorldMatrix(false, true)
     }
   }
 
