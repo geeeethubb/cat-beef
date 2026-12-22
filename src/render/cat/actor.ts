@@ -45,6 +45,8 @@ const LID_CLOSED_DEG = 58
 const DEG = Math.PI / 180
 const _v = new THREE.Vector3()
 const _v2 = new THREE.Vector3()
+const _v3 = new THREE.Vector3()
+const _v4 = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 
 export class CatActor {
@@ -61,6 +63,9 @@ export class CatActor {
   readonly freezes: Array<[number, number]> = []
   /** World offset of the surface the cat stands on (car suspension bounce). Moves planted contacts too. */
   readonly ground = new THREE.Vector3()
+  /** distance (m) between each paw socket and its strike target after IK (diagnostics) */
+  readonly ikResidual: Record<'L' | 'R', number> = { L: 0, R: 0 }
+  private dtSim = 0
   /** Base world position of the holder (the director adds `ground`). */
   readonly home = new THREE.Vector3()
   private lastNow = 0
@@ -228,7 +233,62 @@ export class CatActor {
     this.layerHeadAim(p)
     this.holder.position.copy(this.home).add(this.ground)
     this.apply(p)
-    if (this.chain) this.chain.update(dtSim)
+    this.dtSim = dtSim
+  }
+
+  /**
+   * Late pass, after EVERY actor has run update() this frame: contact correction, IK (strike targets and
+   * planted paws/feet) and the chain. Split out so a paw reads its rival's cheek as posed this frame.
+   */
+  solveContacts(): void {
+    const p = this.pose
+    const rig = this.rig
+    for (const s of ['L', 'R'] as const) {
+      const tgt = p.target[s]
+      const tr = tgt?.track
+      if (!tgt || !tr) continue
+      const delta = tr.actor.rig.worldPos(tr.socket, _v3).sub(tr.ref)
+      const hit = tr.latch?.hit
+      if (tr.latch && hit instanceof THREE.Vector3) {
+        if (!tr.latch.hitFixed) {
+          hit.add(delta)
+          if (tgt.pos !== hit) tgt.pos.add(delta)
+          tr.latch.hitFixed = true
+        }
+      } else if (tr.k > 0) tgt.pos.addScaledVector(delta, tr.k)
+    }
+
+    // IK: plant paws, or reach strike targets
+    const leftAxis = _v.set(1, 0, 0).applyQuaternion(this.holder.getWorldQuaternion(_q))
+    for (const s of ['L', 'R'] as const) {
+      const up = rig.bone(`upperarm_${s}`)
+      const fo = rig.bone(`forearm_${s}`)
+      const pw = rig.bone(`paw_${s}`)
+      if (!up || !fo || !pw) continue
+      const tgt = p.target[s]
+      const plantW = s === 'L' ? p.plant.pawL : p.plant.pawR
+      const pl = this.planted.get(`paw_${s}`)
+      if (tgt && tgt.w > 0) {
+        // the paw SOCKET (pad contact point) is the end effector: it lands exactly on the target
+        const eff = rig.bone(`socket_paw_${s}`) ?? pw
+        const cur = eff.getWorldPosition(_v3)
+        this.ikResidual[s] = solveTwoBone(up, fo, eff, cur.lerp(tgt.pos, Math.min(1, tgt.w)), leftAxis, 1)
+      } else if (pl && plantW > 0) {
+        solveTwoBone(up, fo, pw, _v2.copy(pl.pos).add(this.ground), leftAxis, plantW)
+        setWorldQuaternion(pw, pl.quat, plantW)
+      }
+    }
+    for (const s of ['L', 'R'] as const) {
+      const th = rig.bone(`thigh_${s}`)
+      const sh = rig.bone(`shin_${s}`)
+      const ho = rig.bone(`hock_${s}`)
+      const w = s === 'L' ? p.plant.footL : p.plant.footR
+      const pl = this.planted.get(`hock_${s}`)
+      if (!th || !sh || !ho || !pl || w <= 0) continue
+      solveTwoBone(th, sh, ho, _v2.copy(pl.pos).add(this.ground), _v4.copy(leftAxis).negate(), w)
+      setWorldQuaternion(ho, pl.quat, w)
+    }
+    if (this.chain) this.chain.update(this.dtSim)
   }
 
   private layerStance(p: Pose, now: number): void {
@@ -464,39 +524,6 @@ export class CatActor {
           ry: ej.ry + Math.max(-lim, Math.min(lim, yaw)) * p.look,
         })
       }
-    }
-
-    // IK: plant paws, or reach strike targets
-    const leftAxis = _v.set(1, 0, 0).applyQuaternion(this.holder.getWorldQuaternion(_q))
-    for (const s of ['L', 'R'] as const) {
-      const up = rig.bone(`upperarm_${s}`)
-      const fo = rig.bone(`forearm_${s}`)
-      const pw = rig.bone(`paw_${s}`)
-      if (!up || !fo || !pw) continue
-      const tgt = p.target[s]
-      const plantW = s === 'L' ? p.plant.pawL : p.plant.pawR
-      const pl = this.planted.get(`paw_${s}`)
-      if (tgt && tgt.w > 0) {
-        // solve so the paw SOCKET reaches the target: shift the joint target by the socket offset
-        const sock = rig.bone(`socket_paw_${s}`)
-        const off = sock ? sock.getWorldPosition(new THREE.Vector3()).sub(pw.getWorldPosition(new THREE.Vector3())) : new THREE.Vector3()
-        const goal = tgt.pos.clone().sub(off)
-        const cur = pw.getWorldPosition(new THREE.Vector3())
-        solveTwoBone(up, fo, pw, cur.lerp(goal, Math.min(1, tgt.w)), leftAxis, 1)
-      } else if (pl && plantW > 0) {
-        solveTwoBone(up, fo, pw, _v2.copy(pl.pos).add(this.ground), leftAxis, plantW)
-        setWorldQuaternion(pw, pl.quat, plantW)
-      }
-    }
-    for (const s of ['L', 'R'] as const) {
-      const th = rig.bone(`thigh_${s}`)
-      const sh = rig.bone(`shin_${s}`)
-      const ho = rig.bone(`hock_${s}`)
-      const w = s === 'L' ? p.plant.footL : p.plant.footR
-      const pl = this.planted.get(`hock_${s}`)
-      if (!th || !sh || !ho || !pl || w <= 0) continue
-      solveTwoBone(th, sh, ho, _v2.copy(pl.pos).add(this.ground), leftAxis.clone().negate(), w)
-      setWorldQuaternion(ho, pl.quat, w)
     }
   }
 

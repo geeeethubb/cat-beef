@@ -42,6 +42,38 @@ function arm(p: Pose, s: Side, up: number, fore: number, paw: number, w = 1, yaw
   p.rot(`upperarm_${s}`, up, yaw, 0, w).rot(`forearm_${s}`, fore, 0, 0, w).rot(`paw_${s}`, paw, 0, 0, w)
 }
 
+/** Shoulder (upperarm joint) to paw-socket length at a slightly bent contact (m). Contract: 0.09 + 0.082 + 0.042. */
+const ARM_REACH = 0.172
+const MAX_LUNGE = 0.16
+
+/**
+ * Explosive lunge that closes exactly the reach a planted cat lacks (GAME.md: plausible forelegs, reach
+ * from the shoulders). Measured from the REST shoulder so it is stable frame to frame; distributed over
+ * root (whole body shifts, hind paws stay planted), chest (spine stretches) and scapula (protraction).
+ * Returns the lunge length used.
+ */
+function reachLunge(p: Pose, a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0): number {
+  if (k <= 0) return 0
+  const sh = a.rig.restModelPos(`upperarm_${side}`, v())
+  const g = a.rig.root.worldToLocal(goal.clone())
+  const dir = g.sub(sh)
+  const need = Math.min(MAX_LUNGE, Math.max(0, dir.length() - ARM_REACH) + extra)
+  dir.normalize()
+  const L = need * k
+  const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize()
+  p.root.x += flat.x * L * 0.35
+  p.root.z += flat.z * L * 0.35
+  p.off('chest', dir.x * L * 0.45, dir.y * L * 0.3 + 0.012 * k, dir.z * L * 0.45)
+  p.off(`scapula_${side}`, dir.x * L * 0.2, dir.y * L * 0.2, dir.z * L * 0.2)
+  // rise into it: shoulders come up toward the rival's head height; the chest turns the striking
+  // shoulder forward (ry + brings the RIGHT shoulder forward) and the head stays back and away, so
+  // the skulls never meet while the arm passes in front of the face
+  const fwd = side === 'R' ? 1 : -1
+  p.rot('pelvis', -6 * k).rot('chest', -7 * k, 10 * fwd * k, 0)
+  p.rot('neck', -20 * k, 6 * fwd * k, 0).rot('head', 4 * k, 4 * fwd * k, -8 * fwd * k)
+  return L
+}
+
 /** Which side of the rival faces this actor's striking paw. */
 function facingCheek(paw: Side): Side {
   // Mango's near paw is his RIGHT; it lands on Cash's LEFT cheek (both on the camera side), and vice versa.
@@ -66,8 +98,8 @@ const defs = {
       p.plant.pawL = 1 - lift
       arm(p, s, -62 * wind, 74 * wind, 42 * wind, 1, 14 * wind)
       // weight transfers to the right legs, torso coils
-      p.off('chest', -0.012 * wind, 0.01 * wind, -0.022 * wind).rot('chest', -4 * wind, -7 * wind, 7 * wind)
-      p.rot('spine', 0, -4 * wind, 3 * wind)
+      p.off('chest', -0.012 * wind, 0.01 * wind, -0.022 * wind).rot('chest', -4 * wind, 7 * wind, 7 * wind)
+      p.rot('spine', 0, 4 * wind, 3 * wind)
       // tiny tremble of held power
       p.rot(`upperarm_${s}`, 1.1 * Math.sin(t * 0.11) * wind)
       // one tail lash
@@ -93,11 +125,13 @@ const defs = {
       const p0 = d.p0 as THREE.Vector3
       // live cheek until contact, then latched so the head can snap away from the paw
       let hit: THREE.Vector3
-      if (t >= reach && d.hit) hit = d.hit as THREE.Vector3
+      const latched = t >= reach && Boolean(d.hit)
+      if (latched) hit = d.hit as THREE.Vector3
       else {
         hit = rival.cheek(facingCheek(s), v())
         if (t >= reach) d.hit = hit.clone()
       }
+      const ref = hit.clone()
       // whiff goal: over the ducked head and a little past it
       const whiffGoal = hit.clone().add(new THREE.Vector3(0, 0.085, 0)).add(hit.clone().sub(p0).setY(0).multiplyScalar(0.25))
       const goal = hit.clone().lerp(whiffGoal, wf)
@@ -105,12 +139,12 @@ const defs = {
       const u = ramp(t, 0, reach, 'in')
       const back = ramp(t, reach + hang, reach + hang + 300, 'inOut')
       const pos = t < reach ? bez(p0, ctrl, goal, u) : goal
-      p.target.L = { pos, w: 1 - back }
+      const track = { actor: rival, socket: `socket_cheek_${facingCheek(s)}`, ref, k: t < reach ? u * (1 - wf) : 0 }
+      p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track }
       p.plant.pawL = back
-      // lunge: shoulders drive the reach (forelegs stay plausible)
+      // lunge: the shoulders and chest drive the reach (forelegs stay plausible)
       const lunge = Math.min(ramp(t, 0, reach, 'out'), 1 - back)
-      p.off('chest', 0, -0.004 * lunge, 0.045 * lunge).off(`scapula_${s}`, 0, 0.02 * lunge, 0.022 * lunge)
-      p.rot('chest', 3 * lunge, -6 * lunge, 4 * lunge).rot('head', -6 * lunge, -4 * lunge, 0)
+      reachLunge(p, a, s, goal, lunge * (1 - 0.35 * wf))
       p.lids(0.2 * lunge * (1 - wf)).morph('snarl', 0.7 * lunge * (1 - wf))
       if (wf > 0) {
         // "uh oh": paw hangs in empty space, eyes widen, ears go sideways; overbalance a touch
@@ -131,7 +165,8 @@ const defs = {
     exclusive: true,
     fn(p, t, _a, d) {
       const until = (d.until as number | undefined) ?? 380
-      const down = ramp(t, 0, 70, 'snap') * (1 - ramp(t, until, until + 150, 'inOut'))
+      const rel = (d.releaseMs as number | undefined) ?? 150
+      const down = ramp(t, 0, 70, 'snap') * (1 - ramp(t, until, until + rel, 'out'))
       p.off('chest', 0, -0.075 * down, 0.018 * down).off('pelvis', 0, -0.03 * down, -0.01 * down)
       p.rot('chest', 8 * down).rot('neck', 22 * down).rot('head', -6 * down, 0, -4 * down)
       p.ears(1 * down, 0.55 * down).lids(0.45 * down).morph('snarl', 0.35 * down)
@@ -151,11 +186,14 @@ const defs = {
       if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
       const p0 = d.p0 as THREE.Vector3
       let goal: THREE.Vector3
-      if (t >= S.contactMs && d.hit) goal = d.hit as THREE.Vector3
+      let ref: THREE.Vector3 | null = null
+      const latched = t >= S.contactMs && Boolean(d.hit)
+      if (latched) goal = d.hit as THREE.Vector3
       else {
         const cheek = rival.cheek(facingCheek(s), v())
         // contact slightly outside the cheek surface
         goal = cheek.clone().add(cheek.clone().sub(rival.headPos(v())).normalize().multiplyScalar(0.012))
+        ref = cheek
         if (t >= S.contactMs) d.hit = goal.clone()
       }
       const antic = ramp(t, 0, S.anticipationMs, 'out')
@@ -164,7 +202,7 @@ const defs = {
       const settle = 1 - ramp(t, S.retractMs, S.resumeMs, 'inOut')
       // 1) draw the shoulder back
       p.off(`scapula_${s}`, 0, 0.012 * antic, -0.026 * antic * (1 - strikeU))
-      p.rot('chest', 0, (s === 'R' ? 9 : -9) * antic * (1 - strikeU), 0)
+      p.rot('chest', 0, (s === 'R' ? -9 : 9) * antic * (1 - strikeU), 0)
       p.plant[s === 'L' ? 'pawL' : 'pawR'] = back
       // 2) arc to the cheek, 3) hold, 4) retract
       const cocked = localPoint(a, `scapula_${s}`, s === 'L' ? 0.03 : -0.03, 0.03, -0.01)
@@ -173,11 +211,19 @@ const defs = {
       if (t < S.anticipationMs) pos = p0.clone().lerp(cocked, antic)
       else if (t < S.contactMs) pos = bez(cocked, ctrl, goal, strikeU)
       else pos = goal
-      p.target[s] = { pos, w: 1 - back }
-      // weight transfer into the slap; reach comes from the shoulders and chest
+      // late contact pass: follow the cheek's last-frame motion on the approach, fix the latch on impact
+      const socket = `socket_cheek_${facingCheek(s)}`
+      const track = ref
+        ? t >= S.contactMs
+          ? { actor: rival, socket, ref, k: 0, latch: d }
+          : { actor: rival, socket, ref, k: t < S.anticipationMs ? 0 : strikeU }
+        : undefined
+      p.target[s] = { pos, w: 1 - back, track }
+      p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
+      // weight transfer into the slap: the lunge closes exactly the missing reach
       const into = Math.max(strikeU * (1 - back), 0) * settle
-      p.off('chest', 0, 0.006 * into, (big ? 0.06 : 0.042) * into).off(`scapula_${s}`, 0, 0.016 * into, 0.03 * into)
-      p.rot('spine', 0, (s === 'R' ? -6 : 6) * into, 0).rot('head', -4 * into, (s === 'R' ? 6 : -6) * into, 0)
+      reachLunge(p, a, s, goal, into, big ? 0.02 : 0)
+      p.rot('spine', 0, (s === 'R' ? 6 : -6) * into, 0)
       p.morph('snarl', 0.85 * into).lids(0.15 * into).ears(0.55 * into, 0.2 * into)
       // pop up out of the duck on the first slap
       if (d.n === 1) p.off('chest', 0, 0.03 * antic * settle, 0)
@@ -273,7 +319,7 @@ const defs = {
       const k = ramp(t, 0, 170, 'out')
       const shake = Math.sin(t * 0.13) * Math.min(1, t / 500) * 1.6
       p.off('pelvis', 0, -0.03 * k, 0).off('chest', 0, 0.03 * k, -0.05 * k)
-      p.rot('spine', -10 * k, 6 * k, 0).rot('chest', -10 * k, 10 * k, -6 * k)
+      p.rot('spine', -10 * k, -6 * k, 0).rot('chest', -10 * k, -10 * k, -6 * k)
       p.plant.pawR = 1 - k
       arm(p, s, -112 * k, 98 * k, 52 * k, 1, 22 * k)
       p.off(`scapula_${s}`, 0, 0.03 * k, -0.03 * k)
@@ -303,8 +349,8 @@ const defs = {
       p.target[s] = { pos, w: 1 - back }
       p.plant.pawR = back
       const lunge = curve(t, [[0, 0], [reach, 1, 'out'], [420, 0.85], [900, 0, 'inOut']])
-      p.off('chest', 0, -0.03 * lunge, 0.085 * lunge).off('pelvis', 0, -0.012 * lunge, 0.03 * lunge)
-      p.rot('spine', 4 * lunge, -16 * lunge, 0).rot('chest', 10 * lunge, -12 * lunge, 6 * lunge)
+      reachLunge(p, a, s, cheek, lunge, 0.03)
+      p.rot('spine', 4 * lunge, 12 * lunge, 0).rot('chest', 6 * lunge, 6 * lunge, 6 * lunge)
       p.rot('head', 4 * lunge, -10 * lunge, 0).morph('snarl', lunge).lids(0.3 * lunge).ears(0.9 * lunge, 0.4 * lunge)
       p.lidTilt += 12 * lunge
     },

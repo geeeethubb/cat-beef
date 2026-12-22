@@ -10,11 +10,29 @@ export interface J {
 
 export type Side = 'L' | 'R'
 
+/**
+ * A paw target that touches another actor. Clips run before the rival has posed this frame, so what they
+ * read of the rival is one frame old; the actor's late contact pass (after every cat has posed) shifts the
+ * target by the stale→live movement of the touched socket, and fixes a latched contact point in place on
+ * the frame it is latched so the hold sits exactly where the cheek was at impact.
+ */
+export interface ContactTrack {
+  actor: { rig: { worldPos(name: string, out?: THREE.Vector3): THREE.Vector3 } }
+  socket: string
+  /** the socket position the clip used for `pos` this frame */
+  ref: THREE.Vector3
+  /** 0..1 share of the stale→live correction applied (ramp it in along the approach) */
+  k: number
+  /** clip data holding the latched contact (`hit`: Vector3), corrected once and marked `hitFixed` */
+  latch?: Record<string, unknown>
+}
+
 export interface PawTarget {
   /** World-space target for the paw socket. */
   pos: THREE.Vector3
   /** 0..1 blend from planted/FK to this target. */
   w: number
+  track?: ContactTrack
 }
 
 export class Pose {

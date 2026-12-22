@@ -204,7 +204,13 @@ export class Director {
         break
       case 'growlStop': {
         const g = mango.instance('growl')
-        if (g) g.data.release = mango.localTime(g, e.t)
+        if (g) {
+          g.data.release = mango.localTime(g, this.show(e.t))
+          // the clip is spent once its release blend finishes
+          this.at(e.t + 160, () => {
+            if (mango.instance('growl') === g) mango.stop('growl')
+          })
+        }
         if (this.growlHandle) this.audio?.stop?.(this.growlHandle, e.t)
         this.growlHandle = null
         break
@@ -272,6 +278,12 @@ export class Director {
       }
       case 'counterTap': {
         const side = e.n === 1 ? 'R' : 'L'
+        // pop out of the duck into the slap
+        const duck = mango.instance('duck')
+        if (duck) {
+          duck.data.until = Math.min((duck.data.until as number | undefined) ?? 380, mango.localTime(duck, this.show(e.t)))
+          duck.data.releaseMs = 80
+        }
         this.act(mango, 'slap', e.t, { side, n: e.n })
         const c = e.t + SLAP_CONTACT
         this.lastContact = c
@@ -713,6 +725,8 @@ export class Director {
     const chainMat = this.cast.mango.chain?.mesh.material as THREE.MeshStandardMaterial | undefined
     if (chainMat) chainMat.emissiveIntensity = 0.35 + 1.4 * glow
     for (const a of this.cast.all) if (a.holder.visible) a.update(now)
+    // contacts and IK after every cat has posed, so paws read this frame's cheeks
+    for (const a of this.cast.all) if (a.holder.visible) a.solveContacts()
     this.cam.update(now, aspect)
   }
 
