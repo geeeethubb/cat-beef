@@ -2,6 +2,13 @@
 
   blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- [--only mango,cash,base] [--voxel 1.5] [--tris 6800]
           [--dump_maps]   (also cache the bakes in _build/cache/ for repaint.py)
+          [--profile hero|classic] [--hero_tris 24000] [--hero_res 2048] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
+          [--tail_fluff 0.8] [--facet 0.55] [--hero_detail 0.035]
+
+Profiles: cat_base.glb (sleeper, spectators) always uses the classic mesh (designed planes, --tris, --res). With
+--profile hero (the default) mango.glb and cash.glb get their own meshes: rounded volumes, about --hero_tris body
+triangles, small facets, smooth normals that the runtime blends with the facet normal (primitive extras cbFacet),
+smooth morph normals and a --hero_res coat atlas. mango.glb then no longer shares cat_base.glb's UV layout.
 
 Builds public/assets/cats/{mango,cash,cat_base}.glb, coat_<name>.jpg, coats.json and
 assets-src/cats/_build/report.json. Everything is procedural: SDF anatomy -> OpenVDB surface ->
@@ -36,7 +43,9 @@ def tick(key, t0):
 
 def parse_args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2}
+    opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2, "profile": "hero",
+           "hero_tris": 24000, "hero_res": 2048, "hero_ss": 1, "round": 0.85, "round_head": 0.45, "tail_fluff": 0.8,
+           "facet": 0.55, "hero_detail": 0.035}
     i = 0
     while i < len(a):
         k = a[i].lstrip("-")
@@ -51,14 +60,22 @@ def parse_args():
     opt["tris"] = int(opt["tris"])
     opt["res"] = int(opt["res"])
     opt["ss"] = max(1, int(opt["ss"]))
+    for k in ("hero_tris", "hero_res", "hero_ss"):
+        opt[k] = max(1, int(opt[k]))
+    for k in ("round", "round_head", "tail_fluff", "facet"):
+        opt[k] = float(opt[k])
     return opt
 
 
 # ----------------------------------------------------------------------------- geometry
 
-def build_geometry(J, geo_variant, opt):
+def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     t0 = time.perf_counter()
-    node, L = anatomy.build_body(J, geo_variant)
+    anat = anat or geo_variant
+    if hero:
+        node, L = anatomy.build_body(J, anat, round_body=opt["round"], round_head=opt["round_head"], tail_fluff=opt["tail_fluff"])
+    else:
+        node, L = anatomy.build_body(J, anat)
     grid = sdf.Grid((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34), opt["voxel"])
     f = sdf.evaluate(node, grid)
     tick(geo_variant + ".sdf_eval", t0)
@@ -71,13 +88,21 @@ def build_geometry(J, geo_variant, opt):
     low.data.name = "body_geo"
     bl.link(low)
     w = mesher.detail_weights(mesher.verts_gl(low))
-    n = mesher.decimate(low, opt["tris"], detail=w, detail_factor=float(opt.get("detail_factor", mesher.DETAIL_FACTOR)))
+    # hero: a weaker head bias (the body needs the density for round silhouettes and small facets)
+    dfac = float(opt["hero_detail"]) if hero else float(opt.get("detail_factor", mesher.DETAIL_FACTOR))
+    n = mesher.decimate(low, opt["hero_tris"] if hero else opt["tris"], detail=w, detail_factor=dfac)
     tick(geo_variant + ".decimate", t0)
     REPORT[geo_variant]["body_tris"] = n
     bpy.data.objects.remove(high, do_unlink=True)
     t0 = time.perf_counter()
-    REPORT[geo_variant]["planes"] = planes.planarize_body(low, L)
-    planes.set_region_normals(low)      # one shared normal per designed plane (custom split normals)
+    if hero:
+        # small facets on the rounded volumes, smooth normals (the runtime adds the facet normal back)
+        REPORT[geo_variant]["planes"] = planes.planarize_body(low, L, zones_cfg=planes.HERO_ZONES, caps=planes.HERO_CAPS,
+                                                              merge_cfg=planes.HERO_MERGE)
+        REPORT[geo_variant]["sharp_edges"] = planes.set_smooth_normals(low)
+    else:
+        REPORT[geo_variant]["planes"] = planes.planarize_body(low, L)
+        planes.set_region_normals(low)      # one shared normal per designed plane (custom split normals)
     tick(geo_variant + ".planes", t0)
 
     # sampler for the chain guide (trilinear on the grid)
@@ -365,9 +390,9 @@ def set_material(ob, mat):
 
 # ----------------------------------------------------------------------------- main
 
-def build_variant_geometry(J, C, geo_variant, opt, with_chain):
+def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=False):
     """Everything up to (and including) bakes for one geometric variant."""
-    body, L, sample = build_geometry(J, geo_variant, opt)
+    body, L, sample = build_geometry(J, geo_variant, opt, anat=anat, hero=hero)
     t0 = time.perf_counter()
     eyes = {s: make_part("eye_" + s, parts.eyeball(L, s), smooth=True) for s in ("L", "R")}
     lids = {s: make_part("lid_" + s, parts.lid(L, s), smooth=True) for s in ("L", "R")}
@@ -398,8 +423,9 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain):
     targets = [body, lids["L"], lids["R"], mouth]
     occl = [eyes["L"], eyes["R"]]
     wh.hide_render = True
-    ss = opt["ss"]
-    maps, bt = bake.bake_maps(targets, occl, res=opt["res"] * ss, margin=12 * ss, ao_samples=int(opt.get("ao_spp", 128)),
+    ss = opt["hero_ss"] if hero else opt["ss"]
+    res = opt["hero_res"] if hero else opt["res"]
+    maps, bt = bake.bake_maps(targets, occl, res=res * ss, margin=12 * ss * res // 1024, ao_samples=int(opt.get("ao_spp", 128)),
                               ao_distance=0.055)
     wh.hide_render = False
     T.update({geo_variant + "." + k: v for k, v in bt.items()})
@@ -411,10 +437,10 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain):
     return dict(body=body, L=L, eyes=eyes, lids=lids, mouth=mouth, whiskers=wh, chain=chain, maps=maps)
 
 
-def rig_variant(G, J, C):
+def rig_variant(G, J, C, smooth_iters=2):
     t0 = time.perf_counter()
     rg = rig.build_armature(C, "rig")
-    names, W = rig.body_weights(G["body"], J, G["L"], C)
+    names, W = rig.body_weights(G["body"], J, G["L"], C, smooth_iters=smooth_iters)
     tick("weights", t0)
     t0 = time.perf_counter()
     rig.shape_keys(G["body"], G["L"], J)
@@ -458,41 +484,50 @@ def main():
     iris_path = os.path.join(contract.BUILD_DIR, "iris.jpg").replace("\\", "/")
     save_jpg(paint.to_srgb8(iris), iris_path, 92)
     coats_manifest = {}
-    jobs = []
-    if "base" in opt["only"] or "mango" in opt["only"]:
-        jobs.append(("base", [c for c in ("base", "mango") if c in opt["only"]]))
-    if "cash" in opt["only"]:
-        jobs.append(("cash", ["cash"]))
-    for geo, outs in jobs:
+    jobs = []   # (geometry key, anatomy variant, outputs, hero profile)
+    if opt["profile"] == "classic":
+        if "base" in opt["only"] or "mango" in opt["only"]:
+            jobs.append(("base", "base", [c for c in ("base", "mango") if c in opt["only"]], False))
+        if "cash" in opt["only"]:
+            jobs.append(("cash", "cash", ["cash"], False))
+    else:
+        if "base" in opt["only"]:
+            jobs.append(("base", "base", ["base"], False))
+        if "mango" in opt["only"]:
+            jobs.append(("mango", "base", ["mango"], True))
+        if "cash" in opt["only"]:
+            jobs.append(("cash", "cash", ["cash"], True))
+    for geo, anat, outs, hero in jobs:
         bl.clear_scene()
-        G = build_variant_geometry(J, C, geo, opt, with_chain=("mango" in outs))
+        G = build_variant_geometry(J, C, geo, opt, with_chain=("mango" in outs), anat=anat, hero=hero)
         # paint coats for this geometry
         t0 = time.perf_counter()
         textures = {}
         coat_list = []
-        if geo == "base":
-            if "mango" in outs:
-                coat_list.append(("mango", 1024))
-            if "base" in outs:
-                coat_list += [("sleeper", 512), ("brownTabby", 512), ("black", 512), ("calico", 512), ("grey", 512)]
-        else:
-            coat_list.append(("cash", 1024))
+        hero_size = opt["hero_res"] if hero else 1024
+        if "mango" in outs:
+            coat_list.append(("mango", hero_size))
+        if "base" in outs:
+            coat_list += [("sleeper", 512), ("brownTabby", 512), ("black", 512), ("calico", 512), ("grey", 512)]
+        if "cash" in outs:
+            coat_list.append(("cash", hero_size))
         bake_res = G["maps"]["mask"].shape[0]
+        ss = opt["hero_ss"] if hero else opt["ss"]
         for coat, size in coat_list:
             t1 = time.perf_counter()
             # paint at 2x the output size (or the bake size if smaller), then box-filter down: 4 samples/texel
-            stride = max(1, bake_res // (size * opt["ss"])) if bake_res >= size * opt["ss"] else 1
-            lin = paint_atlas(G["maps"], J, G["L"], coat, stride=stride)
+            stride = max(1, bake_res // (size * ss)) if bake_res >= size * ss else 1
+            lin = paint_atlas(G["maps"], J, G["L"], coat, stride=stride, hero=hero)
             if size < lin.shape[0]:
                 lin = downsample(lin, lin.shape[0] // size)
             path = os.path.join(pub, "coat_%s.jpg" % coat).replace("\\", "/")
-            save_jpg(paint.to_srgb8(lin), path, 90 if size >= 1024 else 88)
+            save_jpg(paint.to_srgb8(lin), path, 86 if size >= 2048 else (90 if size >= 1024 else 88))
             textures[coat] = path
             coats_manifest[coat] = {"texture": "coat_%s.jpg" % coat, "size": size, "iris": paint.EYE_TINTS[coat],
                                     "glb": "cash.glb" if coat == "cash" else ("mango.glb" if coat == "mango" else "cat_base.glb")}
             tick("paint." + coat, t1)
         tick(geo + ".paint_all", t0)
-        rg = rig_variant(G, J, C)
+        rg = rig_variant(G, J, C, smooth_iters=5 if hero else 2)
         # materials + export per output
         for out_name in outs:
             coat = {"base": "sleeper", "mango": "mango", "cash": "cash"}[out_name]
@@ -527,6 +562,9 @@ def main():
             fur_spec = {"roughnessFactor": 0.86, "metallicFactor": 0.0}
             if out_name in ("mango", "cash"):
                 fur_spec["emissiveFromBase"] = list(FUR_BOUNCE)
+            body_extras = {"limbWeightsLimited": True}
+            if hero:
+                body_extras["cbFacet"] = round(opt["facet"], 3)   # runtime: blend of the facet normal into the smooth one
             info = export.postprocess(path, bone_names, materials={
                 "eye": {"baseColorFactor": tint + [1.0], "roughnessFactor": 0.22, "metallicFactor": 0.0,
                         "emissiveFromBase": [t * 0.28 for t in tint], "doubleSided": False},   # closed spheres
@@ -534,8 +572,8 @@ def main():
                 "fur_parts": dict(fur_spec, doubleSided=True),
                 "whisker": {"baseColorFactor": [0.86, 0.84, 0.8, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.0, "doubleSided": True},
             }, extras={"cb_cat": out_name, "cb_coat": coat, "generator": "assets-src/cats/build.py"},
-                smooth_meshes=("eye_L_geo", "eye_R_geo"), plane_meshes=("body_geo",),
-                prim_extras={"body_geo": {"limbWeightsLimited": True}})
+                smooth_meshes=("eye_L_geo", "eye_R_geo"), plane_meshes=() if hero else ("body_geo",),
+                smooth_morph_meshes=("body_geo",) if hero else (), prim_extras={"body_geo": body_extras})
             tick("export." + out_name, t1)
             REPORT.setdefault("files", {})[fname] = {"bytes": os.path.getsize(path), "summary": export.summarize(path),
                                                      "postprocess": info}
@@ -550,7 +588,7 @@ def main():
                 old = {}
     old.update(coats_manifest)
     with open(man_path, "w", encoding="utf-8", newline="\n") as fh:   # LF on every host (.gitattributes)
-        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout (mango.glb uses the same mesh; cash.glb has its own notched-ear mesh and UVs). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
+        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout, except coat_mango.jpg and coat_cash.jpg: mango.glb and cash.glb have their own hero meshes and UVs (a classic-profile build puts mango.glb back on the cat_base mesh). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
                    "bounce": [round(float(t), 4) for t in FUR_BOUNCE],
                    "coats": old}, fh, indent=2)
     tick("total", t_all)

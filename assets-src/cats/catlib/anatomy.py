@@ -9,6 +9,7 @@ import math
 
 import numpy as np
 
+from . import sdf as _sdf
 from .sdf import (Capsule, Chisel, Custom, Ellipsoid, Gem, Node, RoundBox, RoundCone, Sphere, TaperPrism, TriPrism,
                   normalize, rot_euler, rot_from_axes)
 
@@ -258,7 +259,18 @@ def _paw(paw, c, scale, toe_z, toe_r, toe_dx, toe_y, s, fore=True):
         paw.add(Gem(tc, toe_r, dirs=toe_dirs, shrink=0.97, k=0.001), 0.0022)
 
 
-def build_body(J, variant="base"):
+def build_body(J, variant="base", round_body=0.0, round_head=None, tail_fluff=0.0):
+    """round_body / round_head: softening of the faceted primitives (sdf.ROUND) for the body and the head
+    (0 = the authored planes; the hero cats use rounded volumes). tail_fluff: the tail keeps more of its girth
+    toward the tip (0 = the authored taper, 1 = the tip radius grows by about 60%)."""
+    try:
+        _sdf.ROUND = float(round_body)
+        return _build_body(J, variant, float(round_body if round_head is None else round_head), float(tail_fluff))
+    finally:
+        _sdf.ROUND = 0.0
+
+
+def _build_body(J, variant, round_head, tail_fluff):
     L = landmarks(J)
     root = Node("cat")
     heavy = variant == "cash"          # Cash: heavier neck, shoulders, jowls and tail base (art 01/02)
@@ -350,7 +362,10 @@ def build_body(J, variant="base"):
     root.add(neck, 0.03)
 
     # ---------------------------------------------------------------- head
+    body_round = _sdf.ROUND
+    _sdf.ROUND = round_head
     root.add(head_node(L, J, variant), 0.026)
+    _sdf.ROUND = body_round
 
     # ---------------------------------------------------------------- tail (faceted sweep)
     tail = Node("tail")
@@ -358,6 +373,9 @@ def build_body(J, variant="base"):
     tail.add(RoundCone((0, 0.243, -0.232), J["tail_1"] + np.array([0, -0.002, 0.004]), 0.029 * tb, TAIL_RADII[0] * tb))
     pts, rad = tail_curve(J)
     rad = rad * np.interp(np.arange(len(rad)), [0, len(rad) - 1], [tb, 1.0])
+    if tail_fluff > 0:   # a thick, soft tail to the end (art 02, 08): the taper eases off toward the tip
+        u = np.linspace(0.0, 1.0, len(rad))
+        rad = rad * (1.0 + tail_fluff * (0.62 * u ** 1.6 + 0.10 * u))
     frames = _tube_frames(pts)
     for i in range(len(pts) - 1):
         tail.add(TaperPrism(pts[i], pts[i + 1], rad[i] * 0.97, rad[i + 1] * 0.97, n=6, up=frames[i], phase=0.0, end_round=1.02), 0.003)
@@ -445,11 +463,15 @@ def head_node(L, J, variant):
     for s, side in _sides():   # jaw line: faceted bar from the chin back to the lower jowl
         head.add(TaperPrism(np.array([s * 0.0095, 0.2875, 0.2770]), np.array([s * 0.0405, 0.2935, 0.2335]), 0.0098, 0.0150 * hj,
                             n=5, up=(0, -1, 0.2)), 0.009)
-    # heavy V brow ridge: a sharp-edged bar over each eye, its inner end lower (the frown)
+    # heavy V brow ridge: a sharp-edged bar over each eye, its inner end lower (the frown). Rounded heads keep it
+    # mostly planar: a fully round bar reads as a sausage over the eye, the concept's brow is a fur ridge (art 03)
+    head_round = _sdf.ROUND
+    _sdf.ROUND = head_round * 0.3
     for s, side in _sides():
         b_out = np.array([s * 0.0470, 0.3665, 0.2675])
         b_in = np.array([s * 0.0085, 0.3545, 0.2955])
         head.add(TaperPrism(b_out, b_in, 0.0074, 0.0060, n=4, up=(0, 0.55, 0.84), phase=45.0, end_round=1.2), 0.0060)
+    _sdf.ROUND = head_round
     # frown furrow between the brows
     head.sub(Ellipsoid((0, 0.3632, 0.2935), (0.0036, 0.0085, 0.0060)), 0.003)
     # fur fill around the eyeballs (keeps the eyeball inside the head outside the window)

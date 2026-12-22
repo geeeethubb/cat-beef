@@ -8,6 +8,7 @@ import { CatRig, buildDebugCat } from './rig.ts'
 import { CatActor, type Style } from './actor.ts'
 import { depthMaterial, mergeSkinnedParts, shareSkeletons, splitSharedMaterials } from './batching.ts'
 import { CastCulling, blobShadow } from './culling.ts'
+import { applyFacetShadingTo } from './facets.ts'
 import type { LoadReporter } from '../loading.ts'
 import { acting } from '../../tuning.ts'
 
@@ -223,6 +224,8 @@ function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
       }
     }
   })
+  // hero bodies (primitive extra cbFacet): smooth normals blended with the facet normal (src/render/cat/facets.ts)
+  applyFacetShadingTo(root)
 }
 
 function applyCoat(root: THREE.Object3D, tex: THREE.Texture): void {

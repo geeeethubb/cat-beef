@@ -16,9 +16,9 @@ CACHE_DIR = os.path.join(BUILD_DIR, "cache")
 MAP_KEYS = ("position", "normal", "fc", "cc", "aux", "ao")
 
 
-def paint_atlas(maps, J, L, coat, stride=1, chunk=900_000):
+def paint_atlas(maps, J, L, coat, stride=1, chunk=900_000, hero=False):
     """Paint the coat at every covered texel of the bake maps (every `stride`-th texel per axis),
-    in chunks so a supersampled (2x) atlas stays within memory."""
+    in chunks so a supersampled (2x) atlas stays within memory. hero: the hero-profile coat (paint.HERO_COATS)."""
     if stride > 1:
         maps = {k: v[::stride, ::stride] for k, v in maps.items()}
     mask = maps["mask"]
@@ -29,7 +29,7 @@ def paint_atlas(maps, J, L, coat, stride=1, chunk=900_000):
     lin = np.zeros((n, 3))
     for a in range(0, n, chunk):
         b = min(n, a + chunk)
-        lin[a:b] = paint_texels({k: v[a:b] for k, v in flat.items()}, J, L, coat)
+        lin[a:b] = paint_texels({k: v[a:b] for k, v in flat.items()}, J, L, coat, hero=hero)
     out = np.zeros((res, res, 3))
     out[mask] = lin
     out[~mask] = lin.mean(0)
@@ -49,7 +49,7 @@ def plane_mean(cc, v):
     return out
 
 
-def paint_texels(m, J, L, coat):
+def paint_texels(m, J, L, coat, hero=False):
     P = bl_to_gl(m["position"][:, :3].astype(np.float64))
     N = bl_to_gl(m["normal"][:, :3].astype(np.float64))
     N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-9
@@ -71,7 +71,7 @@ def paint_texels(m, J, L, coat):
             A[lid] = E + (A[lid] - E) * 1.3
     R = paint.Regions(P, N, C, J, L)
     R.CC = CC
-    return paint.paint(R, coat, aux, ao, ao_plane=m.get("ao_plane"))
+    return paint.paint(R, coat, aux, ao, ao_plane=m.get("ao_plane"), hero=hero)
 
 
 def downsample(lin, f):

@@ -11,6 +11,9 @@ Post-process (pure JSON edit, binary chunk untouched):
     (custom split normals, see catlib/planes), so each morph target also gets a NORMAL delta per
     plane (the plane's normal after the morph minus before), written as sparse accessors. A morph
     that tilts a plane re-lights it as one flat facet, like the old flat shading did.
+  * smooth morph normals for the hero bodies (smooth_morph_meshes): their NORMAL is a smooth (split at sharp
+    edges) vertex normal, so each morph target gets the smooth normal of the morphed surface minus the rest one,
+    per vertex fan (vertices welded by position and normal), as sparse accessors.
   * primitive extras (e.g. limbWeightsLimited: the runtime's limb-weight patch was baked in).
   * smooth vertex normals for meshes exported without any (legacy path, eyeballs).
 """
@@ -205,6 +208,50 @@ def add_plane_morph_normals(j, b, mesh_names, eps=2e-4):
     return stats
 
 
+def add_smooth_morph_normals(j, b, mesh_names, eps=2e-4):
+    """For every morph target of the named meshes add a sparse NORMAL target for a smooth-shaded body: per
+    vertex fan (welded by position and rest normal, so sharp edges keep their split), the area-weighted normal
+    of the morphed fan minus the rest one. Returns stats."""
+    stats = {}
+    for m in j.get("meshes", []):
+        if m.get("name") not in mesh_names:
+            continue
+        for p in m["primitives"]:
+            if "NORMAL" not in p["attributes"] or not p.get("targets"):
+                continue
+            P = _read_accessor(j, b, p["attributes"]["POSITION"]).astype(np.float64)
+            N = _read_accessor(j, b, p["attributes"]["NORMAL"]).astype(np.float64)
+            I = _read_accessor(j, b, p["indices"]).astype(np.int64).reshape(-1, 3)
+            key = np.concatenate([np.round(P / 1e-6), np.round(N / 2e-3)], 1).astype(np.int64)
+            _, weld = np.unique(key, axis=0, return_inverse=True)
+            weld = weld.ravel()
+            ng = int(weld.max()) + 1
+            W = weld[I]
+
+            def fans(Q):
+                fn = np.cross(Q[I[:, 1]] - Q[I[:, 0]], Q[I[:, 2]] - Q[I[:, 0]])
+                acc = np.zeros((ng, 3))
+                for k in range(3):
+                    np.add.at(acc, W[:, k], fn)
+                return acc / (np.linalg.norm(acc, axis=1, keepdims=True) + 1e-12)
+            n0 = fans(P)
+            per = []
+            names = (m.get("extras") or {}).get("targetNames") or [str(i) for i in range(len(p["targets"]))]
+            for ti, tg in enumerate(p["targets"]):
+                if "NORMAL" in tg or "POSITION" not in tg:
+                    continue
+                D = _read_accessor(j, b, tg["POSITION"]).astype(np.float64)
+                dg = fans(P + D) - n0
+                live = np.linalg.norm(dg, axis=1) > eps
+                vi = np.nonzero(live[weld])[0]
+                tg["NORMAL"] = _sparse_vec3(j, b, len(P), vi, dg[weld[vi]])
+                per.append({"target": names[ti] if ti < len(names) else ti, "verts": int(len(vi)),
+                            "max_deg": round(float(np.degrees(np.arcsin(np.clip(np.linalg.norm(dg, axis=1).max() / 2, 0, 1)) * 2)), 2)})
+            stats[m["name"]] = {"fans": ng, "verts": int(len(P)), "targets": per}
+    j["buffers"][0]["byteLength"] = len(b)
+    return stats
+
+
 def add_smooth_normals(j, b, mesh_names, weld=1e-6):
     """Append area-weighted, position-welded vertex normals to the named meshes (in place).
     Everything else stays normal-less, so three.js renders it flat-shaded (faceted)."""
@@ -234,15 +281,18 @@ def add_smooth_normals(j, b, mesh_names, weld=1e-6):
     j["buffers"][0]["byteLength"] = len(b)
 
 
-def postprocess(path, bone_names, materials=None, extras=None, smooth_meshes=(), plane_meshes=(), prim_extras=None):
+def postprocess(path, bone_names, materials=None, extras=None, smooth_meshes=(), plane_meshes=(), prim_extras=None,
+                smooth_morph_meshes=()):
     j, rest = read_glb(path)
     info = {}
-    if smooth_meshes or plane_meshes:
+    if smooth_meshes or plane_meshes or smooth_morph_meshes:
         b = _split_bin(rest)
         if smooth_meshes:
             add_smooth_normals(j, b, set(smooth_meshes))
         if plane_meshes:
             info["morph_normals"] = add_plane_morph_normals(j, b, set(plane_meshes))
+        if smooth_morph_meshes:
+            info["morph_normals"] = add_smooth_morph_normals(j, b, set(smooth_morph_meshes))
         rest = _join_bin(b)
     if prim_extras:
         for m in j.get("meshes", []):

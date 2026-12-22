@@ -383,6 +383,20 @@ COATS = {
                  ear="#b09296", lip="#2c2a30", rim="#26252a", muzzle_light="#aeb2b8", mottle=0.07, strokes=0.16),
 }
 
+# Hero-profile overrides (mango.glb, cash.glb on their own dense meshes, see build.py --profile hero). The
+# runtime shades those bodies from smooth normals plus a facet term, so the coat no longer paints the light per
+# plane: no plane light, no plane-mean AO, a gentle continuous per-facet value and temperature jitter (the
+# concept's subtle facet-to-facet variation), and painterly fur on top: fine hair strokes along the fur flow
+# (`hair`: amplitude, frequency per metre, stretch along the flow) and a fine paper grain (`grain`).
+HERO_COATS = {
+    "mango": dict(base="#d68c46", back="#c0702e", stripe="#9a5022", cream="#f1dfbd", belly_tint="#ecd4aa",
+                  stripe_w=0.52, edge=(0.30, 0.70), plane_light=(0.0, 0.0), ao_k=0.55, ao_plane=0.0,
+                  jit=0.032, jit_q=0, jit_tri=0.0, jit_temp=0.014, mottle=0.03, strokes=0.06, dry=0.07,
+                  hair=(0.075, 430.0, 5.0), grain=0.03),
+    "cash": dict(plane_light=(0.0, 0.0), ao_plane=0.0, jit=0.04, jit_q=0, jit_tri=0.0, jit_temp=0.02,
+                 hair=(0.10, 430.0, 5.0), grain=0.035),
+}
+
 # soft painted key in model space (top-front): plane lift, sheen
 KEY = np.array([0.0, 0.82, 0.57]) / np.linalg.norm([0.0, 0.82, 0.57])
 
@@ -547,9 +561,10 @@ def _classic_face(R, P, seed):
     return np.maximum(m_fore, m_cheek)
 
 
-def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None):
-    """Return linear RGB (M,3). ao_plane: each texel's plane-mean AO (coatpaint), for cfg["ao_plane"]."""
-    cfg = COATS[coat_name]
+def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
+    """Return linear RGB (M,3). ao_plane: each texel's plane-mean AO (coatpaint), for cfg["ao_plane"].
+    hero: apply HERO_COATS (the dense hero meshes with runtime facet shading)."""
+    cfg = dict(COATS[coat_name], **(HERO_COATS.get(coat_name, {}) if hero else {}))
     P, N = R.P, R.N
     M = len(P)
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
@@ -645,6 +660,12 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None):
     db = stroke_noise(P, R.flow, 75.0, 7.0, seed + 14)
     dry = (sstep(0.40, 0.62, db) - 0.5) * 2
     lum = 1 + cfg["mottle"] * mottle + cfg["strokes"] * strokes + cfg.get("dry", 0.14) * dry * (1 - 0.5 * lidm)
+    if "hair" in cfg:   # fine painted hair strokes along the fur flow (hero coats)
+        h_amp, h_freq, h_str = cfg["hair"]
+        hair = (stroke_noise(P, R.flow, h_freq, h_str, seed + 15) - 0.5) * 2
+        lum = lum + h_amp * np.tanh(2.2 * hair)
+    if cfg.get("grain", 0.0) > 0:
+        lum = lum + cfg["grain"] * (vnoise(P, 620.0, seed + 16) - 0.5) * 2
     col = col * lum[:, None]
     # painted plane light: each plane lifted / dropped by how much it faces a soft top-front key (+-9%)
     kd = np.clip(N @ KEY, -1, 1)

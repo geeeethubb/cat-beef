@@ -153,7 +153,7 @@ def ear_weight(P, L, side):
     return np.where(inside, t, 0.0)
 
 
-def body_weights(body, J, L, contract):
+def body_weights(body, J, L, contract, smooth_iters=2):
     names, W = heat_weights(body, J, contract)
     P = bl_to_gl(bl.verts_np(body.data))
     n = len(P)
@@ -188,7 +188,7 @@ def body_weights(body, J, L, contract):
     W = W / S
     # smooth a little over the surface (keeps legs separate: diffusion follows the mesh)
     rows, cols = bl.vertex_neighbors_matrix(body.data)
-    W = bl.laplacian_smooth_values(W, rows, cols, n, iters=2, lam=0.45)
+    W = bl.laplacian_smooth_values(W, rows, cols, n, iters=smooth_iters, lam=0.45)   # denser meshes need more passes
     # jaw: hard split along the slot
     wj = jaw_weight(P, L)
     W *= (1 - wj)[:, None]

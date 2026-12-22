@@ -29,14 +29,26 @@ from catlib import coatpaint, contract, paint  # noqa: E402
 GEO = {"mango": "base", "cash": "cash", "sleeper": "base", "brownTabby": "base", "black": "base", "calico": "base",
        "grey": "base"}
 SIZE = {"mango": 1024, "cash": 1024}
+# hero-profile builds (build.py --profile hero) cache mango under its own geometry and paint the heroes at 2048
+HERO_GEO = {"mango": "mango", "cash": "cash"}
+HERO_SIZE = 2048
+
+
+def hero_cache(coat):
+    """True when the cached bakes for this coat come from a hero-profile build (2048 hero atlas)."""
+    geo = HERO_GEO.get(coat)
+    if geo is None:
+        return False
+    path = os.path.join(coatpaint.CACHE_DIR, "%s_mask.npy" % geo)
+    return os.path.exists(path) and np.load(path, mmap_mode="r").shape[0] >= HERO_SIZE
 GLB = {"mango": "mango.glb", "cash": "cash.glb", "sleeper": "cat_base.glb"}
 
 
-def paint_coat(coat, maps, L, J, ss):
-    size = SIZE.get(coat, 512)
+def paint_coat(coat, maps, L, J, ss, hero=False):
+    size = HERO_SIZE if hero else SIZE.get(coat, 512)
     bake_res = maps["mask"].shape[0]
     stride = max(1, bake_res // (size * ss)) if bake_res >= size * ss else 1
-    lin = coatpaint.paint_atlas(maps, J, L, coat, stride=stride)
+    lin = coatpaint.paint_atlas(maps, J, L, coat, stride=stride, hero=hero)
     if size < lin.shape[0]:
         lin = coatpaint.downsample(lin, lin.shape[0] // size)
     return paint.to_srgb8(lin)
@@ -95,16 +107,17 @@ def main():
     cache = {}
     jpgs = {}
     for coat in coats:
-        geo = GEO[coat]
+        hero = hero_cache(coat)
+        geo = HERO_GEO[coat] if hero else GEO[coat]
         if geo not in cache:
             t0 = time.perf_counter()
             cache[geo] = coatpaint.load_maps(geo)
             print("[repaint] loaded %s bakes %.1fs" % (geo, time.perf_counter() - t0))
         maps, L = cache[geo]
         t0 = time.perf_counter()
-        rgb8 = paint_coat(coat, maps, L, J, ss)
+        rgb8 = paint_coat(coat, maps, L, J, ss, hero=hero)
         path = os.path.join(out, "coat_%s.jpg" % coat)
-        save_jpg(rgb8, path, 90 if SIZE.get(coat, 512) >= 1024 else 88)
+        save_jpg(rgb8, path, 86 if hero else (90 if SIZE.get(coat, 512) >= 1024 else 88))
         jpgs[coat] = path
         print("[repaint] %-10s %.1fs -> %s" % (coat, time.perf_counter() - t0, path))
     if "--glb" in args:

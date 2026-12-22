@@ -32,6 +32,24 @@ MERGE = {
 # max vertex displacement while flattening (m)
 CAPS = {"body": 0.008, "head": 0.0016, "paws": 0.0022}
 
+# Hero cats (mango.glb, cash.glb): small facets on rounded volumes, like the concept's "low-poly sculpt" (art 02,
+# 03, 08, 12: body facets 2-3 cm across, the face 5-8 mm). The regions are capped at a few square centimetres,
+# the flatten barely moves the surface, and the shading comes from smooth normals (set_smooth_normals) that the
+# runtime blends with the true facet normal, so the planes read as a crisp gem texture inside soft gradients.
+HERO_ZONES = {
+    "body": (16.0, 0.0013),
+    "head": (10.0, 0.00016),
+    "face": (7.0, 0.00006),
+    "paws": (11.0, 0.00012),
+}
+HERO_MERGE = {
+    "body": (5.0, 0.0015),
+    "head": (3.5, 0.00019),
+    "face": (2.5, 0.00007),
+    "paws": (3.5, 0.00014),
+}
+HERO_CAPS = {"body": 0.0030, "head": 0.0008, "paws": 0.0010}
+
 
 def zones(cen):
     head = (np.linalg.norm((cen - HEAD_C) / HEAD_R, axis=1) < 1.0) & (cen[:, 2] > 0.17)
@@ -40,9 +58,10 @@ def zones(cen):
     return head, face, paws
 
 
-def planarize_body(ob, L, zones_cfg=None, caps=None, vsa_iters=12, flat_iters=5, lam=0.08):
+def planarize_body(ob, L, zones_cfg=None, caps=None, vsa_iters=12, flat_iters=5, lam=0.08, merge_cfg=None):
     zc = dict(ZONES, **(zones_cfg or {}))
     cp = dict(CAPS, **(caps or {}))
+    mg = dict(MERGE, **(merge_cfg or {}))
     me = ob.data
     P = bl_to_gl(bl.verts_np(me))
     T = bl.tris_np(me).astype(np.int64)
@@ -61,11 +80,11 @@ def planarize_body(ob, L, zones_cfg=None, caps=None, vsa_iters=12, flat_iters=5,
     wgt[face] = 2.4
     label = facets.vsa(P, T, seed, iters=vsa_iters, lam=lam, weight=wgt, symmetric=True) if vsa_iters else seed
     # remove low-contrast borders (they cannot be straightened), then let the planes settle again
-    mdeg = np.full(len(T), MERGE["body"][0])
-    marea = np.full(len(T), MERGE["body"][1])
-    mdeg[head], marea[head] = MERGE["head"]
-    mdeg[face], marea[face] = MERGE["face"]
-    mdeg[paws], marea[paws] = MERGE["paws"]
+    mdeg = np.full(len(T), mg["body"][0])
+    marea = np.full(len(T), mg["body"][1])
+    mdeg[head], marea[head] = mg["head"]
+    mdeg[face], marea[face] = mg["face"]
+    mdeg[paws], marea[paws] = mg["paws"]
     label, merged = facets.merge_regions(P, T, label, mdeg, marea, symmetric=True)
     if vsa_iters:
         label = facets.vsa(P, T, label, iters=max(2, vsa_iters // 2), lam=lam, weight=wgt, symmetric=True)
@@ -133,3 +152,28 @@ def region_normal_attr(ob, name="cn"):
     Nc, _ = facets.symmetrize_planes(Nc, Cc, label, cen)
     a = me.attributes.get(name) or me.attributes.new(name, "FLOAT_VECTOR", "FACE")
     a.data.foreach_set("vector", np.ascontiguousarray(gl_to_bl(Nc[label]), np.float32).ravel())
+
+
+def set_smooth_normals(ob, sharp_deg=62.0):
+    """Smooth shading normals for the hero cats: every face smooth, edges sharper than `sharp_deg` (ear rims,
+    the mouth slot lips, the eye-window rims) split. The runtime blends these with the true facet normal of the
+    deformed triangle (src/render/cat/facets.ts), so the volumes shade round and the planes stay visible.
+    Returns the number of sharp edges."""
+    import bmesh
+    me = ob.data
+    me.polygons.foreach_set("use_smooth", np.ones(len(me.polygons), bool))
+    me.update()
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    lim = np.radians(sharp_deg)
+    n = 0
+    for e in bm.edges:
+        sharp = (not e.is_manifold) or e.calc_face_angle(0.0) > lim
+        e.smooth = not sharp
+        n += int(sharp)
+    bm.to_mesh(me)
+    bm.free()
+    if hasattr(me, "free_normals_split"):
+        me.free_normals_split()
+    me.update()
+    return n

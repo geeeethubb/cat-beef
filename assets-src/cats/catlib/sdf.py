@@ -11,6 +11,11 @@ import math
 import numpy as np
 
 BIG = 1.0  # "far outside" value (metres)
+# Softening of the faceted primitives, read when a primitive is CONSTRUCTED (anatomy sets it per section):
+# 0 = as authored (Gem, TaperPrism and Chisel give big flat planes); 1 = their smooth counterparts (Gem -> its
+# ellipsoid, TaperPrism -> a round cone of the same cross-section area, Chisel -> no cut). The hero cats use the
+# rounded volumes and let the decimation and the runtime facet shading make the facets small.
+ROUND = 0.0
 
 
 def _v(a):
@@ -292,9 +297,10 @@ class Chisel(Prim):
         self.n = normalize(n)
         self.zone = Ellipsoid(zc, zr, zR)
         self.bmin, self.bmax = self.zone.bmin, self.zone.bmax
+        self.lift = 0.006 * float(ROUND)   # rounded volumes: the cutting plane moves out (a shallower shave)
 
     def dist(self, x, y, z):
-        pl = (x - self.c[0]) * self.n[0] + (y - self.c[1]) * self.n[1] + (z - self.c[2]) * self.n[2]
+        pl = (x - self.c[0]) * self.n[0] + (y - self.c[1]) * self.n[1] + (z - self.c[2]) * self.n[2] - self.lift
         return np.maximum(-pl, self.zone.dist(x, y, z))
 
 
@@ -363,6 +369,14 @@ class Gem(Polytope):
             h = math.sqrt((r[0] * u[0]) ** 2 + (r[1] * u[1]) ** 2 + (r[2] * u[2]) ** 2)
             planes.append((u, h * shrink * s))
         super().__init__(c, planes, r * 1.05, R, k)
+        self.round = float(ROUND)
+        self.ell = Ellipsoid(c, r, R) if self.round > 0 else None   # about the gem's volume
+
+    def dist(self, x, y, z):
+        d = super().dist(x, y, z)
+        if self.ell is None:
+            return d
+        return d * (1.0 - self.round) + self.ell.dist(x, y, z) * self.round
 
 
 class TaperPrism(Prim):
@@ -400,12 +414,19 @@ class TaperPrism(Prim):
         self.cone = RoundCone(self.a, self.b, ra * max(sq) * end_round, rb * max(sq) * end_round)
         self.bmin = np.minimum(self.a, self.b) - R
         self.bmax = np.maximum(self.a, self.b) + R
+        # smooth counterpart: a round cone with the polygon's cross-section area (n-gon of inscribed radius r)
+        self.round = float(ROUND)
+        area_r = math.sqrt(n * math.tan(math.pi / n) / math.pi) * math.sqrt(sq[0] * sq[1])
+        self.rc = RoundCone(self.a, self.b, ra * area_r, rb * area_r) if self.round > 0 else None
 
     def dist(self, x, y, z):
         ds = [self.cone.dist(x, y, z)]
         for nrm, off in self.planes:
             ds.append(x * nrm[0] + y * nrm[1] + z * nrm[2] - off)
-        return _smax_list(ds, self.k)
+        d = _smax_list(ds, self.k)
+        if self.rc is None:
+            return d
+        return d * (1.0 - self.round) + self.rc.dist(x, y, z) * self.round
 
 
 class Custom(Prim):
