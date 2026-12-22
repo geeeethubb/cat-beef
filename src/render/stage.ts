@@ -63,6 +63,12 @@ export interface Stage {
   render(): void
   info(): { drawCalls: number; triangles: number; geometries: number; textures: number; pixelRatio: number; width: number; height: number }
   dispose(): void
+  /**
+   * Compile every material's program in the scene (hidden objects too, without blocking where the driver
+   * compiles in parallel) and upload every texture, so nothing compiles or uploads the first time it comes into
+   * view mid-round. `draw`: then render once (shadow-pass programs), for use while the loading poster covers it.
+   */
+  precompile(draw?: boolean): Promise<void>
 }
 
 const v3 = (a: number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2])
@@ -80,6 +86,8 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
   renderer.toneMappingExposure = LOOK.exposure
   renderer.shadowMap.enabled = opts.shadows ?? true
   renderer.shadowMap.type = THREE.PCFShadowMap
+  // shader error checks read the compile and link logs, which waits for each program to finish compiling
+  renderer.debug.checkShaderErrors = import.meta.env.DEV
 
   const L = layout.lights
   const scene = new THREE.Scene()
@@ -153,6 +161,23 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
     },
     dispose() {
       renderer.dispose()
+    },
+    async precompile(draw = false) {
+      await renderer.compileAsync(scene, camera)
+      const seen = new Set<THREE.Texture>()
+      scene.traverse((o) => {
+        const mats = (o as THREE.Mesh).material
+        for (const m of Array.isArray(mats) ? mats : mats ? [mats] : []) {
+          for (const v of Object.values(m)) {
+            const t = v as THREE.Texture | null
+            if (t?.isTexture && !t.isRenderTargetTexture && !seen.has(t)) {
+              seen.add(t)
+              renderer.initTexture(t)
+            }
+          }
+        }
+      })
+      if (draw) renderer.render(scene, camera)
     },
   }
   stage.resize()

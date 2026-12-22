@@ -12,6 +12,7 @@
 //   cb_name: string                -> registered in SetHandles.named for runtime control
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import type { LoadReporter } from '../loading.ts'
 
 export interface SetHandles {
   root: THREE.Group
@@ -132,6 +133,7 @@ export async function loadSet(
   scene: THREE.Scene,
   base = new URL('assets/set/', document.baseURI).href,
   files: readonly string[] = SET_FILES,
+  report?: LoadReporter,
 ): Promise<SetHandles> {
   const loader = new GLTFLoader()
   const root = new THREE.Group()
@@ -139,16 +141,19 @@ export async function loadSet(
   const named = new Map<string, THREE.Object3D>()
   const loaded: string[] = []
   const missing: string[] = []
+  for (const f of files) report?.progress(base + f, 0, 0)
   await Promise.all(
     files.map(async (f) => {
       try {
-        const gltf = await loader.loadAsync(base + f)
+        const gltf = await loader.loadAsync(base + f, report && ((e) => report.progress(base + f, e.loaded, e.total)))
         gltf.scene.name = f
         applyConventions(gltf.scene, base, named)
         root.add(gltf.scene)
         loaded.push(f)
       } catch {
         missing.push(f)
+      } finally {
+        report?.done(base + f)
       }
     }),
   )

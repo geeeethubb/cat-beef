@@ -8,6 +8,7 @@ import { CatRig, buildDebugCat } from './rig.ts'
 import { CatActor, type Style } from './actor.ts'
 import { depthMaterial, mergeSkinnedParts, shareSkeletons, splitSharedMaterials } from './batching.ts'
 import { CastCulling, blobShadow } from './culling.ts'
+import type { LoadReporter } from '../loading.ts'
 import { acting } from '../../tuning.ts'
 
 export interface Cast {
@@ -20,12 +21,6 @@ export interface Cast {
   loaded: string[]
   /** View culling: the director asks it before posing a cat (absent: pose and draw every cat). */
   culling?: CastCulling
-}
-
-/** Download progress for the loading poster (bytes when the server sends a length, else 0/0 until done). */
-export interface LoadReporter {
-  progress(url: string, loaded: number, total: number): void
-  done(url: string): void
 }
 
 type V3 = [number, number, number]

@@ -13,9 +13,16 @@
     <div id="app">
       <div id="frame">
         <canvas id="view" aria-label="Cat Beef duel"></canvas>
-        <div id="hud" aria-live="polite"></div>
+        <div id="hud" aria-live="polite"><div id="poster" aria-hidden="true">
+          <div class="poster__title"><span class="poster__cat"><span>Cat</span></span><span class="poster__beef"><span>Beef</span></span></div>
+          <div class="poster__deli"><i></i><span>Marlin Deli</span><i></i></div>
+          <div class="poster__bar"><b class="poster__fill"></b></div>
+        </div></div>
       </div>
     </div>
+    <!-- the HUD fonts, requested right after the page's own script and styles (the poster paints without them) -->
+    <link rel="preload" href="/fonts/BarlowCondensed-BlackItalic.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="/fonts/BarlowCondensed-ExtraBoldItalic.ttf" as="font" type="font/ttf" crossorigin />
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

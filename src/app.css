@@ -47,3 +47,122 @@ html, body {
   inset: 0;
   pointer-events: none;
 }
+
+/* Loading poster (index.html): paints with the first frame, before any script or model arrives. src/boot/poster.ts
+   fills the bar from the loaders and fades it out on the first game frame. Lettering and palette follow the HUD. */
+@font-face {
+  font-family: 'CB Barlow Condensed';
+  src: url('/fonts/BarlowCondensed-BlackItalic.ttf') format('truetype');
+  font-weight: 900;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'CB Barlow Condensed';
+  src: url('/fonts/BarlowCondensed-ExtraBoldItalic.ttf') format('truetype');
+  font-weight: 800;
+  font-style: italic;
+  font-display: swap;
+}
+#poster {
+  --u: calc(100cqw / 941); /* art units, as in the HUD: used by the children, sized against this container */
+  --gold: #ffc21a;
+  --ink: #f8f6f1;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 14%;
+  background:
+    radial-gradient(62% 30% at 50% 42%, rgba(255, 166, 64, 0.16) 0%, rgba(255, 166, 64, 0) 100%),
+    radial-gradient(120% 80% at 50% 30%, #3a2618 0%, #1a120c 55%, #0c0907 100%);
+  font-family: 'CB Barlow Condensed', 'Barlow Condensed', 'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', Arial, sans-serif;
+  font-style: italic;
+  font-weight: 900;
+  font-synthesis: weight style;
+  line-height: 1;
+  color: var(--ink);
+  text-transform: uppercase;
+  white-space: nowrap;
+  -webkit-font-smoothing: antialiased;
+  transition: opacity 0.35s ease-out;
+}
+#poster.poster--out {
+  opacity: 0;
+}
+.poster__title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.poster__title span > span,
+.poster__deli > span {
+  display: inline-block;
+  transform: skewX(-8deg) scaleX(1.08); /* the HUD's extra lean and width */
+}
+.poster__cat {
+  font-size: calc(var(--u) * 250);
+  letter-spacing: 0.02em;
+  text-shadow: 0 calc(var(--u) * 5) 0 rgba(0, 0, 0, 0.4), 0 calc(var(--u) * 8) calc(var(--u) * 24) rgba(0, 0, 0, 0.55);
+}
+.poster__beef {
+  position: relative;
+  margin-top: calc(var(--u) * 6);
+  padding: calc(var(--u) * 18) calc(var(--u) * 64) calc(var(--u) * 10);
+  font-size: calc(var(--u) * 196);
+  letter-spacing: 0.01em;
+  color: #17120c;
+  text-shadow: 0 calc(var(--u) * 2) 0 rgba(255, 236, 160, 0.4);
+  filter: drop-shadow(0 calc(var(--u) * 7) calc(var(--u) * 10) rgba(0, 0, 0, 0.55));
+}
+.poster__beef::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(180deg, #fbd447 0%, #f4bd22 46%, #e2a814 100%);
+  box-shadow: inset 0 calc(var(--u) * 3) 0 rgba(255, 244, 190, 0.55);
+  transform: skewX(-16deg); /* the VS plate's slant */
+}
+.poster__deli {
+  display: flex;
+  align-items: center;
+  margin-top: calc(var(--u) * 46);
+  font-size: calc(var(--u) * 52);
+  letter-spacing: 0.1em;
+  text-shadow: 0 calc(var(--u) * 3) 0 rgba(0, 0, 0, 0.4);
+}
+.poster__deli > i {
+  width: calc(var(--u) * 120);
+  height: calc(var(--u) * 5.5);
+  margin: 0 calc(var(--u) * 26);
+  background: var(--gold);
+  box-shadow: 0 0 calc(var(--u) * 6) rgba(255, 194, 26, 0.35);
+  transform: skewX(-32deg);
+}
+.poster__bar {
+  width: calc(var(--u) * 400);
+  height: calc(var(--u) * 10);
+  margin-top: calc(var(--u) * 120);
+  overflow: hidden;
+  background: rgba(248, 246, 241, 0.13);
+  transform: skewX(-32deg);
+}
+.poster__fill {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  transition: transform 0.3s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  #poster,
+  .poster__fill {
+    transition: none;
+  }
+}

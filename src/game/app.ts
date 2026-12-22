@@ -18,6 +18,7 @@ import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
 import { flow, rules, round as R, render as budget } from '../tuning.ts'
+import { poster } from '../boot/poster.ts'
 
 type Mode = 'title' | 'fight' | 'replay'
 
@@ -46,14 +47,32 @@ export async function startApp(): Promise<void> {
   const settings = loadSettings()
 
   // ── world ───────────────────────────────────────────────────────────────
+  // index.html paints the loading poster; let it reach the screen before the WebGL context and the environment
+  // map keep the GPU busy
+  const boot = poster()
+  await boot.painted()
   const stage = createStage(canvas)
+  // the set, the cats and their coats download together under the poster (the set's requests go out before the
+  // environment map blocks the main thread); the set's shaders compile while the cats are still arriving, the
+  // rest once everything is in, before the first frame is drawn
+  const setLoading = loadSet(stage.scene, new URL('assets/set/', location.href).href, [...SET_FILES], boot.report).then(async (s) => {
+    await stage.precompile()
+    return s
+  })
+  await new Promise((resolve) => setTimeout(resolve, 0)) // the requests leave once this task ends
   const env = createWarmEnv(stage.renderer)
-  let set: SetHandles | null = await loadSet(stage.scene, new URL('assets/set/', location.href).href, [...SET_FILES])
+  const [setLoaded, cast] = await Promise.all([
+    setLoading,
+    createCast(stage.scene, { base: new URL('assets/cats/', location.href).href, envMap: env, report: boot.report }),
+  ])
+  let set: SetHandles | null = setLoaded
   if (set.loaded.length === 0) {
     addPlaceholderSet(stage.scene, { cats: false })
     set = null
   }
-  const cast = await createCast(stage.scene, { base: new URL('assets/cats/', location.href).href, envMap: env })
+  boot.loaded()
+  await stage.precompile(true)
+  boot.hideAfterRender(stage.scene, capture || settings.reducedMotion)
   const cam = new CameraRig(stage.camera, 'intro')
   cam.reducedMotion = settings.reducedMotion
 
