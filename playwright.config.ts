@@ -60,11 +60,11 @@ export default defineConfig({
     // viewport, so it runs once (390 x 844) instead of three times.
     { name: 'hz-390', use: phone(390, 844), testMatch: '**/framerate.spec.ts' },
     // The same game from the production bundle: boot and emulation, every timing boundary, the touch
-    // gestures, the late-delivery paths and real-clock pacing and restart.
+    // gestures, the late-delivery paths, real-clock pacing and restart, and the release to bap.
     {
       name: 'prod-390',
       use: { ...phone(390, 844), baseURL: `http://localhost:${PROD_PORT}` },
-      testMatch: ['**/boot.spec.ts', '**/timing.spec.ts', '**/gestures.spec.ts', '**/delivery.spec.ts', '**/performance.spec.ts'],
+      testMatch: ['**/boot.spec.ts', '**/timing.spec.ts', '**/gestures.spec.ts', '**/delivery.spec.ts', '**/performance.spec.ts', '**/bap.spec.ts'],
     },
   ],
 })
