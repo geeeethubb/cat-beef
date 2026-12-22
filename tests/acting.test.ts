@@ -331,3 +331,23 @@ describe('struck faces (acting2-3, art 05)', () => {
     }
   })
 })
+
+describe('knock-off (acting2-7: no pops)', () => {
+  test('queued before it starts it does nothing, then the paws come off the hood over a few frames', () => {
+    const a = mockActor(-1)
+    const early = new Pose()
+    CLIPS.knockedOff.fn(early, -200, a, {})
+    assert.equal(early.j.size, 0, 'no joints before the start')
+    assert.deepEqual(early.plant, { pawL: 1, pawR: 1, footL: 1, footR: 1 }, 'still planted before the start')
+    let prev = 1
+    let maxDrop = 0
+    for (let t = 0; t <= 300; t += 1000 / 240) {
+      const p = new Pose()
+      CLIPS.knockedOff.fn(p, t, a, {})
+      maxDrop = Math.max(maxDrop, prev - p.plant.pawR)
+      prev = p.plant.pawR
+    }
+    assert.equal(prev, 0, 'off the hood once the slide is under way')
+    assert.ok(maxDrop < 0.1, `the plant lets go over several 240 Hz frames (largest step ${maxDrop.toFixed(3)})`)
+  })
+})

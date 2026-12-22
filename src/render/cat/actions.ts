@@ -164,6 +164,11 @@ export function applyRear(p: Pose): void {
 }
 
 /** Resolve this frame's lunge requests (see reachLunge). */
+/** The root's share of a lunge of length l (m): the chest and the shoulder blade take small capped shares. */
+function rootShare(l: number): number {
+  return Math.max(0, l - Math.min(0.022, l * 0.16) - Math.min(0.014, l * 0.1))
+}
+
 export function resolveReach(p: Pose, a: CatActor): void {
   if (p.reach.length === 0) return
   const { q, off } = rearXf(Math.min(1, p.rear))
@@ -179,11 +184,10 @@ export function resolveReach(p: Pose, a: CatActor): void {
     const flat = new THREE.Vector3(dir.x, 0, dir.z).normalize()
     // the WHOLE BODY travels: skinned spines cannot stretch more than a couple of centimetres without the
     // coat tearing into a tube, so the chest and shoulder blade take a small capped share and the root the rest
-    const rootOf = (l: number) => Math.max(0, l - Math.min(0.022, l * 0.16) - Math.min(0.014, l * 0.1))
     const chestL = Math.min(0.022, L * 0.16)
     const scapL = Math.min(0.014, L * 0.1)
-    const rootL = Math.max(0, L - chestL - scapL)
-    r.rest = Math.max(0, rootOf(need) - rootL)
+    const rootL = rootShare(L)
+    r.rest = Math.max(0, rootShare(need) - rootL)
     p.root.x += flat.x * rootL
     p.root.z += flat.z * rootL
     p.lunge.x += flat.x * rootL
@@ -593,10 +597,24 @@ const defs = {
         }
       }
       const through = (d.through as THREE.Vector3 | undefined) ?? cheek
-      const ctrl = cocked.clone().lerp(cheek, 0.5).add(new THREE.Vector3(0, 0.08, 0))
       let pos: THREE.Vector3
-      if (t < reach) pos = bez(cocked, ctrl, cheek, ease('in', t / reach))
-      else pos = cheek.clone().lerp(through, ramp(t, reach + 30, reach + 230, 'out'))
+      if (t < reach) {
+        // a haymaker: the cocked paw rides with the shoulder as the body drives in, then sweeps round it over the
+        // top onto the cheek at arm's length (a straight-line arc passed next to the shoulder, folding the foreleg
+        // shut and whipping the elbow 13 cm in a frame). Directions from the shoulder (as last posed).
+        const sh = a.rig.worldPos(`upperarm_${s}`, v())
+        if (!d.dir0) {
+          d.dir0 = cocked.clone().sub(sh).normalize()
+          d.r0 = cocked.distanceTo(sh)
+        }
+        const dir0 = d.dir0 as THREE.Vector3
+        const r1 = cheek.distanceTo(sh)
+        const dir1 = cheek.clone().sub(sh).normalize()
+        const over = dir0.clone().add(dir1).add(new THREE.Vector3(0, 0.9, 0)).normalize()
+        const u = ease('in', t / reach)
+        const dir = bez(dir0, over, dir1, u).normalize()
+        pos = sh.addScaledVector(dir, (d.r0 as number) + (r1 - (d.r0 as number)) * u)
+      } else pos = cheek.clone().lerp(through, ramp(t, reach + 30, reach + 230, 'out'))
       const back = ramp(t, 520, 900, 'inOut')
       p.target[s] = { pos, w: 1 - back, stretch: smear(t, reach) }
       p.plant.pawR = back
@@ -841,21 +859,26 @@ const defs = {
     group: 'body',
     exclusive: true,
     fn(p, t) {
-      // Mango slides off the hood backwards with claws scrabbling
+      // Mango slides off the hood backwards with claws scrabbling. The director queues it while he still reels
+      // from the hit: nothing before it starts, then the claws come off the hood over a few frames (an instant
+      // unplant threw the forepaws 21 cm in one frame)
+      if (t < 0) return
       const slide = ramp(t, 60, 620, 'in')
       const drop = ramp(t, 520, 900, 'in')
       p.root.z += -0.32 * slide
       p.root.y += -0.65 * drop
       p.root.roll += 22 * slide
       p.root.pitch += -40 * drop
-      Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
+      const free = ramp(t, 0, 140, 'inOut')
+      Object.assign(p.plant, { pawL: 1 - free, pawR: 1 - free, footL: 1 - free, footR: 1 - free })
       const scrab = Math.sin(t * 0.06)
       for (const s of ['L', 'R'] as const) {
         const ph = s === 'L' ? 1 : -1
-        p.rot(`upperarm_${s}`, -70 + 25 * scrab * ph).rot(`forearm_${s}`, 30)
+        p.rot(`upperarm_${s}`, (-70 + 25 * scrab * ph) * free).rot(`forearm_${s}`, 30 * free)
       }
-      p.lids(-0.5).morph('brow_up', 1).jawOpen += 22
-      p.ears(1, 0.8)
+      const shock = ramp(t, 0, 60, 'out')
+      p.lids(-0.5 * shock).morph('brow_up', shock).jawOpen += 22 * shock
+      p.ears(shock, 0.8 * shock)
     },
   },
   startle: {

@@ -77,39 +77,69 @@ export interface Gap {
   nz: number
 }
 
-/**
- * Smallest distance between point clouds A and B (flat xyz arrays of `na` and `nb` points, metres), with the unit
- * direction from B's closest point to A's (moving A along it opens the gap fastest). Points of A outside B's
- * bounds grown by `cutoff` are skipped; if nothing is nearer than `cutoff`, d = cutoff and the direction is
- * the one between the clouds' centres.
- */
-export function cloudGap(a: ArrayLike<number>, na: number, b: ArrayLike<number>, nb: number, cutoff: number, out: Gap): Gap {
+// scratch (grown on demand, never shrunk: no garbage per frame): the bounds of a cloud, the B points a query can
+// reach, and clearDistance's blocked intervals
+const BOX = new Float64Array(6)
+let NEAR = new Int32Array(256)
+let LO = new Float64Array(256)
+let HI = new Float64Array(256)
+
+/** Bounds of a cloud into BOX: [x0, y0, z0, x1, y1, z1]. */
+function bounds(c: ArrayLike<number>, n: number): Float64Array {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
-  let bx = 0, by = 0, bz = 0
-  for (let j = 0; j < nb; j++) {
-    const x = b[3 * j]!, y = b[3 * j + 1]!, z = b[3 * j + 2]!
+  for (let i = 0; i < 3 * n; i += 3) {
+    const x = c[i]!, y = c[i + 1]!, z = c[i + 2]!
     if (x < x0) x0 = x
     if (x > x1) x1 = x
     if (y < y0) y0 = y
     if (y > y1) y1 = y
     if (z < z0) z0 = z
     if (z > z1) z1 = z
-    bx += x
-    by += y
-    bz += z
   }
-  let ax = 0, ay = 0, az = 0
-  for (let i = 0; i < na; i++) {
-    ax += a[3 * i]!
-    ay += a[3 * i + 1]!
-    az += a[3 * i + 2]!
+  BOX[0] = x0
+  BOX[1] = y0
+  BOX[2] = z0
+  BOX[3] = x1
+  BOX[4] = y1
+  BOX[5] = z1
+  return BOX
+}
+
+/**
+ * Indices (into NEAR) of B's points inside A's bounds swept by s*u for s in [0, max] and grown by `grow`: the only
+ * points of B any point of A can come within `grow` of on the way. Returns the count.
+ */
+function nearPoints(a: ArrayLike<number>, na: number, b: ArrayLike<number>, nb: number, ux: number, uy: number, uz: number, max: number, grow: number): number {
+  const A = bounds(a, na)
+  const x0 = A[0]! + Math.min(0, ux * max) - grow, x1 = A[3]! + Math.max(0, ux * max) + grow
+  const y0 = A[1]! + Math.min(0, uy * max) - grow, y1 = A[4]! + Math.max(0, uy * max) + grow
+  const z0 = A[2]! + Math.min(0, uz * max) - grow, z1 = A[5]! + Math.max(0, uz * max) + grow
+  if (NEAR.length < nb) NEAR = new Int32Array(Math.max(nb, 2 * NEAR.length))
+  let m = 0
+  for (let j = 0; j < nb; j++) {
+    const x = b[3 * j]!, y = b[3 * j + 1]!, z = b[3 * j + 2]!
+    if (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) continue
+    NEAR[m++] = j
   }
+  return m
+}
+
+/**
+ * Smallest distance between point clouds A and B (flat xyz arrays of `na` and `nb` points, metres), with the unit
+ * direction from B's closest point to A's (moving A along it opens the gap fastest). Only pairs that can be nearer
+ * than `cutoff` are measured; if none is, d = cutoff and the direction is the one between the clouds' centres.
+ */
+export function cloudGap(a: ArrayLike<number>, na: number, b: ArrayLike<number>, nb: number, cutoff: number, out: Gap): Gap {
+  const m = nearPoints(a, na, b, nb, 0, 0, 0, 0, cutoff)
+  const B = bounds(b, nb)
+  const x0 = B[0]! - cutoff, y0 = B[1]! - cutoff, z0 = B[2]! - cutoff, x1 = B[3]! + cutoff, y1 = B[4]! + cutoff, z1 = B[5]! + cutoff
   let best = cutoff * cutoff
   let ia = -1, ib = -1
-  for (let i = 0; i < na; i++) {
+  for (let i = 0; i < na && m > 0; i++) {
     const x = a[3 * i]!, y = a[3 * i + 1]!, z = a[3 * i + 2]!
-    if (x < x0 - cutoff || x > x1 + cutoff || y < y0 - cutoff || y > y1 + cutoff || z < z0 - cutoff || z > z1 + cutoff) continue
-    for (let j = 0; j < nb; j++) {
+    if (x < x0 || x > x1 || y < y0 || y > y1 || z < z0 || z > z1) continue
+    for (let k = 0; k < m; k++) {
+      const j = NEAR[k]!
       const dx = x - b[3 * j]!, dy = y - b[3 * j + 1]!, dz = z - b[3 * j + 2]!
       const q = dx * dx + dy * dy + dz * dz
       if (q < best) {
@@ -119,7 +149,7 @@ export function cloudGap(a: ArrayLike<number>, na: number, b: ArrayLike<number>,
       }
     }
   }
-  let nx: number, ny: number, nz: number
+  let nx = 0, ny = 0, nz = 0
   if (ia >= 0) {
     out.d = Math.sqrt(best)
     nx = a[3 * ia]! - b[3 * ib]!
@@ -127,9 +157,16 @@ export function cloudGap(a: ArrayLike<number>, na: number, b: ArrayLike<number>,
     nz = a[3 * ia + 2]! - b[3 * ib + 2]!
   } else {
     out.d = cutoff
-    nx = ax / Math.max(1, na) - bx / Math.max(1, nb)
-    ny = ay / Math.max(1, na) - by / Math.max(1, nb)
-    nz = az / Math.max(1, na) - bz / Math.max(1, nb)
+    for (let i = 0; i < 3 * na; i += 3) {
+      nx += a[i]! / Math.max(1, na)
+      ny += a[i + 1]! / Math.max(1, na)
+      nz += a[i + 2]! / Math.max(1, na)
+    }
+    for (let j = 0; j < 3 * nb; j += 3) {
+      nx -= b[j]! / Math.max(1, nb)
+      ny -= b[j + 1]! / Math.max(1, nb)
+      nz -= b[j + 2]! / Math.max(1, nb)
+    }
   }
   const l = Math.hypot(nx, ny, nz) || 1
   out.nx = nx / l
@@ -143,41 +180,20 @@ export function cloudGap(a: ArrayLike<number>, na: number, b: ArrayLike<number>,
  * so the clouds are surely `want` apart when this is at least `want`. O(na + nb).
  */
 export function boxGap(a: ArrayLike<number>, na: number, b: ArrayLike<number>, nb: number): number {
-  let ax0 = Infinity, ay0 = Infinity, az0 = Infinity, ax1 = -Infinity, ay1 = -Infinity, az1 = -Infinity
-  for (let i = 0; i < 3 * na; i += 3) {
-    const x = a[i]!, y = a[i + 1]!, z = a[i + 2]!
-    if (x < ax0) ax0 = x
-    if (x > ax1) ax1 = x
-    if (y < ay0) ay0 = y
-    if (y > ay1) ay1 = y
-    if (z < az0) az0 = z
-    if (z > az1) az1 = z
-  }
-  let bx0 = Infinity, by0 = Infinity, bz0 = Infinity, bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity
-  for (let i = 0; i < 3 * nb; i += 3) {
-    const x = b[i]!, y = b[i + 1]!, z = b[i + 2]!
-    if (x < bx0) bx0 = x
-    if (x > bx1) bx1 = x
-    if (y < by0) by0 = y
-    if (y > by1) by1 = y
-    if (z < bz0) bz0 = z
-    if (z > bz1) bz1 = z
-  }
-  const dx = Math.max(0, bx0 - ax1, ax0 - bx1)
-  const dy = Math.max(0, by0 - ay1, ay0 - by1)
-  const dz = Math.max(0, bz0 - az1, az0 - bz1)
+  const A = bounds(a, na)
+  const ax0 = A[0]!, ay0 = A[1]!, az0 = A[2]!, ax1 = A[3]!, ay1 = A[4]!, az1 = A[5]!
+  const B = bounds(b, nb)
+  const dx = Math.max(0, B[0]! - ax1, ax0 - B[3]!)
+  const dy = Math.max(0, B[1]! - ay1, ay0 - B[4]!)
+  const dz = Math.max(0, B[2]! - az1, az0 - B[5]!)
   return Math.hypot(dx, dy, dz)
 }
-
-// interval scratch for clearDistance (grown on demand, never shrunk: no garbage per frame)
-let LO = new Float64Array(256)
-let HI = new Float64Array(256)
 
 /**
  * Smallest distance s in [0, max] to move cloud A along unit direction u so that every point of A ends at least
  * `want` from every point of B (exact over the point pairs: each pair rules out one open interval of s, and s is
  * pushed past every interval that holds it until none does). Returns max when even that is not enough. Pure
- * apart from reusing a module scratch buffer.
+ * apart from reusing module scratch buffers.
  */
 export function clearDistance(
   a: ArrayLike<number>,
@@ -191,18 +207,23 @@ export function clearDistance(
   max: number,
 ): number {
   if (max <= 0) return 0
+  const m = nearPoints(a, na, b, nb, ux, uy, uz, max, want)
+  if (m === 0) return 0
+  const B = bounds(b, nb)
   const w2 = want * want
-  const reach = want + max
   let n = 0
   for (let i = 0; i < na; i++) {
     const x = a[3 * i]!, y = a[3 * i + 1]!, z = a[3 * i + 2]!
-    for (let j = 0; j < nb; j++) {
+    // this point's swept segment, grown by want, against B's bounds
+    if (Math.max(x, x + ux * max) < B[0]! - want || Math.min(x, x + ux * max) > B[3]! + want) continue
+    if (Math.max(y, y + uy * max) < B[1]! - want || Math.min(y, y + uy * max) > B[4]! + want) continue
+    if (Math.max(z, z + uz * max) < B[2]! - want || Math.min(z, z + uz * max) > B[5]! + want) continue
+    for (let k = 0; k < m; k++) {
+      const j = NEAR[k]!
       const px = x - b[3 * j]!, py = y - b[3 * j + 1]!, pz = z - b[3 * j + 2]!
-      const pp = px * px + py * py + pz * pz
-      if (pp > reach * reach) continue
       // |p + s u| < want  <=>  s^2 + 2 (p.u) s + |p|^2 - want^2 < 0
       const pu = px * ux + py * uy + pz * uz
-      const disc = pu * pu - pp + w2
+      const disc = pu * pu - (px * px + py * py + pz * pz) + w2
       if (disc <= 0) continue
       const r = Math.sqrt(disc)
       const s1 = -pu + r
@@ -239,7 +260,8 @@ export function clearDistance(
 
 /**
  * Largest distance s in [0, max] that cloud A can move along unit direction u while every point of A stays at
- * least `want` from every point of B the whole way (0 when they are already closer). Pure.
+ * least `want` from every point of B the whole way (0 when they are already closer). Pure apart from reusing
+ * module scratch buffers.
  */
 export function freeDistance(
   a: ArrayLike<number>,
@@ -253,17 +275,21 @@ export function freeDistance(
   max: number,
 ): number {
   if (max <= 0) return 0
+  const m = nearPoints(a, na, b, nb, ux, uy, uz, max, want)
+  if (m === 0) return max
+  const B = bounds(b, nb)
   const w2 = want * want
-  const reach = want + max
   let s = max
   for (let i = 0; i < na; i++) {
     const x = a[3 * i]!, y = a[3 * i + 1]!, z = a[3 * i + 2]!
-    for (let j = 0; j < nb; j++) {
+    if (Math.max(x, x + ux * s) < B[0]! - want || Math.min(x, x + ux * s) > B[3]! + want) continue
+    if (Math.max(y, y + uy * s) < B[1]! - want || Math.min(y, y + uy * s) > B[4]! + want) continue
+    if (Math.max(z, z + uz * s) < B[2]! - want || Math.min(z, z + uz * s) > B[5]! + want) continue
+    for (let k = 0; k < m; k++) {
+      const j = NEAR[k]!
       const px = x - b[3 * j]!, py = y - b[3 * j + 1]!, pz = z - b[3 * j + 2]!
-      const pp = px * px + py * py + pz * pz
-      if (pp > reach * reach) continue
       const pu = px * ux + py * uy + pz * uz
-      const disc = pu * pu - pp + w2
+      const disc = pu * pu - (px * px + py * py + pz * pz) + w2
       if (disc <= 0) continue
       const r = Math.sqrt(disc)
       if (-pu + r <= 0) continue

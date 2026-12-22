@@ -96,6 +96,7 @@ export class CatActor {
   readonly ikResidual: Record<'L' | 'R', number> = { L: 0, R: 0 }
   /** This frame's lunge fit (diagnostics, m): lunge added to reach, lunge taken back off the rival's head (gap: headGap()). */
   readonly headClear = { onM: 0, pushM: 0 }
+  private headX: THREE.Vector3 | null = null
   private readonly proxy: HeadProxy | null
   private cloud: Float32Array | null = null
   private cloudN = 0
@@ -492,9 +493,9 @@ export class CatActor {
     if (!rival || !rival.holder.visible || !root || p.lunge.m <= 1e-4) return
     const R = acting.reach
     const want = R.headGapM
-    this.rig.root.getWorldQuaternion(_q)
-    // forward along the lunge, in the world
-    const f = _v4.set(p.lunge.x, 0, p.lunge.z).normalize().applyQuaternion(_q)
+    // forward along the lunge: model frame, and in the world (the model frame's matrix is current after apply())
+    const fm = _s1.set(p.lunge.x, 0, p.lunge.z).normalize()
+    const f = _v4.copy(fm).transformDirection(this.rig.root.matrixWorld)
     const a = this.headCloud()
     const b = rival.headCloud()
     const na = this.cloudN
@@ -505,10 +506,14 @@ export class CatActor {
     if (left > 0) {
       let on = 0
       for (const r of p.reach) {
-        if (r.fit <= 0) continue
-        const sh = this.rig.worldPos(`upperarm_${r.side}`, _v)
-        const el = this.rig.worldPos(`forearm_${r.side}`, _v2)
-        const pad = this.rig.worldPos(`socket_paw_${r.side}`, _v3)
+        const up = this.rig.bone(`upperarm_${r.side}`)
+        const fo = this.rig.bone(`forearm_${r.side}`)
+        const pw = this.rig.bone(`socket_paw_${r.side}`)
+        if (r.fit <= 0 || !up || !fo || !pw) continue
+        // (world matrices are current: apply() and the hand-off just updated the skeleton)
+        const sh = _v.setFromMatrixPosition(up.matrixWorld)
+        const el = _v2.setFromMatrixPosition(fo.matrixWorld)
+        const pad = _v3.setFromMatrixPosition(pw.matrixWorld)
         const arm = (sh.distanceTo(el) + el.distanceTo(pad)) * R.restMax * 0.985
         const d = _v2.subVectors(r.goal, sh)
         const fd = f.dot(d)
@@ -537,10 +542,19 @@ export class CatActor {
       diag.pushM = back
     }
     if (Math.abs(s) > 1e-5) {
-      // world move, into the model frame, into the root joint's offset frame (as rig.offset)
-      const m = _v3.copy(f).multiplyScalar(s).applyQuaternion(_qb.copy(_q).invert()).applyQuaternion(root.parentRestInv)
+      // the move along the model-frame lunge line, into the root joint's offset frame (as rig.offset)
+      const m = _v3.copy(fm).multiplyScalar(s).applyQuaternion(root.parentRestInv)
       root.bone.position.add(m)
-      this.holder.updateWorldMatrix(true, true)
+      root.bone.updateMatrix()
+      // a pure translation of the root: every world matrix under it shifts by the same world vector (cheaper than
+      // recomposing the whole skeleton)
+      const dx = f.x * s, dy = f.y * s, dz = f.z * s
+      root.bone.traverse((o) => {
+        const e = o.matrixWorld.elements
+        e[12] = e[12]! + dx
+        e[13] = e[13]! + dy
+        e[14] = e[14]! + dz
+      })
     }
   }
 
@@ -886,10 +900,12 @@ export class CatActor {
     const head = this.rig.bone('head')
     const child = this.rig.rest.get('whisker_L') ?? this.rig.rest.get('jaw')
     if (!head || !child) return 0
-    // the head's model-frame rest rotation is its children's parentRest
-    head.getWorldQuaternion(_q).multiply(_qb.copy(child.parentRest).invert())
-    const y = _v4.set(1, 0, 0).applyQuaternion(_q).y
-    return Math.asin(Math.max(-1, Math.min(1, y))) / DEG
+    // the head's model-frame rest rotation is its children's parentRest: the model +X axis in the head's own frame
+    // is that rest rotation's inverse applied to +X; its world direction is the head's world matrix applied to it
+    // (read as last frame left it, no parent update)
+    if (!this.headX) this.headX = new THREE.Vector3(1, 0, 0).applyQuaternion(_qb.copy(child.parentRest).invert())
+    const v = _v4.copy(this.headX).transformDirection(head.matrixWorld)
+    return Math.asin(Math.max(-1, Math.min(1, v.y))) / DEG
   }
 
   private layerHeadAim(p: Pose): void {
