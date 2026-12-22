@@ -6,7 +6,7 @@
 // only for an ArrowLeft key; without these tests a driver that stamps touch input at handling time passes
 // every other test in the suite.
 import type { Page } from '@playwright/test'
-import { rules, round as R } from '../src/tuning.ts'
+import { bap as B, rules, round as R } from '../src/tuning.ts'
 import {
   test,
   expect,
@@ -143,6 +143,30 @@ test.describe('late delivery (synthetic events stamped before they are handled)'
     expect(only(r2.ev, 'finisherRelease').map((e) => [e.t, e.heldMs, e.success]), trace(r2.ev, r2.openT)).toEqual([[r2.pressT + rules.min - 1, rules.min - 1, false]])
     expect(only(r2.ev, 'roundEnd'), 'a missed finisher is no KO').toEqual([])
   })
+
+  for (const [rel, outcome] of [
+    [B.zoneEndMs, 'hit'],
+    [B.zoneEndMs + 1, 'whiff'],
+  ] as const) {
+    test(`touch bap: a release stamped ${rel} ms into the bar and delivered a 30 Hz frame later ${outcome === 'hit' ? 'lands' : 'whiffs'}`, async ({ page, clock, touch }) => {
+      const p = gamePoint(page)
+      const chew = await firstChew(page, clock, await startFight(page, touch))
+      const t0 = chew.t + 60
+      await clock.to(t0)
+      const down = await touch.down(p.x, p.y)
+      const stamp = t0 + rules.charge + rel
+      await clock.to(stamp + FRAME_30)
+      expect(only(await gameEvents(page, { since: chew.t }), 'bap'), 'nothing yet: the release has not arrived').toEqual([])
+      await synthPointer(page, 'pointerup', { pointerId: down.pointerId!, x: p.x, y: p.y, stampSim: stamp })
+      await clock.by(10)
+      await touch.up() // the real finger lifts; its gesture already ended, so the game ignores it
+      await clock.to(stamp + B.cheapShotMs + 40)
+      const ev = await gameEvents(page, { since: chew.t })
+      const msg = trace(ev, chew.t)
+      expect(only(ev, 'bap').map((e) => [e.t, e.release, e.outcome]), msg).toEqual([[stamp, rel, outcome]])
+      expect(only(ev, 'cheapShot').map((e) => e.t), msg).toEqual(outcome === 'hit' ? [] : [stamp + B.cheapShotMs])
+    })
+  }
 
   test('key press: a counter tap stamped at dodge + 600 but delivered late counts; stamped at dodge + 601 does not', async ({ page, clock, touch }) => {
     const tapLate = async (chew: Chew, offset: number, deliverAfter: number): Promise<Ev<'exchangeEnd'>> => {
