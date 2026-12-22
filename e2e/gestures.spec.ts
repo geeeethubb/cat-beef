@@ -25,7 +25,10 @@ test.describe('gestures (real touch via CDP)', () => {
   test('hold to growl, then swipe while still holding: one gesture, banks the charge and dodges', async ({ page, clock, touch }) => {
     const chew = await firstChew(page, clock, await startFight(page, touch))
     const p = gamePoint(page, 0.7)
-    const t1 = chew.t + 50
+    // Pressed 600 ms before the tell: the bar is open (and short of its gold zone) when Cash stops chewing. A hold
+    // from early in the chew would run the bar out first and whiff (bap.spec.ts).
+    const t1 = chew.tellStart - 600
+    expect(t1 - chew.t, 'the press lands inside the chew').toBeGreaterThan(0)
     await clock.to(t1)
     await touch.down(p.x, p.y)
     // Keep holding through the tell, then slide left with the same finger.
@@ -43,6 +46,8 @@ test.describe('gestures (real touch via CDP)', () => {
     expect(only(ev, 'growlStart').map((e) => e.t), msg).toEqual([t1])
     expect(only(ev, 'charged').map((e) => e.t), msg).toEqual([t1 + rules.charge])
     expect(only(ev, 'growlStop').map((e) => [e.t, e.reason]), msg).toEqual([[chew.tellStart, 'tell']])
+    expect(only(ev, 'barOpen').map((e) => e.t), 'the bar opened at the charge').toEqual([t1 + rules.charge])
+    expect(only(ev, 'bap'), 'the tell closed the bar: no bap').toEqual([])
     expect(only(ev, 'dodge').map((e) => [e.t, e.dodgeMs]), msg).toEqual([[cross, cross - chew.tellStart]])
     expect(only(ev, 'preSwipe'), msg).toEqual([])
     expect(only(ev, 'counterTap'), 'lifting the swipe finger is not a counter tap').toEqual([])

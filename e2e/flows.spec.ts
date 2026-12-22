@@ -304,7 +304,7 @@ test.describe('round flows (Bot plans)', () => {
       const names = hud.map((b) => b.name)
       seen.push(names.join('+'))
       expect(names, 'the badge and its hint show').toEqual(expect.arrayContaining(['replay:badge', 'replay:skip']))
-      expect(names.filter((n) => /^(plate:|timer|badge$|growl:|swipe:|counter:|finisher:)/.test(n)), 'no bars, timer or prompts in the replay').toEqual([])
+      expect(names.filter((n) => /^(plate:|timer|badge$|growl:|bap:|swipe:|counter:|finisher:)/.test(n)), 'no bars, timer or prompts in the replay').toEqual([])
       for (const b of hud.filter((x) => x.name.startsWith('replay:'))) {
         expect(b.y + b.h, `${b.name} above the home indicator`).toBeLessThanOrEqual(frame.h - 34)
         expect(Math.min(b.x, frame.w - (b.x + b.w)), `${b.name} side margin`).toBeGreaterThanOrEqual(16)

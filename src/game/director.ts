@@ -95,6 +95,10 @@ export const SHOW = {
   guardReraiseMs: 150,
   /** The zone's sound (growlHold) is told to stop this long before the gold zone ends, at the zone's end. */
   zoneStopLeadMs: 60,
+  /** Mango's body recoil on the cheap shot, a share of the struck take's (the head snap stays whole): it lands in the
+   *  close chew lens, where Mango's head rests about 21 px inside the left edge and the full recoil carries it out
+   *  past it (e2e readability 'cheap-shot-recoil'; 0.15 keeps every head 9.7 px or more inside at 360 x 800). */
+  cheapRecoil: 0.15,
 } as const
 
 const STRIKE_REACH = 110
@@ -392,7 +396,7 @@ export class Director {
       case 'cheapShot': {
         const t = e.t
         this.startCheap(t)
-        this.contact(t, cash, mango, 'struck', {}, -1, false)
+        this.contact(t, cash, mango, 'struck', { body: SHOW.cheapRecoil }, -1, false)
         this.nerveShown.mango = Math.min(this.nerveShown.mango, e.nerve.mango)
         this.cue('cheapShot', t)
         this.cue('collarTick', t + 95)

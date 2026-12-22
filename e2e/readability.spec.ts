@@ -1,16 +1,18 @@
-// (f) Short-form readability: at moments across chew / tell / counter / finisher and the result screens of
-// the deterministic capture round (?capture=1&plan=attract&seed=7, time moves only through seek()), the
-// heads must be in front of the camera, inside the frame with a margin, and not covered by any visible HUD
-// element (top bars, timer, prompt ring/arrows/labels, flash callouts, result headings, plates and hint).
-// No flash callout (call:*) may cover a part of the active prompt either: checked at those moments and every
-// 50 ms from the dodge to the finisher contact, when PERFECT DODGE, BIG SLAP and the counter and finisher
-// prompts share the screen.
+// (f) Short-form readability: at moments across chew / bap / guard / cheap shot / tell / counter / finisher and
+// the result screens of the deterministic capture round (?capture=1&plan=attract&seed=7, time moves only
+// through seek()), the heads must be in front of the camera, inside the frame with a margin, and not covered by
+// any visible HUD element (top bars, timer, prompt ring/bar/arrows/labels, flash callouts, result headings,
+// plates and hint). No flash callout (call:*) may cover a part of the active prompt either: checked at those
+// moments, every 50 ms from the first bar to the resumed chew (BAP!, BLOCKED and CHEAP SHOT over the bar and
+// the growl prompt) and every 50 ms from the dodge to the finisher contact, when PERFECT DODGE, BIG SLAP and
+// the counter and finisher prompts share the screen.
 // Three variants per viewport: full screen, browser bars visible (shorter viewport) and notch safe areas.
 // Positions go to <variant>.json per viewport. Limits: the head is a box around one bone point (faces()
 // has no extent) and 3D occlusion (a paw or the sleeper in front of a face) is not detected.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
+import { acting } from '../src/tuning.ts'
 import {
   test,
   expect,
@@ -37,7 +39,9 @@ import {
 const CAPTURE = '/?capture=1&plan=attract&seed=7'
 /** Minimum distance (CSS px) between a head box and the frame edge. */
 const MARGIN = 8
-const PROMPT_PARTS = /^(growl|swipe|counter|finisher):/
+const PROMPT_PARTS = /^(growl|bap|swipe|counter|finisher):/
+/** The bap swing's contact, ms after the release (src/tuning.ts acting.slap.contactMs). */
+const BAP_CONTACT = acting.slap.contactMs
 
 interface Moment {
   name: string
@@ -60,24 +64,33 @@ function momentsOf(ev: readonly LoggedEvent[]): Moment[] {
   }
   const chews = only(ev, 'chewStart')
   const tells = only(ev, 'tellStart')
-  const struck = pick(only(ev, 'struck'), 0, 'struck')
+  const bars = only(ev, 'barOpen')
+  const baps = only(ev, 'bap')
+  const hit = pick(baps.filter((b) => b.outcome === 'hit'), 0, 'landed bap')
+  const blocked = pick(baps.filter((b) => b.outcome === 'blocked'), 0, 'blocked bap')
+  const cheap = pick(only(ev, 'cheapShot'), 0, 'cheap shot')
+  const guard = pick(only(ev, 'guardUp'), 0, 'guard')
+  const resume = pick(only(ev, 'chewResume'), 0, 'resumed chew')
   const dodge = pick(only(ev, 'dodge'), 0, 'dodge')
   const taps = only(ev, 'counterTap')
   const open = pick(only(ev, 'finisherOpen'), 0, 'finisherOpen')
   const press = pick(only(ev, 'finisherPress'), 0, 'finisherPress')
   const release = pick(only(ev, 'finisherRelease'), 0, 'finisherRelease')
   const c0 = pick(chews, 0, 'first chew')
-  const c1 = pick(chews, 1, 'second chew')
   const t0 = pick(tells, 0, 'first tell')
-  const t1 = pick(tells, 1, 'second tell')
   const list: Moment[] = [
-    { name: 'chew-idle', t: c0.t + 250, gate: true },
-    { name: 'chew-growl', t: c0.t + 600, gate: true },
+    { name: 'chew-growl', t: c0.t + 250, gate: true },
+    { name: 'bap-bar', t: pick(bars, 0, 'bar').t + 200, gate: true },
+    { name: 'bap-swing', t: hit.t + 50, gate: true },
+    { name: 'bap-contact', t: hit.t + BAP_CONTACT + 30, gate: true },
+    { name: 'guard', t: guard.t + 400, gate: true },
+    { name: 'bap-bar-2', t: pick(bars, 1, 'second bar').t + 330, gate: true },
+    { name: 'bap-blocked', t: blocked.t + BAP_CONTACT + 30, gate: true },
+    { name: 'cheap-shot', t: cheap.t + 60, gate: true },
+    { name: 'cheap-shot-recoil', t: cheap.t + 220, gate: true },
+    { name: 'chew-resume', t: resume.t + 300, gate: true },
     { name: 'tell-max-tilt', t: t0.t - 30, gate: true },
-    { name: 'tell', t: t0.t + 200, gate: true },
-    { name: 'struck', t: struck.t + 60, gate: true },
-    { name: 'chew-2', t: c1.t + 400, gate: true },
-    { name: 'tell-2', t: t1.t + 100, gate: true },
+    { name: 'tell', t: t0.t + 100, gate: true },
     { name: 'dodge', t: dodge.t + 40, gate: true },
     { name: 'counter-contact-1', t: pick(taps, 0, 'counter tap').t + 110, gate: true },
     { name: 'counter-contact-2', t: pick(taps, 1, 'second counter tap').t + 110, gate: true },
@@ -241,18 +254,23 @@ test.describe('readability (capture mode)', () => {
         await cleanup()
         return [r.mango, r.cash]
       }
-      // The moments in time order, with a 50 ms sweep for callouts over the prompt from the dodge to the contact.
+      // The moments in time order, with a 50 ms sweep for callouts over the prompt from the first bar to the resumed
+      // chew and from the dodge to the contact.
       const dodgeT = only(ev, 'dodge')[0]!.t
       const contactT = only(ev, 'finisherRelease')[0]!.t + 200
+      const barT = only(ev, 'barOpen')[0]!.t
+      const resumeT = only(ev, 'chewResume')[0]!.t + 200
       const steps: Array<{ t: number; m: Moment | null }> = moments.map((m) => ({ t: m.t, m }))
-      for (let t = dodgeT; t <= contactT; t += 50) if (!moments.some((m) => Math.abs(m.t - t) < 1)) steps.push({ t, m: null })
+      for (const [a, b] of [[barT, resumeT], [dodgeT, contactT]] as const) {
+        for (let t = a; t <= b; t += 50) if (!moments.some((m) => Math.abs(m.t - t) < 1)) steps.push({ t, m: null })
+      }
       steps.sort((a, b) => a.t - b.t)
       for (const s of steps) {
         await seekTo(page, s.t)
         if (s.m) await check(s.m)
         else await sweep(s.t)
       }
-      expect(sweeps, 'the dodge-to-contact sweep ran').toBeGreaterThan(15)
+      expect(sweeps, 'the bar-to-resume and dodge-to-contact sweeps ran').toBeGreaterThan(50)
       // Result screen: the victory portrait (Cash has left the frame by design), then the sleeper reveal
       // with both rivals peeking over the hood. The result heading, plates and hint are HUD boxes too.
       const resultT = end!.t + 2600

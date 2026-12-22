@@ -1,9 +1,11 @@
 // (h) Review captures of the deterministic capture round (?capture=1&plan=attract&seed=7, seek() only):
-// idle, max tilt, tell, counter contact, recovery, result and the sleeper reveal, written to
+// idle, the bap bar, the landed bap, the guard, the blocked bap, the cheap shot, max tilt, tell, counter
+// contact, recovery, result and the sleeper reveal, written to
 // captures/playtest/<project>/<name>.png (git-ignored) for visual review. Each shot also proves the WebGL
 // view rendered something (drawing-buffer luminance spread), so a blank renderer cannot pass.
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { acting } from '../src/tuning.ts'
 import {
   test,
   expect,
@@ -65,9 +67,20 @@ test.describe('review captures (capture mode)', () => {
     const tell = only(ev, 'tellStart')[0]
     const tap = only(ev, 'counterTap')[0]
     const end = only(ev, 'roundEnd')[0]
-    if (!chew || !tell || !tap || !end) throw new Error(`capture round incomplete: ${ev.map((e) => e.type).join(' ')}`)
+    const bar = only(ev, 'barOpen')[0]
+    const hit = only(ev, 'bap').find((e) => e.outcome === 'hit')
+    const blocked = only(ev, 'bap').find((e) => e.outcome === 'blocked')
+    const guard = only(ev, 'guardUp')[0]
+    const cheap = only(ev, 'cheapShot')[0]
+    if (!chew || !tell || !tap || !end || !bar || !hit || !blocked || !guard || !cheap) throw new Error(`capture round incomplete: ${ev.map((e) => e.type).join(' ')}`)
+    const contact = acting.slap.contactMs
     const shots: Array<{ name: string; t: number }> = [
       { name: 'idle', t: chew.t + 250 },
+      { name: 'bap-bar', t: bar.t + 330 },
+      { name: 'bap-hit', t: hit.t + contact + 30 },
+      { name: 'guard', t: guard.t + 400 },
+      { name: 'bap-blocked', t: blocked.t + contact + 30 },
+      { name: 'cheap-shot', t: cheap.t + 60 },
       { name: 'max-tilt', t: tell.t - 30 },
       { name: 'tell', t: tell.t + 200 },
       { name: 'contact', t: tap.t + 110 },

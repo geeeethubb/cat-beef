@@ -1,11 +1,12 @@
 // (b4) Frame-rate independence of every boundary through real CDP touch: the page's requestAnimationFrame
 // runs on a 30, 60 or 120 Hz grid of the fake timeline (helpers.ts installRafCadence) and the same touch
 // script plays the growl (399/400), dodge (420/421), counter (600/601) and finisher (299/300, 650/651)
-// boundaries. Outcomes must match the rules at every rate and the event logs must be identical across
-// rates. Runs in its own project (one viewport: the sim does not depend on the viewport) to bound runtime;
+// boundaries, and the bap's gold zone (a release 279/280 and 460/461 ms after the bar opens, a hold to the
+// bar's end, a bap into the raised guard). Outcomes must match the rules at every rate and the event logs
+// must be identical across rates. Runs in its own project (one viewport: the sim does not depend on the viewport) to bound runtime;
 // timing.spec.ts keeps the ArrowLeft dodge check at 30/60/120 Hz on every viewport.
 import type { Browser, Page, TestInfo } from '@playwright/test'
-import { rules, round as R } from '../src/tuning.ts'
+import { bap as B, rules, round as R } from '../src/tuning.ts'
 import {
   test,
   expect,
@@ -23,6 +24,8 @@ import {
   FakeClock,
   Touch,
   untilRematchOpen,
+  waitEvent,
+  type Chew,
   type Ev,
   type LoggedEvent,
 } from './helpers.ts'
@@ -174,6 +177,98 @@ test.describe('frame-rate independence of every boundary (real touch, rAF at 30/
     }
     testInfo.annotations.push({ type: 'hz', description: cadence.join('; ') })
     await testInfo.attach('framerate-logs.json', { body: JSON.stringify(logs, null, 2), contentType: 'application/json' })
+    for (const [name, byHz] of Object.entries(logs)) {
+      expect(byHz[60], `${name}: 60 Hz event log equals 30 Hz`).toEqual(byHz[30])
+      expect(byHz[120], `${name}: 120 Hz event log equals 30 Hz`).toEqual(byHz[30])
+    }
+  })
+
+  test('the bap zone edges, the hold to the bar\u2019s end and the block give the same outcomes and the same event log at 30, 60 and 120 Hz', async ({ browser }, testInfo) => {
+    test.setTimeout(600_000)
+    /** One bap round: the first chew's bap (press 60 ms in), its sequel, then a KO from the next tell (charge kept). */
+    interface BapRound {
+      name: string
+      /** Release ms after the bar opens, or 'hold' (held to the bar's end). */
+      rel: number | 'hold'
+      /** After a landed bap: straight back in with a mid-zone bap into the guard (blocked). */
+      intoGuard?: boolean
+      outcome: 'hit' | 'whiff' | null
+    }
+    const MID = (B.zoneStartMs + B.zoneEndMs) / 2
+    const ROUNDS: BapRound[] = [
+      { name: 'zoneStart-1', rel: B.zoneStartMs - 1, outcome: null },
+      { name: 'zoneStart', rel: B.zoneStartMs, intoGuard: true, outcome: 'hit' },
+      { name: 'zoneEnd', rel: B.zoneEndMs, outcome: 'hit' },
+      { name: 'zoneEnd+1', rel: B.zoneEndMs + 1, outcome: 'whiff' },
+      { name: 'hold', rel: 'hold', outcome: 'whiff' },
+    ]
+    const KO: ExScript = { swipeAt: 150, taps: [80, 210], finisher: { at: 100, hold: 420 } }
+    const logs: Record<string, Record<number, Rel>> = Object.fromEntries(ROUNDS.map((r) => [r.name, {}]))
+    const cadence: string[] = []
+    const play = async (s: Session, rs: Ev<'roundStart'>, r: BapRound): Promise<{ ev: LoggedEvent[]; end: Ev<'roundEnd'> | undefined }> => {
+      const p = gamePoint(s.page)
+      const chew = await firstChew(s.page, s.clock, rs)
+      const t0 = chew.t + 60
+      const open = t0 + rules.charge
+      await s.clock.to(t0)
+      await s.touch.down(p.x, p.y)
+      if (r.rel === 'hold') {
+        await s.clock.to(open + B.barMs + 20)
+        await s.touch.up()
+      } else {
+        await s.clock.to(open + r.rel)
+        await s.touch.up()
+      }
+      if (r.intoGuard) {
+        const t2 = open + (r.rel as number) + 20
+        await s.clock.to(t2)
+        await s.touch.down(p.x, p.y)
+        await s.clock.to(t2 + rules.charge + MID)
+        await s.touch.up()
+      }
+      // the chew the KO is played on: the resumed one after a guard, a fresh one after a cheap shot, or this one
+      let next: Chew = chew
+      if (r.outcome === 'hit') {
+        const c = await waitEvent(s.page, s.clock, 'chewResume', { since: chew.t, step: 16, maxMs: 6000 })
+        next = { t: c.t, ex: c.ex, durationMs: c.durationMs, tellStart: c.t + c.durationMs }
+      } else if (r.outcome === 'whiff') {
+        const c = await waitEvent(s.page, s.clock, 'chewStart', { since: chew.t + 1, step: 16, maxMs: 6000 })
+        next = { t: c.t, ex: c.ex, durationMs: c.durationMs, tellStart: c.t + c.durationMs }
+      }
+      await playExchange(s.page, s.clock, s.touch, next, KO)
+      const ev = await gameEvents(s.page, { since: rs.t })
+      return { ev, end: only(ev, 'roundEnd')[0] }
+    }
+    for (const hz of HZ) {
+      const a = await session(browser, testInfo, hz, async (s) => {
+        let rs = await startFight(s.page, s.touch)
+        for (let i = 0; i < ROUNDS.length; i++) {
+          const r = ROUNDS[i]!
+          if (i > 0) rs = await rematch(s, (await gameEvents(s.page, { since: rs.t })).filter((e): e is Ev<'roundEnd'> => e.type === 'roundEnd')[0]!)
+          const out = await play(s, rs, r)
+          logs[r.name]![hz] = rel(out.ev, rs.t)
+          const msg = `${hz} Hz ${r.name}: ${trace(out.ev, rs.t)}`
+          const baps = only(out.ev, 'bap')
+          const chew = only(out.ev, 'chewStart')[0]!
+          const open = chew.t + 60 + rules.charge
+          expect(only(out.ev, 'barOpen').map((e) => e.t)[0], msg).toBe(open)
+          if (r.outcome === null) expect(baps, msg).toEqual([])
+          else if (r.rel === 'hold') expect(baps.map((e) => [e.t - open, e.outcome]), msg).toEqual([[B.barMs, 'whiff']])
+          else {
+            const want: Array<[number, string]> = [[r.rel, r.outcome]]
+            if (r.intoGuard) want.push([MID, 'blocked'])
+            expect(baps.map((e) => [e.release, e.outcome]), msg).toEqual(want)
+          }
+          const cheap = only(out.ev, 'cheapShot').map((e) => e.cause)
+          expect(cheap, msg).toEqual(r.intoGuard ? ['blocked'] : r.outcome === 'whiff' ? ['whiff'] : [])
+          expect([out.end?.outcome, out.end?.reason], `${msg} (the KO after it, charge kept)`).toEqual(['win', 'ko'])
+        }
+      })
+      cadence.push(checkCadence(hz, a.frames, `${hz} Hz bap session`))
+      expect(a.errors, `${hz} Hz bap session page errors`).toEqual([])
+    }
+    testInfo.annotations.push({ type: 'hz', description: cadence.join('; ') })
+    await testInfo.attach('framerate-bap-logs.json', { body: JSON.stringify(logs, null, 2), contentType: 'application/json' })
     for (const [name, byHz] of Object.entries(logs)) {
       expect(byHz[60], `${name}: 60 Hz event log equals 30 Hz`).toEqual(byHz[30])
       expect(byHz[120], `${name}: 120 Hz event log equals 30 Hz`).toEqual(byHz[30])

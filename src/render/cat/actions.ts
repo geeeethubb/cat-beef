@@ -628,10 +628,12 @@ const defs = {
     group: 'react',
     exclusive: true,
     snap: true,
-    fn(p, t) {
-      // Mango takes Cash's paw on his right (near) cheek: head snaps to his left, body recoils
+    fn(p, t, _a, d) {
+      // Mango takes Cash's paw on his right (near) cheek: head snaps to his left, body recoils. d.body scales the
+      // recoil (the cheap shot lands in the close chew lens, where the full recoil takes his head out of the frame)
       const head = curve(t, [[0, 0], [40, 1, 'snap'], [220, 0.7, 'out'], [700, 0, 'inOut']])
-      const body = curve(t, [[0, 0], [50, 0], [180, 1, 'out'], [700, 0, 'inOut']])
+      const take = curve(t, [[0, 0], [50, 0], [180, 1, 'out'], [700, 0, 'inOut']])
+      const body = take * (typeof d.body === 'number' ? d.body : 1)
       p.rot('head', -10 * head, 26 * head, -12 * head).rot('neck', -4 * body, 10 * body, -4 * body)
       p.off('chest', 0, 0.01 * body, -0.035 * body).off('pelvis', 0, 0, -0.012 * body)
       const sq = envelope(t, 10, 30, 90)
@@ -643,7 +645,7 @@ const defs = {
       const glare = ramp(t, 300, 520, 'out')
       p.lids(0.15 * glare).morph('brow_angry', 0.5 * glare)
       p.lidTilt += 10 * glare
-      p.ears(1 * body, 0.6 * body)
+      p.ears(1 * take, 0.6 * take)
     },
   },
 
