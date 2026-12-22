@@ -389,7 +389,7 @@ COATS = {
 # concept's subtle facet-to-facet variation), and painterly fur on top: fine hair strokes along the fur flow
 # (`hair`: amplitude, frequency per metre, stretch along the flow) and a fine paper grain (`grain`).
 HERO_COATS = {
-    "mango": dict(base="#d68c46", back="#c0702e", stripe="#9a5022", cream="#f1dfbd", belly_tint="#ecd4aa",
+    "mango": dict(base="#d49a5c", back="#c4823f", stripe="#a8622e", cream="#f0ddbb", belly_tint="#ead3ab",
                   stripe_w=0.52, edge=(0.30, 0.70), plane_light=(0.0, 0.0), ao_k=0.55, ao_plane=0.0,
                   jit=0.032, jit_q=0, jit_tri=0.0, jit_temp=0.014, mottle=0.03, strokes=0.06, dry=0.07,
                   hair=(0.075, 430.0, 5.0), grain=0.03),

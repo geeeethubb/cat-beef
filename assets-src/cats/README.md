@@ -1,25 +1,74 @@
 # Cats track: procedural faceted tomcats
 
 Everything here is generated from code: SDF anatomy driven by `assets-src/cat_contract.json`, then decimation, designed
-planes with one shading normal each, a chart UV atlas, Cycles bakes and coats painted with numpy. There are no sculpt
-files, no downloaded or CC0 textures, and no concept-art pixels. The concept art (`art/*.png`) was used only as a visual
-reference for side-by-side review.
+planes, a chart UV atlas, Cycles bakes and coats painted with numpy. There are no sculpt files, no downloaded or CC0
+textures, and no concept-art pixels. The concept art (`art/*.png`) was used only as a visual reference for side-by-side
+review.
+
+## Hero profile (mango.glb, cash.glb)
+
+Playtest feedback: the cats "look like cardboard boxes". Two things made the slabs: the anatomy was carved from
+faceted primitives (`Gem`, six-sided `TaperPrism` limbs, flank `Chisel`s), and the 6.8k-triangle mesh was then grouped
+into designed planes of up to 73 cm² that each shaded as one flat normal, so neighbouring planes jumped in value. The
+heroes are now built with `--profile hero` (the default for `mango` and `cash`; `cat_base.glb` and the five spectator
+coats keep the classic profile below and are not rebuilt by `--only mango,cash`):
+
+- **Rounded volumes.** `sdf.ROUND` (read when a primitive is constructed) mixes each faceted primitive with its smooth
+  counterpart: a `Gem` with its ellipsoid, a `TaperPrism` with a round cone of the same cross-section area, and a
+  `Chisel` cut moves out. Body 0.85 (`--round`), head 0.45 (`--round_head`), the brow bars 0.3 of the head value so
+  the brow stays a ridge. `--tail_fluff 0.8`: the tail keeps its girth to a soft round tip (art 02, 08).
+- **Density.** 24,000 body triangles (`--hero_tris`, head bias `--hero_detail 0.035`): about 14k on the head and face,
+  10k on the body, legs and tail.
+- **Small facets.** `planes.HERO_ZONES` / `HERO_MERGE` / `HERO_CAPS`: about 4,800 regions (median 0.13 cm², largest
+  22 cm²; head 2,900, body 1,900), flattened by at most 3 mm.
+- **Smooth normals plus the facet.** The body ships smooth-by-angle normals (`planes.set_smooth_normals`, edges over
+  62° stay sharp: about 310) and smooth morph normals (`export.add_smooth_morph_normals`, per vertex fan). The runtime
+  mixes the true facet normal of the deformed triangle back in (`src/render/cat/facets.ts`, the primitive extra
+  `cbFacet`, 0.55 by `--facet`): the volumes shade in soft gradients and every facet keeps a crisp edge. The facet term
+  comes from the skinned triangle, so the brisket faces that skinning stretches (see Known gaps) are lit mostly as they
+  lie. It shares one shader program per material type (`customProgramCacheKey`), which the stage's precompile covers.
+- **2048² painterly coats** (`--hero_res`, painted at 1× by `--hero_ss 1`): `paint.HERO_COATS` drops the painted plane
+  light and the plane-mean AO (the shading does that now), keeps a gentle continuous per-facet value and temperature
+  jitter, and adds fine hair strokes along the fur flow (`hair`) and a paper grain (`grain`). Mango's colours are a
+  calmer ginger (`#d49a5c` base, `#a8622e` stripes, `#f0ddbb` cream).
+- **Own UVs.** `mango.glb` no longer shares `cat_base.glb`'s UV layout, so `coat_mango.jpg` maps only onto
+  `mango.glb` (the runtime never put it anywhere else). `--profile classic` restores the old build.
+- **Head proxies.** `python assets-src/cats/head_proxy.py --write` regenerates `HEAD_PROXY` in
+  `src/render/cat/headProxy.ts` from the shipped GLBs (`--check` compares).
+
+| File | Bytes | Body triangles | Draw calls | Coat |
+|---|---|---|---|---|
+| `mango.glb` | 1,783,244 | 23,966 (all parts 26,474) | 7 (unchanged) | 2048², `coat_mango.jpg` 536,229 |
+| `cash.glb` | 1,697,580 | 23,964 (all parts 26,472) | 7 (unchanged) | 2048², `coat_cash.jpg` 455,869 |
+
+Rebuild (about 4 min a cat on a Ryzen AI 9 365; two runs gave byte-identical geometry, weights and morphs):
+
+```sh
+"$BL" -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- --only mango,cash --dump_maps
+python assets-src/cats/head_proxy.py --write
+```
+
+Known gaps of the hero profile: the facets are smaller and fainter than the concept's (art 08 and 12 show bigger planes
+on the body with soft light inside each); the brows still read a little puffy; three or four midline non-manifold
+fins from the symmetric collapse remain (one on Mango's brisket front shows as a dark triangle of about 1 cm in a
+frontal close-up); no fur volume yet (cheek ruffs, chest ruff, ear tufts, hackles); `cat_base.glb` and the spectators
+still have the classic look.
 
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
 |---|---|---|
-| `mango.glb` | 943,860 | Orange mackerel tabby hero. Embedded 1024² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop |
-| `cash.glb` | 913,720 | Black tuxedo hero with a two-bite notch in the LEFT ear and heavier jowls. Its own mesh and UVs. Embedded 1024² coat, yellow iris (`#f2c21a`) |
-| `cat_base.glb` | 820,316 | Shared mesh and rig for the sleeper and spectators. Embedded 512² sleeper coat |
-| `coat_mango.jpg`, `coat_cash.jpg` | 198,241 / 183,156 | 1024² colour atlases (the same images are embedded in the hero GLBs) |
+| `mango.glb` | 1,783,244 | Hero profile. Orange mackerel tabby. Its own mesh and UVs, embedded 2048² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop |
+| `cash.glb` | 1,697,580 | Hero profile. Black tuxedo with a two-bite notch in the LEFT ear and heavier jowls. Its own mesh and UVs, embedded 2048² coat, yellow iris (`#f2c21a`) |
+| `cat_base.glb` | 820,316 | Classic profile. Shared mesh and rig for the sleeper and spectators. Embedded 512² sleeper coat |
+| `coat_mango.jpg`, `coat_cash.jpg` | 536,229 / 455,869 | 2048² colour atlases (the same images are embedded in the hero GLBs) |
 | `coat_sleeper/brownTabby/black/calico/grey.jpg` | 75,888 / 75,246 / 39,801 / 78,973 / 56,767 | 512² atlases on `cat_base.glb`'s UV layout |
-| `coats.json` | 1,502 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
+| `coats.json` | 1,591 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 3.39 MB. Mango and the base mesh hold 9,262 triangles each and Cash 9,252: body 6,754 (Cash 6,744),
-eyes 2 × 440, lids 2 × 456, mouth 524, whiskers 192. That is 7 draw calls per cat plus a hidden LINES guide on Mango,
-and 4 shadow-pass draws (body, lids, mouth). The glTF validator 2.0.0-dev.3.10 reports 0 errors, 0 warnings, 0 infos
-and 0 hints for all three GLBs.
+All cat files total 5.62 MB. Mango holds 26,474 triangles and Cash 26,472: body 23,966 (Cash 23,964), eyes 2 × 440,
+lids 2 × 456, mouth 524, whiskers 192. The base mesh holds 9,262 (body 6,754). That is 7 draw calls per cat plus a
+hidden LINES guide on Mango, and 4 shadow-pass draws (body, lids, mouth). The classic build of the heroes was 943,860
+/ 913,720 bytes with 1024² coats and 6,754 body triangles.
 
 ## Rebuild
 
@@ -27,12 +76,16 @@ Run from the repo root, with the portable Blender outside the repo:
 
 ```sh
 BL=../.cat-beef-tools/blender/blender-5.2.6-windows-x64/blender.exe
-# full build (about 6-10 min on a Ryzen AI 9 365, most of it painting the 2x supersampled coats).
-# Writes the GLBs, coats, coats.json and _build/report.json
+# full build (about 4 min a hero and 6-10 min for base on a Ryzen AI 9 365).
+# Writes the GLBs, coats, coats.json and _build/report.json. CATBEEF_CATS_OUT=<dir> writes to a scratch folder instead
 "$BL" -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- --only base,mango,cash
-#   options: --tris 6800 (decimation target), --voxel 1.5 (mm), --res 1024 (atlas size), --ss 2 (bake and paint
-#            supersampling), --detail_factor 0.08 (head/face density bias), --ao_spp 128,
+#   options: --profile hero|classic (mango and cash; base is always classic), --hero_tris 24000, --hero_res 2048,
+#            --hero_ss 1, --hero_detail 0.035, --round 0.85, --round_head 0.45, --tail_fluff 0.8, --facet 0.55,
+#            classic: --tris 6800 (decimation target), --res 1024 (atlas size), --ss 2 (bake and paint
+#            supersampling), --detail_factor 0.08 (head/face density bias); both: --voxel 1.5 (mm), --ao_spp 128,
 #            --dump_maps (also cache the bakes in _build/cache/ for repaint.py)
+# after any hero geometry change: regenerate the head proxies (tests/acting.test.ts reads them)
+python assets-src/cats/head_proxy.py --write
 # paint iteration without Blender (numpy + Pillow, 25-40 s a coat with --fast): repaints from the cached bakes and
 # writes coat JPGs plus copies of the GLBs with the new coat embedded to _build/repaint/ (cat lab: &src=<that folder>)
 python assets-src/cats/repaint.py mango --glb --fast
@@ -78,6 +131,7 @@ Parameters (defaults match the game):
 | `&bounce=1` | `cat_base` coats get emissive = coat texture × `coats.json` `bounce` (the proposed `applyCoat` change) |
 | `&mat=normal\|albedo` | Debug shading of body, lids and mouth: shading normals, or the unlit coat |
 | `&src=<dir>` | Load the GLBs and coats from another served folder (for example a scratch build) |
+| `&facet=<0..1>` | Override the hero bodies' runtime facet blend (`cbFacet`, shipped 0.55) |
 
 The page exposes `window.__lab = { ready, view(name), info() }`. `info()` reports draw calls, triangles, textures,
 `receiveShadow`, the vertices the runtime weight patches changed per mesh (`weightPatches`, 0 everywhere), and for each
@@ -191,9 +245,11 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
   three.js the eye and lid meshes load as `eye_L_1`, `eye_R_1`, `lid_L_1` and `lid_R_1`, because GLTFLoader names
   the bones of the same name first. Use `userData.name` or `userData.cb_part` for the exact name. Bones keep exact
   names.
-- **Normals.** Every mesh except the LINES guide ships NORMAL. The body's normals are per plane (each plane shades flat
-  with a crisp border), and its 8 morph targets carry matching sparse NORMAL deltas. Eyes are smooth. Do not call
-  `computeVertexNormals()` on the body: it would average the planes back into a smooth blob.
+- **Normals.** Every mesh except the LINES guide ships NORMAL. Classic bodies (`cat_base.glb`): the normals are per
+  plane (each plane shades flat with a crisp border), and the 8 morph targets carry matching sparse NORMAL deltas.
+  Hero bodies (`mango.glb`, `cash.glb`): smooth normals split at sharp edges, smooth morph normal deltas, and the
+  primitive extra `cbFacet` that turns on the runtime facet blend. Eyes are smooth. Do not call
+  `computeVertexNormals()` on the body.
 - **Extras.**
   - Each mesh node has `cb_part`.
   - Eyes have `cb_smooth: true`; whiskers `cb_doubleSide: true`; the chain guide `cb_guide: true`.
@@ -257,8 +313,10 @@ art calls for big jowly cheeks, and Cash is the heavier cat.
 
 ## Known gaps vs the concept art
 
-- The art's planes are bigger and fewer. About 1,400 planes per cat keep the deformation and the face readable;
-  the body's largest are 62–73 cm².
+- The art's planes are bigger and crisper than the hero profile's (about 4,700 regions, median 0.13 cm², flattened by
+  at most 3 mm) and its coat is less saturated. Raising `--facet` does not close that gap (0.55 and 1.0 look nearly
+  the same at these facet sizes); bigger head and body planes in `planes.HERO_ZONES` would. The classic profile
+  (`cat_base.glb`) has about 1,400 planes per cat, the body's largest 62–73 cm².
 - There is no fur volume: the bushy tails of art 02, Cash's raised hackles and the long-haired grey coat would need
   extra geometry or a 9th morph (`hackles`), which is a contract change. The grey coat stays short-haired.
 - The rest stance is upright and level; the low, wide, menacing stances come from runtime poses (see the `concept`
@@ -272,6 +330,10 @@ art calls for big jowly cheeks, and Cash is the heavier cat.
   torso clear of the forearm all made it worse; squaring the forelimb weights cut it by a third at the counter beats
   but almost doubled the mismatched-normal area over a whole round; pose-robust static normals removed at most about
   30% of it. Shading such faces from their deformed geometry (flat or derivative normals at runtime) would remove it.
-- 11 non-manifold edges remain on the midline (4 faces each, left by the symmetric collapse); 0 open edges and no
-  visible artefact. 52 body faces are flipped inside their UV charts (40 on Cash); they repeat a neighbouring texel.
+  The hero bodies do that (the runtime facet blend) and show no sliver at the counter beats of the attract round.
+- Classic: 11 non-manifold edges remain on the midline (4 faces each, left by the symmetric collapse); 0 open edges
+  and no visible artefact. 52 body faces are flipped inside their UV charts (40 on Cash); they repeat a neighbouring
+  texel. Hero: 3 non-manifold midline edges on Mango and 4 on Cash, 0 open edges, 10 UV-flipped faces; the fin on
+  Mango's brisket front shows as a small dark triangle in frontal close-ups (the lab `hero` view), not at the game's
+  lenses.
 - The gold chain itself, poses, acting and VFX belong to the runtime.
