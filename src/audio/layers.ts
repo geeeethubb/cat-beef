@@ -40,11 +40,12 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
     { cue: 'catStartle', dt: 140, params: { who: 'cash' } },
   ],
   // the proactive attack (combat track): a spit on a landed bap, a frustrated growl when it is blocked,
-  // Cash's hiss on his cheap shot, his grumble when his guard comes up
+  // Cash's hiss on his cheap shot, his grumble when his guard comes up. The two grumbles are lifted over
+  // the cheap shot that follows them (docs/CUES.md, "The bap in the round").
   bapHit: [{ cue: 'catSpit', dt: 0, params: { who: 'mango' } }],
-  bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango' } }],
+  bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango', gainDb: 4 } }],
   cheapShot: [{ cue: 'catHiss', dt: 0, params: { who: 'cash' } }],
-  guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash' } }],
+  guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash', gainDb: 2 } }],
 }
 
 export const ALIASES: Readonly<Record<string, Alias>> = {

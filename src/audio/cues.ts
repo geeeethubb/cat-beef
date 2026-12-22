@@ -147,18 +147,20 @@ export const CUES: Registry = {
   catStartle: { synth: catStartle, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 2, perCat: CAT_VOICE.catStartle, pitchVar: 0.6, held: false, renderMs: 450 },
   // The bap. growlHold is the windup's rise, ping and shimmer under the open RELEASE TO BAP bar: the ping lands
   // 300 ms after the bar opens, inside the gold zone (280-460 ms), and the director stops it at the zone's end, so
-  // silence means too late. The tell chokes it with the growl. Levels are first guesses, not yet rendered or heard.
+  // silence means too late. The tell chokes it with the growl. Levels measured in seed 7's rounds (docs/CUES.md,
+  // "The bap in the round"); not yet heard: louder, the windup's 0.35-2 kHz would crowd the la-wu.
   growlHold: { synth: finisherWindup, bus: 'sfx', gainDb: -5, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 1200, chokeOnTell: true, renderMs: 700 },
   // the release: Mango's quick swing (the duck's zip, panned toward Cash)
   bapSwing: { synth: duckSwish, bus: 'sfx', gainDb: -1, cooldownMs: 100, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
   // on Cash's cheek: the counter slap's harder variant (the director passes n: 2)
   bapHit: { synth: slap, bus: 'sfx', gainDb: 2, cooldownMs: 50, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 120 },
-  // on his raised paw: a dull, quieter thud on his side, nothing like the slap's crack
-  bapBlocked: { synth: struck, bus: 'sfx', gainDb: -5, cooldownMs: 100, maxVoices: 1, pitchVar: 1.5, held: false, renderMs: 320 },
+  // on his raised paw: a dull, quieter thud on his side, nothing like the slap's crack (at -5 dB a phone heard
+  // nothing of it under the swing's tail; now 9 dB under the bap hit)
+  bapBlocked: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 100, maxVoices: 1, pitchVar: 1.5, held: false, renderMs: 320 },
   // Cash's cheap shot on Mango's cheek: a cheeky slap on Mango's side (mangoHurt follows, as after a strike)
   cheapShot: { synth: slap, bus: 'sfx', gainDb: 0, cooldownMs: 100, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 120 },
-  // his paw coming up: a soft swish on his side
-  guardUp: { synth: duckSwish, bus: 'sfx', gainDb: -9, cooldownMs: 200, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 220 },
+  // his paw coming up: a soft swish on his side (at -9 dB it vanished under the cheap shot it follows)
+  guardUp: { synth: duckSwish, bus: 'sfx', gainDb: -6, cooldownMs: 200, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 220 },
 }
 
 export const CUE_NAMES = Object.keys(CUES) as CueName[]

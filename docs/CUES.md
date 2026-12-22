@@ -6,7 +6,7 @@ The cats are real cats. Every creature voice (Cash's LAWULAWU, Mango's growl and
 
 Levels come from offline renders. The setup is Edge, OfflineAudioContext at 48 kHz, cue trim and bus included, limiter off, default parameters. "Phone" is the loudest 400 ms RMS of a mono, 350 Hz high-passed signal. It approximates a phone speaker and is the number that was calibrated. The reference is Cash's chew at about −18.5 dB phone.
 
-Single-cue peaks are all ≤ −2.2 dBFS. The full exchange through the limiter peaks at −4.7 dBFS. Reproduce with `node src/audio/tools/render-wavs.mjs --url http://localhost:5173/lab/audio.html` (add `--synth` for the synthesized fallback voices). The lab page has a **real cats** switch for the same A/B by ear.
+Single-cue peaks are all ≤ −2.2 dBFS, except the bap hit (−1.3 dBFS alone, limiter off), which the master compressor holds in the round (see [the bap in the round](#the-bap-in-the-round)). The full exchange through the limiter peaks at −4.7 dBFS. Whole seed-7 rounds with the bap peak at −5.0 to −5.1 dBFS. Reproduce with `node src/audio/tools/render-wavs.mjs --url http://localhost:5173/lab/audio.html` (add `--synth` for the synthesized fallback voices). The lab page has a **real cats** switch for the same A/B by ear.
 
 The 400 ms "Phone" figure under-reads short contacts, so contacts are also checked as heard in a round: the loudest 50 ms RMS of the 350 Hz high-passed mono mix (limiter on) inside each window. The numbers below come from offline renders of the whole round from 0 ms (`__catbeef.renderAudio(0, 13000)` in `?capture=1&plan=attract&seed=7`, and `plan=loss` to 16000 ms). They compare the synthesized voices at 591497f with the recorded voices now. Targets: the player's own slaps sit with Cash's reactions, under the chew, and the finisher slap lands at −17 to −19 dB.
 
@@ -73,7 +73,7 @@ Timing column legend:
 | **lawuMango** | `chewStart`: Mango's idle taunt, `mangoTaunt()` (wu-la-wu) | **Recorded:** a studio cat's meows (8 takes), pitched to about 520 Hz and articulated as Cash's (same glides), with no rough takes and no smack, panned left. **Fallback:** the formant voice, lower (335 Hz), rounder, less drive. | 3 syllables ≈ 0.75 s | +1 / −8.6 / −21.3 | 80 · 2 · 0.2 | Mango's head roll (24° / 320 ms) | Must end before the tell (the director checks). Choked by `tell()`. |
 | **ambience** | `roundStart` (`startAmbience()`); runs between rounds | Held bed. Brown traffic roar, pink mid texture with slow swell, wandering car band, 120/240/360 Hz deli hum (left), air. Distant honk or siren every 7–16 s. | Held loop | +5 / −12.9 / −31.9 | 0 · 1 · 0 | The street | World bus: the only bus the tell ducks. |
 | **trainPass** | Once per round (director, mid-round) | Girder rumble (brown and pink), steel roar and rail hiss bands for phones. 4 cars × 2 trucks × 2 axles of PCM wheel clacks, motor whine with doppler drop, flange squeal. Pan from far right to near right and back. | 6.4 s | −1 / −3.7 / −29.0 | 8000 · 1 · 0.3 | Elevated train on the right | World bus, so a tell during the pass still ducks it. |
-| **growl** | `growlStart` → `play`; `growlStop` → `stop(handle)`; also `growlHold` (alias) | Held. **Recorded:** Mango's growl. An onset take (4 hard-starting growls, the first 100 ms lifted for phones) rises 0.94→1.04 in rate over 400 ms as the charge builds. From 0.26 to 0.36 s an equal-power crossfade hands it to a seamless loop (5 stretches of long growls voiced all the way through, 1.23–1.54 s, levelled to the onset's body on the phone band), which starts anywhere in its first half. The press bites: 0→`GROWL_ONSET.body` × 1.5 in 12 ms, settling by 70 ms, with 90 ms of a real hiss's breath band-passed at 2.8 kHz as the "grr". The body is back at full level by 0.4 s and swells 1.4 dB by 1 s (`GROWL_HOLD` in `synth/sampled.ts`). Lowpass opening 2.2→6 kHz, a 1.5 kHz presence lift (+9 dB) for phones. The release drops the rate to 0.82 in 90 ms. **Fallback:** two detuned saws 70→96 Hz, AM flutter, drive, breath hiss, /ə/-/o/ formants, the same `GROWL_ONSET` bite and rasp. | Held (max 8 s) | −2 / −10.8 / −25.6 (first 50 ms: −25.3 to −28.4; synth −26.4) | 120 · 1 · 0.3 | Mango's growl pose, ring filling | See the press rows and [the held growl](#the-held-growl) above. Choked by `tell()` if still held. |
+| **growl** | `growlStart` → `play`; `growlStop` → `stop(handle)`; also `growlHold` (alias) | Held. **Recorded:** Mango's growl. An onset take (4 hard-starting growls, the first 100 ms lifted for phones) rises 0.94→1.04 in rate over 400 ms as the charge builds. From 0.26 to 0.36 s an equal-power crossfade hands it to a seamless loop (5 stretches of long growls voiced all the way through, 1.23–1.54 s, levelled to the onset's body on the phone band), which starts anywhere in its first half. The press bites: 0→`GROWL_ONSET.body` × 1.5 in 12 ms, settling by 70 ms, with 90 ms of a real hiss's breath band-passed at 2.8 kHz as the "grr". The body is back at full level by 0.4 s and swells 1.4 dB by 1 s (`GROWL_HOLD` in `synth/sampled.ts`). Lowpass opening 2.2→6 kHz, a 1.5 kHz presence lift (+9 dB) for phones. The release drops the rate to 0.82 in 90 ms. **Fallback:** two detuned saws 70→96 Hz, AM flutter, drive, breath hiss, /ə/-/o/ formants, the same `GROWL_ONSET` bite and rasp. | Held (max 8 s) | −2 / −3.9 / −23.1 (bite, the loudest 50 ms of the first 100 ms: −24.3 to −26.8 over 16 holds; synth −25.5 to −26.8) | 120 · 1 · 0.3 | Mango's growl pose, ring filling | See the press rows and [the held growl](#the-held-growl) above. Choked by `tell()` if still held. |
 | **charged** | `charged` (400 ms of growl) | Gold "ting": 6 inharmonic bell partials from 2093 Hz with detuned twins (τ 45–130 ms), hiss, rising glint, chain jingle. | 0.35 s audible (0.7 s tail) | −5 / −7.0 / −27.9 | 300 · 1 · 0 | Gold ring locks on | Decision cue. Short, so it never covers the chew climax. Choked by `tell()`. |
 | **duckSwish** | `dodge` (immediate input feedback) | High-passed white noise band 3.4→1.3 kHz plus a falling 1100→520 Hz "zip" chirp. Pan left. | 0.16 s | −2 / −8.2 / −29.8 | 120 · 2 · 1 | Mango ducks | The first sound after the silent tell. |
 | **swipeWhoosh** | Cash's strike whiffs (dodge success; director plays it 40–60 ms after the duck); also `bapSwing` (alias, from the left) | Pink band 380→1500→520 Hz plus brown body. `pan` is the side the swing starts from (default 0.45: right to left). Layer: Cash's spit (`catSpit`, −3 dB) as the paw passes. | 0.3 s | +4 / −6.5 / −26.1 (bare: −6.9 / −29.1) | 120 · 2 · 1 | Cash's paw passing over Mango | Recovery of Cash's anticipation. |
@@ -99,6 +99,41 @@ Timing column legend:
 | **catGrumble** | Layer of `bapBlocked` (Mango, +60 ms) and `guardUp` (Cash) | **Recorded:** Mango: a short frustrated growl (0.55 s, 4 takes). Cash: a low growl-moan at −2 st (0.6 s, 4 takes). Both through the phone presence lift. **Fallback:** the reaction voice. | 0.55–0.7 s | 0 / −9.1 / −24.3 (Cash −8.2 / −26.9) | 400 · 1 · 0.4 (per cat) | Blocked bap; Cash's guard | Choked by `tell()`. In a round, Cash's guard comes back up 370 ms after a blocked bap (the cheap shot at +220, the guard 150 ms later), while Mango's grumble from the block is still sounding. With one cooldown for both cats, Cash's grumble was always dropped. Now each cat counts its own. In seed 7 (attract), the old and new renders differ only from 3.405 to 4.095 s, which is Cash's grumble, peaking at −25.8 dB phone (50 ms). There it sits 5–9 dB under the rest of the mix (Mango's hurt, Cash's hiss). |
 | **catPurr** | Layer of `winSting` (Mango, +1 s) | **Recorded:** a 1.6 s purr swell (2 takes; 0.25 s in, 0.5 s out) through the presence lift. **Fallback:** the snore synth, released at 1.1 s. | 1.6 s | 0 / −3.2 / −27.8 | 1000 · 1 · 0.3 | Mango's victory pose | |
 | **catStartle** | Layer of `carAlarm` (Mango +70 ms, Cash +140 ms) | **Recorded:** a real chirp (4 takes per cat; Cash's 5 st lower than Mango's). **Fallback:** the reaction voice. | 0.3–0.45 s | 0 / −8.9 / −23.4 (Cash −9.1 / −22.6) | 60 · 2 · 0.6 | Both cats jump | |
+| **growlHold** | `barOpen` → `play` (the RELEASE TO BAP bar); stopped at the gold zone's end (director, 60 ms early) | The finisher windup's voice: a rise, then the 2637 Hz "ready" ping at 300 ms, inside the gold zone (280–460 ms). Silence after the zone means too late. | Held (max 1.2 s) | −5 / −16.3 / −26.1 | 200 · 1 · 0 | The bar and its gold zone | Choked by `tell()`. See [the bap in the round](#the-bap-in-the-round). |
+| **bapSwing** | `bap` (the release) | `duckSwish`: high-passed noise 3.4→1.3 kHz and a falling zip. | 0.16 s | −1 / −6.6 / −28.5 (50 ms −20.5) | 100 · 2 · 1 | Mango's paw swings | Input feedback. |
+| **bapHit** | Contact of a landed bap (`bap` +110 ms), `{ n: 2 }` | `slap`, the harder variant. Layer: Mango's spit. | 0.12 s | +2 / −1.3 / −23.2 (50 ms −14.4, n 1) | 50 · 2 · 0.6 | Paw on Cash's cheek, hit flash | The chew is cut at the bap, so the crack lands in its silence. |
+| **bapBlocked** | Contact of a blocked bap (`bap` +110 ms) | `struck`: a dull thud on his raised paw. Layer: Mango's frustrated grumble at +60 ms, +4 dB. | 0.3 s (grumble 0.55 s) | 0 / −3.2 / −20.2 with the grumble (50 ms −17.0) | 100 · 1 · 1.5 | Mango's paw bounces off the guard | Was −5 dB with the grumble at 0: the thud sat under the swing's tail and the bed, the grumble under the cheap shot. |
+| **cheapShot** | `cheapShot` (220 ms after a whiffed or blocked bap, or a flinch) | `slap` on Mango's cheek. Layer: Cash's hiss. `collarTick` +95 ms, `mangoHurt` +120 ms follow. | 0.12 s (hiss 0.9 s) | 0 / −4.0 / −23.6 with the hiss (50 ms −18.0) | 100 · 1 · 0.8 | Cash's swat lands | Cash's nasty answer. |
+| **guardUp** | Cash's guard paw comes up: 260 ms after a landed bap, 150 ms after a cheap shot | `duckSwish`, soft. Layer: Cash's grumble at 0 ms, +2 dB. | 0.16 s (grumble 0.6 s) | −6 / −7.3 / −27.0 with the grumble (50 ms −24.8) | 200 · 1 · 0.8 | Cash's paw up | A short warning: the next bap will be blocked. Was −9 dB with the grumble at 0. |
+
+### The bap in the round
+
+The six combat cues measured as a round plays them. Seed 7 was rendered whole three times (`plan=attract`: a landed bap, then a blocked one and the cheap shot; `plan=whiff`: a late bap, whiffed, and the cheap shot; `plan=bapko`: a bap KO). Each round was rendered again without each cue (`__catbeef.renderAudio(0, 14000, { without: [cue] })`). A cue's own sound is the mix minus the mix without it, layers included. The rest is the mix without it. Levels are the loudest 50 ms in the phone band (limiter on). The last column is the octave band where the cue stands furthest over the rest, as the median over the cue's frames within 6 dB of its peak. The la-wu reference over these rounds: each beat's loudest 50 ms has a median of −17.1 to −17.9, an upper quartile of −16.1 to −16.3 and a loudest of −14.1 to −15.3.
+
+| Cue (part) | Cue alone | Rest of the mix there | Best octave: cue over the rest |
+|---|---|---|---|
+| growlHold, 280–460 ms (the ping) | −25.3 to −27.2 | −17.1 to −21.0 | 2.3–3.0 kHz: the ping −31.1 to −31.3 against −33.5 to −49.0 (+2.2 to +17.9; the lower ones are against the player's own swing that ends the zone) |
+| bapSwing (0–160 ms) | −21.2 to −22.8 | −18.2 to −25.0 | 5.6–11.2 kHz +19.9 to +21.7 (whiff: 2.8–5.6 kHz +27.3) |
+| bapHit, the crack (0–120 ms) | −18.2 / −18.3 | −21.6 / −26.5 | 5.6–11.2 kHz +19.7 / +20.9; 700 Hz–5.6 kHz +12 to +18 |
+| bapBlocked, the thud (0–100 ms) | −31.3 → −27.1 | −29.3 | 5.6–11.2 kHz +0.4 → +4.3; 350–700 Hz +2.5 |
+| bapBlocked, Mango's grumble (60–610 ms) | −22.3 → −19.3 | −16.5 | 350–700 Hz −0.2 → +2.9 (before Mango's hurt, 60–230 ms: −0.3 → +3.7) |
+| cheapShot, the slap (0–120 ms) | −20.5 / −20.6 | −22.5 / −26.7 | 2.8–5.6 kHz +23.9 / +24.1 |
+| cheapShot, the hiss (120–900 ms) | −25.1 / −23.4 | −16.4 / −16.1 (Mango's hurt) | 5.6–11.2 kHz +11.7 / +16.3 |
+| guardUp after a landed bap (0–150 / 150–600 ms) | −28.2 → −25.4 / −24.0 → −22.5 | −17.5 / −21.4 | swish 5.6–11.2 kHz +12.4 → +15.2; Cash's grumble 350–700 Hz +2.1 → +3.9 |
+| guardUp after the cheap shot (0–150 / 150–600 ms) | −26.1 → −24.3 / −25.8 → −24.2 | −16.3 / −17.0 | swish 2.8–5.6 kHz +2.5 → +5.3; Cash's grumble 350–700 Hz −4.9 → −3.3 (under Mango's hurt) |
+
+"→" marks a gain changed here. The changes, each as far as these numbers go:
+
+- **bapBlocked −5 → 0 dB.** The thud sat 2.8 dB under the swing's tail and the bed, so a phone heard nothing on the block. It now clears them and stays 9 dB under the bap hit's crack.
+- **Mango's grumble on the block, +4 dB.** It was level with the cheap shot's slap and hiss even in its own band.
+- **guardUp −9 → −6 dB, and Cash's grumble on it +2 dB.**
+- **Unchanged:** growlHold, bapSwing and cheapShot. Raising growlHold would cover the la-wu: at the ping, the windup's 0.35–2 kHz content already sits only 3.9–5.8 dB under the la-wu alone.
+
+**Not reached: the bap hit is not clearly above the la-wu.** Its crack measures −18.2 dB, level with a median la-wu beat and 3–4 dB under the loudest ones. Raising `bapHit` by 3 dB moved the crack only 0.4 dB, because the master compressor (−8 dBFS, 10:1) holds its peak: alone, with the limiter off, it measures −14.4. Making it read louder needs a denser crack (more body, less click) or a different master, not more gain. When it lands, the chew has already been cut, so nothing masks it: from 700 Hz up it stands 12–21 dB over everything else.
+
+The held growl under the chew (the mix minus the mix without `growl`, over each hold's voiced la-wu frames): the la-wu now leads it by 1.3–2.3 dB in the phone band, against 3.0–4.2 dB with the gapped bank. In 350–700 Hz the two are level (−1.7 to +1.0 dB). Above 700 Hz the la-wu leads by 13.5–25 dB. Through the compressor, the growl lowers the la-wu's bands by a median of 0.14–0.28 dB (gapped bank: 0.05–0.33).
+
+All of this comes from measurements and spectrograms. None of it has been checked by ear.
 
 ## The voice bank (recorded cats)
 
@@ -141,12 +176,12 @@ On a slow network the set and the cats take about a minute to arrive, and the vo
 | `finisherSlap` | `finisherSlap` | Mango's spit at 0 ms, −2 dB |
 | `winSting` | `winSting` | Mango's purr at +1000 ms |
 | `carAlarm` | `carAlarm` | Mango startles at +70 ms, Cash at +140 ms |
-| `growlHold` | `growl` (held: stop it with its handle) | none |
-| `bapSwing` | `swipeWhoosh` from the left (`pan: −0.45`) | none |
-| `bapHit` | `slap` `{ n: 1 }` | Mango's spit at 0 ms |
-| `bapBlocked` | `slap` at −6 dB | Mango's frustrated growl at +60 ms |
-| `cheapShot` | `struck` | Cash's hiss at 0 ms |
-| `guardUp` | nothing but its layer | Cash's grumble at 0 ms |
+| `growlHold` | its own entry (the windup's rise and ping); alias without one: `growl` (held) | none |
+| `bapSwing` | its own entry (`duckSwish`); alias: `swipeWhoosh` from the left | none |
+| `bapHit` | its own entry (`slap`); alias: `slap` `{ n: 1 }` | Mango's spit at 0 ms |
+| `bapBlocked` | its own entry (`struck`, a thud); alias: `slap` at −6 dB | Mango's frustrated growl at +60 ms, +4 dB |
+| `cheapShot` | its own entry (`slap`); alias: `struck` | Cash's hiss at 0 ms |
+| `guardUp` | its own entry (`duckSwish`, soft); alias: nothing but its layer | Cash's grumble at 0 ms, +2 dB |
 
 ## The chew, step by step (LAWULAWU)
 
@@ -199,7 +234,7 @@ The compressor's automatic makeup gain was measured with a 997 Hz sine in an Edg
 | `roundEnd` | Win: `boxCrash` at landing, `winSting` about 0.9 s later. Sleeper: `sleeperSnore` (held). Loss: `loseSting`. Tie: `carAlarm`. |
 | `rematch` | `stopAll(t)`, then `rematchWhoosh` |
 | Crowd (director) | `spectatorOoh` with the spectators' "ooh" (see the cue row) |
-| Proactive attack (combat track) | `growlHold` (held), `bapSwing`, `bapHit`, `bapBlocked`, `cheapShot`, `guardUp`: through the aliases and layers above until the registry has entries of those names |
+| Proactive attack (combat track) | `growlHold` (held, from `barOpen`), `bapSwing`, `bapHit`, `bapBlocked`, `cheapShot`, `guardUp`: their own registry entries (cue rows above) with the layers above |
 
 Integration rules:
 
