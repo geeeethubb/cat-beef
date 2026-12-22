@@ -2,7 +2,8 @@
 
 export type HudScreen = 'title' | 'fight' | 'result' | 'paused'
 
-export type HudPrompt = 'none' | 'growl' | 'swipe' | 'counter' | 'finisher'
+/** bap: the RELEASE TO BAP bar (concept 12) while a growl holds past the charge, and briefly after the release. */
+export type HudPrompt = 'none' | 'growl' | 'bap' | 'swipe' | 'counter' | 'finisher'
 
 export type HudOutcome = 'win' | 'loss' | 'tie'
 
@@ -17,6 +18,22 @@ export interface HudFinisher {
   openElapsedMs: number
   /** Current hold length (ms) while the finisher press is held, otherwise null. */
   heldMs: number | null
+}
+
+/** What the RELEASE TO BAP bar shows (src/hud/growl.ts BapShown builds it). */
+export interface HudBap {
+  /** Bar length (ms): the marker crosses it in this long. */
+  barMs: number
+  /** The gold zone, in ms after the bar opened. */
+  zoneStartMs: number
+  zoneEndMs: number
+  /** Marker position, ms after the bar opened. It stops where the thumb let go (or where the bap went). */
+  elapsedMs: number
+  /**
+   * live: the thumb is holding. Then, briefly, what the release came to: hit (the bap landed), blocked (on his
+   * raised paw), whiff (late, or held to the end), early (let go before the zone, or after the tell: no bap).
+   */
+  result: 'live' | 'hit' | 'blocked' | 'whiff' | 'early'
 }
 
 export interface HudResult {
@@ -58,6 +75,10 @@ export interface HudView {
   /** Left-handed mode: the dodge arrow points right. */
   mirrored: boolean
   counterTaps: 0 | 1 | 2
+  /** The RELEASE TO BAP bar (prompt 'bap'), or null. */
+  bap: HudBap | null
+  /** Cash's paw is up (after a landed bap): the hint row over the growl label says to wait. */
+  guard: boolean
   finisher: HudFinisher | null
   result: HudResult | null
   settings: HudSettings
@@ -76,6 +97,16 @@ export type FlashKind =
   | 'finisherSuccess'
   | 'finisherMiss'
   | 'timeUp'
+  /** The bap landed (BAP!). */
+  | 'bap'
+  /** The bap hit Cash's raised paw (BLOCKED). */
+  | 'blocked'
+  /** The bap fell short: released late or held to the end (WHIFF). */
+  | 'bapWhiff'
+  /** A swipe while he chewed, before the tell: he read the flinch (TOO EARLY). */
+  | 'tooEarly'
+  /** His cheap shot landed (CHEAP SHOT under the call that earned it). */
+  | 'cheapShot'
 
 /** Optional flash parameters. Unknown keys are ignored. */
 export interface FlashOpts {
@@ -83,8 +114,10 @@ export interface FlashOpts {
   hold?: boolean
   /** 'struck' only: Mango swiped after the window. Shows TOO LATE. */
   late?: boolean
-  /** Replace the callout text (perfectDodge, struck, finisherSuccess, finisherMiss, timeUp). */
+  /** Replace the callout text (perfectDodge, struck, finisherSuccess, finisherMiss, timeUp, bap, blocked, bapWhiff, tooEarly, cheapShot). */
   text?: string
+  /** 'cheapShot' only: what earned it. */
+  cause?: 'whiff' | 'blocked' | 'flinch'
   [key: string]: unknown
 }
 

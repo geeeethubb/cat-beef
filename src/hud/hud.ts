@@ -2,7 +2,7 @@
 // update() runs every frame and only writes to the DOM when a value changes. Animation is transform/opacity
 // only (CSS transitions, CSS keyframes and the Web Animations API); nothing here reads layout.
 import './hud.css'
-import type { FlashKind, FlashOpts, Hud, HudHandlers, HudOptions, HudPrompt, HudScreen, HudView } from './types.ts'
+import type { FlashKind, FlashOpts, Hud, HudBap, HudHandlers, HudOptions, HudPrompt, HudScreen, HudView } from './types.ts'
 import { CX, arc, arcPath, button, clamp01, div, place, svg, textB, textT, txt, u } from './dom.ts'
 import type { Arc } from './dom.ts'
 import { ICONS, SPARKLE_SVG, WAVE, WAVE_BADGE, arrowSvg, pawSvg } from './art.ts'
@@ -10,7 +10,15 @@ import type { WaveBar } from './art.ts'
 import {
   ALARM,
   ARROW,
+  BAP_BAR,
+  BAP_CALL,
+  BAP_LABEL,
+  BAP_THUMB,
   CALL_CENTRE,
+  CAUSE_CALL,
+  CAUSE_POP,
+  CHEAP_CALL,
+  CHEAP_POP,
   CHEWED,
   CHEWED_RULE,
   COUNTER_LABEL,
@@ -42,6 +50,7 @@ export type {
   FlashKind,
   FlashOpts,
   Hud,
+  HudBap,
   HudFinisher,
   HudHandlers,
   HudOptions,
@@ -67,6 +76,8 @@ export function defaultHudView(): HudView {
     swipeHint: 1,
     mirrored: false,
     counterTaps: 0,
+    bap: null,
+    guard: false,
     finisher: null,
     result: null,
     settings: { muted: false, reducedMotion: false, leftHanded: false },
@@ -303,7 +314,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   ring.append(div('cbh-ring__disc'), div('cbh-ring__track'), growlArc.el, ringWave, ringBurst)
   // The swipe lesson rides with the growl prompt: set while Cash chews and left as it is through the tell, so
   // nothing in the HUD changes when he stops chewing (with the sound off his face is the only tell).
-  const growlHint = div('cbh-hint')
+  const growlHint = div('cbh-hint cbh-hint--swipe')
   place(growlHint, { left: 0, width: 941, bottom: GROWL_HINT.row.bottom, height: GROWL_HINT.row.height })
   const hintArrow = div('cbh-arrow cbh-hint__arrow')
   place(hintArrow, { width: GROWL_HINT.arrow.width, height: GROWL_HINT.arrow.height })
@@ -311,8 +322,56 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const hintTxt = txt('cbh-hint__t', 'Swipe when he stops chewing')
   hintTxt.style.fontSize = u(GROWL_HINT.text.F)
   growlHint.append(hintArrow, hintTxt)
-  growlIn.append(growlLabel, growlCharged, ring, growlHint)
+  // Cash's guard (after a landed bap): the same row says to wait, a paw where the arrow was. It shows whenever his
+  // paw is up (a state, not a lesson: it never fades), and never during a chew or the tell.
+  const guardHint = div('cbh-hint cbh-hint--guard')
+  place(guardHint, { left: 0, width: 941, bottom: GROWL_HINT.row.bottom, height: GROWL_HINT.row.height })
+  const guardPaw = div('cbh-hint__paw')
+  place(guardPaw, { width: GROWL_HINT.row.height, height: GROWL_HINT.row.height })
+  guardPaw.append(svg('0 0 100 100', 'cbh-hint__pawsvg', pawSvg(`${id}p2`)))
+  const guardTxt = txt('cbh-hint__t cbh-hint__t--guard', 'Paw up: wait for the chew')
+  guardTxt.style.fontSize = u(GROWL_HINT.text.F)
+  guardHint.append(guardPaw, guardTxt)
+  guardHint.style.opacity = '0'
+  growlIn.append(growlLabel, growlCharged, ring, growlHint, guardHint)
   growl.append(growlIn)
+
+  // ---------------------------------------------------------------- release to bap (concept 12)
+  // The bar the hold opens at the charge: a marker runs across it while the thumb holds and the gold zone is where
+  // a release baps. It replaces the growl prompt (the ring shrinks to the thumb disc under it) and stays a moment
+  // after the release to show what it came to.
+  const BB = BAP_BAR
+  const hex = (x0: number, y0: number, x1: number, y1: number, tip: number): string => {
+    const ym = (y0 + y1) / 2
+    return `M${x0 + tip} ${y0} L${x1 - tip} ${y0} L${x1} ${ym} L${x1 - tip} ${y1} L${x0 + tip} ${y1} L${x0} ${ym} Z`
+  }
+  const bapP = div('cbh-prompt cbh-bap')
+  const bapIn = div('cbh-in')
+  const bapBar = div('cbh-bapbar')
+  place(bapBar, { left: BB.left, bottom: BB.bottom, width: BB.width, height: BB.height })
+  // the inner chevrons keep the outline's angle
+  const trackTip = BB.tip * (1 - (2 * BB.inset) / BB.height)
+  bapBar.append(
+    svg(
+      `0 0 ${BB.width} ${BB.height}`,
+      'cbh-bapbar__svg',
+      `<path class="cbh-bapbar__shade" d="${hex(-3, -3, BB.width + 3, BB.height + 3, BB.tip + 1.5)}"/>` +
+        `<path class="cbh-bapbar__edge" d="${hex(1.5, 1.5, BB.width - 1.5, BB.height - 1.5, BB.tip - 0.8)}"/>` +
+        `<path class="cbh-bapbar__track" d="${hex(BB.inset, BB.inset, BB.width - BB.inset, BB.height - BB.inset, trackTip)}"/>`,
+    ),
+  )
+  const bapZone = div('cbh-bapbar__zone')
+  const bapGlow = div('cbh-bapbar__glow')
+  bapZone.append(bapGlow)
+  const bapMarker = div('cbh-bapbar__marker')
+  place(bapMarker, { left: 0, bottom: -BB.marker.over, width: BB.marker.width, height: BB.height + 2 * BB.marker.over })
+  const bapBurst = div('cbh-bapbar__burst')
+  bapBar.append(bapZone, bapMarker, bapBurst)
+  const bapLabel = textB('cbh-bap__label', 'Release to bap', BAP_LABEL.B, BAP_LABEL.F)
+  const bapThumb = div('cbh-bap__thumb')
+  place(bapThumb, { left: BAP_THUMB.cx - BAP_THUMB.d / 2, bottom: BAP_THUMB.cB - BAP_THUMB.d / 2, size: BAP_THUMB.d })
+  bapIn.append(bapThumb, bapLabel, bapBar)
+  bapP.append(bapIn)
 
   // ---------------------------------------------------------------- swipe prompt (lab only: the game teaches the swipe with the hint above)
   function arrow(cls: string, aid: string, r: Rect = ARROW): HTMLDivElement {
@@ -408,9 +467,22 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const whiffCall = callBox('cbh-call--whiff', CALL_CENTRE.whiff, RING_POP)
   const whiffTxt = textB('cbh-call__t', 'Whiff', WHIFF_CALL.B, WHIFF_CALL.F)
   whiffCall.append(whiffTxt)
+  // The bap's calls share the lane: BAP! alone, or what earned the cheap shot over CHEAP SHOT (it pops under it as
+  // his paw lands, so the two read as one line of cause and effect).
+  const bapCall = callBox('cbh-call--bap', CALL_CENTRE.bap, LANE_POP)
+  const bapTxt = goldText('cbh-call__gold', 'Bap!', BAP_CALL.B, BAP_CALL.F, CX, 900)
+  bapCall.append(bapTxt)
+  const causeCall = callBox('cbh-call--cause', CALL_CENTRE.cause, CAUSE_POP)
+  const causeTxt = textB('cbh-call__t', 'Blocked', CAUSE_CALL.B, CAUSE_CALL.F)
+  causeCall.append(causeTxt)
+  const cheapCall = callBox('cbh-call--cheap', CALL_CENTRE.cheap, CHEAP_POP)
+  const cheapTxt = textB('cbh-call__t', 'Cheap shot', CHEAP_CALL.B, CHEAP_CALL.F)
+  cheapCall.append(cheapTxt)
   /** Callouts drawn where the prompts are: they yield the moment a new prompt opens. */
   const ringCalls = [slapCall, whiffCall]
-  calls.append(dodgeCall, lateCall, slapCall, whiffCall)
+  /** Every fight callout (cleared when the fight screen gives way). */
+  const fightCalls = [dodgeCall, lateCall, slapCall, whiffCall, bapCall, causeCall, cheapCall]
+  calls.append(dodgeCall, lateCall, slapCall, whiffCall, bapCall, causeCall, cheapCall)
 
   // ---------------------------------------------------------------- instant replay badge
   const rpBadge = div('cbh-rp')
@@ -420,7 +492,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   rpPlate.append(div('cbh-dplate__edge'), div('cbh-dplate__face'), rpDot, txt('cbh-dplate__t cbh-rp__t', 'Replay'))
   rpBadge.append(rpPlate, textB('cbh-rp__skip', 'Tap to skip', REPLAY_BADGE.hint.B, REPLAY_BADGE.hint.F))
 
-  bot.append(growl, swipe, counter, fin, calls, rpBadge)
+  bot.append(growl, bapP, swipe, counter, fin, calls, rpBadge)
 
   // ---------------------------------------------------------------- gold text helper
   function goldText(cls: string, text: string, B: number, F: number, cx = CX, w = 940): HTMLDivElement {
@@ -729,6 +801,10 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   let zoneKey = ''
   let finP = -1
   let heldKey = ''
+  let bapZoneKey = ''
+  let bapX = Number.NaN
+  let bapState = ''
+  let guardOn: boolean | null = null
   /** Title prewarm (warm()): asked for (ms), and when the painting stops (performance.now: a GPU matter, not the show's clock). */
   let warmAsk = 0
   let warmUntil = NaN
@@ -816,7 +892,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     if (next !== 'paused') lastPlay = next
     if (prev === 'fight' && next !== 'paused') {
       // Clear fight callouts so they never overlap result text.
-      for (const c of [dodgeCall, lateCall, slapCall, whiffCall]) stop(c)
+      for (const c of fightCalls) stop(c)
     }
     if (next === 'title') {
       if (rm) play(titleArt, ...fade(360))
@@ -953,6 +1029,29 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     }
   }
 
+  function updateBap(b: HudBap): void {
+    const bar = Math.max(1, nf(b.barMs))
+    const z0 = Math.max(0, Math.min(bar, nf(b.zoneStartMs)))
+    const z1 = Math.max(z0, Math.min(bar, nf(b.zoneEndMs)))
+    const key = `${bar}|${z0}|${z1}`
+    if (key !== bapZoneKey) {
+      bapZoneKey = key
+      place(bapZone, { left: (z0 / bar) * BB.width, width: ((z1 - z0) / bar) * BB.width, bottom: BB.inset, height: BB.height - 2 * BB.inset })
+    }
+    const el = Math.max(0, Math.min(bar, nf(b.elapsedMs)))
+    const x = Math.round((el / bar) * BB.width * 2) / 2
+    if (x !== bapX) {
+      bapX = x
+      bapMarker.style.transform = `translateX(${u(x - BB.marker.width / 2)})`
+    }
+    // the zone lights while the marker is in it (the colour flips at once: feedback, no paint-bound transition)
+    const st = b.result !== 'live' ? b.result : el < z0 ? 'before' : el <= z1 ? 'in' : 'after'
+    if (st !== bapState) {
+      bapState = st
+      bapP.dataset.state = st
+    }
+  }
+
   function update(v: HudView): void {
     const t = nf(now())
 
@@ -1005,7 +1104,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     if (pr !== prompt) {
       prompt = pr
       ds.prompt = pr
-      const inner = pr === 'growl' ? growlIn : pr === 'swipe' ? swipeIn : pr === 'counter' ? counterIn : pr === 'finisher' ? finIn : null
+      const inner = pr === 'growl' ? growlIn : pr === 'bap' ? bapIn : pr === 'swipe' ? swipeIn : pr === 'counter' ? counterIn : pr === 'finisher' ? finIn : null
       if (inner && !rm) play(inner, [{ transform: 'translateY(3.5%)' }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' })
       // the new prompt has the floor: BIG SLAP / WHIFF (drawn where the prompts are) step aside
       if (inner) for (const c of ringCalls) yieldCall(c, t)
@@ -1022,14 +1121,19 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
         growl.dataset.state = gs
       }
     }
-    if (pr === 'swipe' || pr === 'growl' || swipeOp < 0) {
+    const guard = !!v.guard && pr === 'growl'
+    if (pr === 'swipe' || pr === 'growl' || swipeOp < 0 || guard !== guardOn) {
       const op = Math.round(clamp01(v.swipeHint) * 50) / 50
-      if (op !== swipeOp) {
+      if (op !== swipeOp || guard !== guardOn) {
         swipeOp = op
+        guardOn = guard
         swipeIn.style.opacity = String(op)
-        growlHint.style.opacity = String(op)
+        // his paw up: the row says to wait instead of teaching the swipe
+        growlHint.style.opacity = guard ? '0' : String(op)
+        guardHint.style.opacity = guard ? '1' : '0'
       }
     }
+    if (pr === 'bap' && v.bap) updateBap(v.bap)
     const n = v.counterTaps
     if (n !== tapsLit) {
       tapsLit = n
@@ -1097,6 +1201,35 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
         if (typeof opts.text === 'string') setSpanText(whiffTxt, opts.text)
         callout(whiffCall, opts, 900)
         if (!rm) play(finRing, [{ transform: 'translateX(0)' }, { transform: 'translateX(-4%)' }, { transform: 'translateX(3%)' }, { transform: 'translateX(-1.5%)' }, { transform: 'translateX(0)' }], { duration: 260 })
+        break
+      // one message at a time in the lane: a new bap call takes over from the last one at once
+      case 'bap':
+        yieldCall(causeCall, t)
+        yieldCall(cheapCall, t)
+        if (typeof opts.text === 'string') setSpanText(bapTxt, opts.text)
+        callout(bapCall, opts, 900)
+        burst(bapBurst, 1.12, 420)
+        announce('Bap')
+        break
+      case 'blocked':
+      case 'bapWhiff':
+      case 'tooEarly': {
+        const text = typeof opts.text === 'string' ? opts.text : kind === 'blocked' ? 'Blocked' : kind === 'bapWhiff' ? 'Whiff' : 'Too early'
+        yieldCall(bapCall, t)
+        yieldCall(cheapCall, t)
+        setSpanText(causeTxt, text)
+        causeCall.dataset.kind = kind
+        callout(causeCall, opts, 1000)
+        announce(text)
+        break
+      }
+      case 'cheapShot':
+        yieldCall(bapCall, t)
+        if (typeof opts.text === 'string') setSpanText(cheapTxt, opts.text)
+        callout(cheapCall, opts, 900)
+        play(vignette, [{ opacity: 0 }, { opacity: 1, offset: 0.14 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
+        if (t - bars.mango.flashT > BAR.flashGapMs) hitBar(bars.mango, t)
+        announce('Cheap shot')
         break
       case 'timeUp':
         if (typeof opts.text === 'string') setSpanText(timeTxt, opts.text)

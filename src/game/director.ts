@@ -16,7 +16,7 @@ import type { FlashKind, FlashOpts } from '../hud/types.ts'
 import { chewPattern, mangoTaunt, type ChewBeat } from '../audio/pattern.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
-import { rules, round as R, feel, acting } from '../tuning.ts'
+import { rules, round as R, feel, acting, bap as BAP } from '../tuning.ts'
 import layout from '../render/layout.json'
 
 export interface AudioPort {
@@ -89,6 +89,12 @@ export const SHOW = {
   /** The El train is rescheduled to run through the sleeper or car-alarm shot (both look up the street at the El)
    *  this long after it starts, if it has not run yet this round. */
   trainResultMs: 600,
+  /** Bap (concept 12): Cash's guard paw comes up this long after the bap that landed (his struck take first: the
+   *  contact is at +110), and this long after the cheap shot that answered a block (the swat lands and holds). */
+  guardRaiseMs: 260,
+  guardReraiseMs: 150,
+  /** The zone's sound (growlHold) is told to stop this long before the gold zone ends, at the zone's end. */
+  zoneStopLeadMs: 60,
 } as const
 
 const STRIKE_REACH = 110
@@ -140,6 +146,14 @@ export class Director {
   private beatHandles: unknown[] = []
   private growlHandle: unknown = null
   private windupHandle: unknown = null
+  /** The gold zone's sound under the RELEASE TO BAP bar (held: stopped at the zone's end or the growl's). */
+  private zoneHandle: unknown = null
+  /** Landing time of the cheap shot whose swat has started (NaN: none). */
+  private cheapFor = Number.NaN
+  /** The guardUp (its sim time) whose raise is pending or showing (NaN once it drops). */
+  private guardFor = Number.NaN
+  /** Chews resumed after a guard this round (their la-wu beats get their own seeds). */
+  private resumeK = 0
   private tellT = NaN
   private strikeStartT = NaN
   private dodged = false
@@ -307,6 +321,85 @@ export class Director {
         }
         if (this.growlHandle) this.audio?.stop?.(this.growlHandle, e.t)
         this.growlHandle = null
+        this.stopZone(e.t)
+        // let go before the gold zone, cancelled, or the tell closed the bar: the cocked paw goes back down (a
+        // growl that ends in the bap swings it instead: the bap event follows at the same time)
+        if (e.reason !== 'bap') {
+          const b = mango.instance('bap')
+          if (b && b.data.swing === undefined && b.data.drop === undefined) {
+            b.data.drop = Math.max(0, mango.localTime(b, this.show(e.t)))
+            this.at(e.t + acting.bap.dropMs + 40, () => {
+              if (mango.instance('bap') === b) mango.stop('bap')
+            })
+          }
+        }
+        break
+      }
+      case 'barOpen': {
+        // RELEASE TO BAP: the near paw cocks up off the hood and waits for the release. Under the bar the windup's
+        // rise and ping (300 ms in: inside the gold zone) and silence from the zone's end: too late.
+        this.act(mango, 'bap', e.t)
+        this.stopZone(e.t)
+        const h = this.cue('growlHold', e.t)
+        this.zoneHandle = h
+        const end = e.t + e.zoneEndMs
+        if (h)
+          this.at(end - SHOW.zoneStopLeadMs, () => {
+            if (this.zoneHandle === h) this.stopZone(end)
+          })
+        break
+      }
+      case 'bap':
+        this.bap(e.t, e.outcome, e.nerve.cash)
+        break
+      case 'guardUp': {
+        // the paw comes up once the struck take has peaked, or once the swat that answered a block has held
+        const at = e.t + (this.cheapFor === e.t ? SHOW.guardReraiseMs : SHOW.guardRaiseMs)
+        const id = e.t
+        this.guardFor = id
+        this.at(at, () => {
+          if (this.guardFor !== id || this.outcome) return
+          this.act(cash, 'guard', at)
+          this.cue('guardUp', at)
+        })
+        break
+      }
+      case 'guardDown': {
+        this.guardFor = Number.NaN
+        const g = cash.instance('guard')
+        if (g && g.data.until === undefined) g.data.until = Math.max(0, cash.localTime(g, this.show(e.t)))
+        break
+      }
+      case 'chewResume': {
+        // he drops the paw and chews on (the rest of the chew the bap cut), a notch more worked up
+        this.chewStartT = e.t
+        this.chewEndT = e.t + e.durationMs
+        this.resumeK++
+        this.beats = chewPattern(e.t, e.durationMs, this.seed * 31 + e.ex + 977 * this.resumeK, { startIntensity: Math.min(0.75, 0.45 + 0.08 * e.ex) })
+        this.beatIx = 0
+        cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats, ex: e.ex }
+        this.dodged = false
+        this.strikeStartT = Number.NaN
+        this.tellT = Number.NaN
+        break
+      }
+      case 'flinch':
+        // Cash read the early swipe (the preSwipe flinch already played): he stops chewing and cheap-shots him
+        this.cutChew(e.t)
+        this.flash('tooEarly')
+        this.planCheap(e.t)
+        break
+      case 'cheapShot': {
+        const t = e.t
+        this.startCheap(t)
+        this.contact(t, cash, mango, 'struck', {}, -1, false)
+        this.nerveShown.mango = Math.min(this.nerveShown.mango, e.nerve.mango)
+        this.cue('cheapShot', t)
+        this.cue('collarTick', t + 95)
+        this.cue('mangoHurt', t + 120)
+        this.flash('cheapShot', { cause: e.cause })
+        this.bounceKick(0.3)
+        this.at(t + 110, () => this.spectatorsOoh(0.8))
         break
       }
       case 'charged': {
@@ -524,15 +617,110 @@ export class Director {
     if (whiff) this.cue('swipeWhoosh', t + 60)
   }
 
-  /** Contact: hit-pause on both fighters only, victim reaction, camera kick (screen dir: −1 left, +1 right). */
-  private contact(t: number, attacker: CatActor, victim: CatActor, clip: 'hitReact' | 'struck', data: Record<string, unknown>, dir: number): void {
+  /**
+   * Contact: hit-pause on both fighters only, victim reaction, camera kick (screen dir: −1 left, +1 right). The
+   * bap's contacts pass kick = false: the camera is not this file's to move for them.
+   */
+  private contact(t: number, attacker: CatActor, victim: CatActor, clip: 'hitReact' | 'struck', data: Record<string, unknown>, dir: number, kick = true): void {
     const p = this.pause
     attacker.freeze(this.show(t), p.hitPauseMs)
     victim.freeze(this.show(t), p.hitPauseMs)
     this.act(victim, clip, t, { ...data, recoil: p.recoilMs })
     victim.jolt(-40, dir * 90, 0.6)
-    this.cam.kick(dir, 0.25, 1)
+    if (kick) this.cam.kick(dir, 0.25, 1)
     this.lastContact = t
+  }
+
+  /**
+   * The bap at t (GAME.md rule 1): the cocked paw swings at Cash, contact at t + SLAP_CONTACT. 'hit': on his
+   * cheek, his big struck take, Cash's nerve drops at the contact (his guard follows: guardUp). 'blocked': on his
+   * raised paw, no hit-pause (no hit), Mango's paw bounces off. 'whiff': short, he sways back out of it. A block or
+   * a whiff earns the cheap shot (cheapShot) cheapShotMs after t.
+   */
+  private bap(t: number, outcome: 'hit' | 'blocked' | 'whiff', cashNerve: number): void {
+    const { mango, cash } = this.cast
+    const c = t + SLAP_CONTACT
+    this.cutChew(t)
+    let b = mango.instance('bap')
+    if (!b || b.data.swing !== undefined || b.data.drop !== undefined) {
+      // no cocked paw on screen (a replay or catch-up that started mid-bar): swing from where it is
+      this.act(mango, 'bap', t)
+      b = mango.instance('bap')
+    }
+    if (b) {
+      b.data.swing = Math.max(0, mango.localTime(b, this.show(t)))
+      b.data.mode = outcome
+      const inst = b
+      const end = outcome === 'hit' ? acting.slap.resumeMs : SLAP_CONTACT + acting.bap.bounceMs + 520
+      this.at(t + end + 40, () => {
+        if (mango.instance('bap') === inst) mango.stop('bap')
+      })
+    }
+    this.cue('bapSwing', t)
+    this.lastContact = c
+    if (outcome === 'hit') {
+      this.at(c, () => {
+        // a bap that empties his nerve is the KO: the launch takes over from the contact
+        if (this.koPending) {
+          mango.freeze(this.show(c), this.pause.hitPauseMs)
+          cash.freeze(this.show(c), this.pause.hitPauseMs)
+        } else this.contact(c, mango, cash, 'hitReact', { side: 'L', big: true }, 1, false)
+        this.nerveShown.cash = Math.min(this.nerveShown.cash, cashNerve)
+        this.cue('bapHit', c, { n: 2 })
+        this.cue('collarTick', c + 90)
+        this.cue('cashReact', c + 110)
+        this.flash('bap')
+        this.bounceKick(0.25)
+        this.chainKick(0.9)
+        this.at(c + 90, () => this.spectatorsOoh(0.8))
+      })
+      return
+    }
+    if (outcome === 'blocked') {
+      this.at(c, () => {
+        const g = cash.instance('guard')
+        if (g) g.data.block = Math.max(0, cash.localTime(g, this.show(c)))
+        mango.jolt(-25, 30, 0.3)
+        this.cue('bapBlocked', c)
+        this.flash('blocked')
+        this.chainKick(0.5)
+      })
+    } else {
+      // he sways back out of it and the paw falls short
+      this.act(cash, 'flinch', t + 30)
+      this.at(c, () => this.flash('bapWhiff'))
+    }
+    this.planCheap(t)
+  }
+
+  /** A whiffed or blocked bap, or a flinch, at t: the cheap shot lands at t + cheapShotMs; its swat starts STRIKE_REACH before. */
+  private planCheap(t: number): void {
+    const land = t + BAP.cheapShotMs
+    this.at(land - STRIKE_REACH, () => this.startCheap(land))
+  }
+
+  /** Start the swat of the cheap shot landing at `land` (once; the cheapShot event starts it itself after a late frame). */
+  private startCheap(land: number): void {
+    if (this.cheapFor === land) return
+    this.cheapFor = land
+    const t = land - STRIKE_REACH
+    this.strikeStartT = t
+    this.guardFor = Number.NaN
+    this.act(this.cast.cash, 'strike', t, { cheap: true })
+  }
+
+  /** Cash stops chewing at t (a bap or a flinch cut the chew): the jaw stops and the la-wu beats after t are dropped. */
+  private cutChew(t: number): void {
+    const cash = this.cast.cash
+    this.cancelBeats(t)
+    if (cash.chew && cash.chew.end > t) cash.chew = { ...cash.chew, end: t }
+    if (this.chewEndT > t) this.chewEndT = t
+  }
+
+  /** Stop the gold zone's sound at t (the zone ended, the bap went, or the growl stopped). */
+  private stopZone(t: number): void {
+    if (this.zoneHandle) this.audio?.stop?.(this.zoneHandle, t)
+    this.zoneHandle = null
   }
 
   private spectatorsOoh(chance: number): void {
@@ -869,6 +1057,10 @@ export class Director {
     this.dodged = false
     this.tellT = NaN
     this.strikeStartT = NaN
+    this.zoneHandle = null
+    this.cheapFor = Number.NaN
+    this.guardFor = Number.NaN
+    this.resumeK = 0
     this.resultShown = false
     this.sleeperRevealed = false
     this.sleeperPlanned = false

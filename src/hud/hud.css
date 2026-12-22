@@ -111,6 +111,7 @@
   inset: 0;
 }
 .cbh[data-screen='fight'][data-prompt='growl'] .cbh-growl,
+.cbh[data-screen='fight'][data-prompt='bap'] .cbh-bap,
 .cbh[data-screen='fight'][data-prompt='swipe'] .cbh-swipe,
 .cbh[data-screen='fight'][data-prompt='counter'] .cbh-counter,
 .cbh[data-screen='fight'][data-prompt='finisher'] .cbh-fin,
@@ -557,10 +558,37 @@
 .cbh-call--whiff .cbh-call__t {
   color: #d9d6d0;
 }
+/* The bap's calls: what earned the cheap shot (white, steel for a block), CHEAP SHOT under it in a hot red. */
+.cbh-call--cause .cbh-call__t {
+  color: #f4f1ea;
+}
+.cbh-call--cause[data-kind='blocked'] .cbh-call__t {
+  color: #d6dde6;
+}
+.cbh-call--cheap .cbh-call__t {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #ff8a6e;
+}
+/* Cash's guard: the hint row says to wait (a paw where the swipe arrow was). */
+.cbh-hint__paw {
+  position: relative;
+  flex: none;
+}
+.cbh-hint__pawsvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.cbh-hint__t--guard {
+  color: #ffe7a8;
+}
 
 /* Title prewarm (Hud.warm): the fight widgets painted once at 1 % so the GPU builds their pipelines before the
    fight (the finisher ring's first open stalled the GPU thread 100-110 ms on them at 4x CPU). */
 .cbh[data-warm='1'] .cbh-counter,
+.cbh[data-warm='1'] .cbh-bap,
 .cbh[data-warm='1'] .cbh-fin,
 .cbh[data-warm='1'] .cbh-call,
 .cbh[data-warm='1'] .cbh-rp {
@@ -574,6 +602,93 @@
 .cbh[data-warm='1'] .cbh-fin__burst {
   opacity: 1 !important;
   transition: none !important;
+}
+
+/* ------------------------------------------------------------------ release to bap (concept 12) */
+.cbh-bap__label {
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+.cbh-bap[data-state='in'] .cbh-bap__label > span {
+  color: #ffd23a;
+}
+.cbh-bapbar {
+  position: absolute;
+}
+.cbh-bapbar__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.cbh-bapbar__shade {
+  fill: rgba(6, 6, 8, 0.5);
+}
+.cbh-bapbar__edge {
+  fill: rgba(20, 20, 22, 0.55);
+  stroke: rgba(238, 235, 228, 0.92);
+  stroke-width: 3;
+  stroke-linejoin: miter;
+}
+.cbh-bapbar__track {
+  fill: rgba(44, 44, 46, 0.94);
+}
+.cbh-bapbar__zone {
+  position: absolute;
+  background: linear-gradient(180deg, #ffe27a 0%, #f6c514 48%, #d9a300 100%);
+  box-shadow: inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.35);
+}
+/* The marker is in the zone: a soft gold halo round it (a gradient disc, not a blur filter). */
+.cbh-bapbar__glow {
+  position: absolute;
+  inset: calc(var(--u) * -14) calc(var(--u) * -10);
+  background: radial-gradient(closest-side, rgba(255, 226, 96, 0.6) 0%, rgba(255, 200, 40, 0.25) 60%, rgba(255, 200, 40, 0) 100%);
+  opacity: 0;
+}
+.cbh-bap[data-state='in'] .cbh-bapbar__glow,
+.cbh-bap[data-state='hit'] .cbh-bapbar__glow {
+  opacity: 1;
+}
+.cbh-bap[data-state='blocked'] .cbh-bapbar__zone {
+  background: linear-gradient(180deg, #dfe3e8 0%, #a9afb8 55%, #7d838c 100%);
+}
+.cbh-bap[data-state='after'] .cbh-bapbar__zone,
+.cbh-bap[data-state='whiff'] .cbh-bapbar__zone {
+  background: linear-gradient(180deg, #c9a640 0%, #a7831a 55%, #7c600c 100%);
+}
+.cbh-bapbar__marker {
+  position: absolute;
+  border-radius: calc(var(--u) * 2);
+  background: #ffffff;
+  box-shadow: 0 0 calc(var(--u) * 8) rgba(255, 255, 255, 0.9), 0 0 0 calc(var(--u) * 1.5) rgba(16, 16, 16, 0.55);
+  will-change: transform;
+}
+.cbh-bap[data-state='after'] .cbh-bapbar__marker,
+.cbh-bap[data-state='whiff'] .cbh-bapbar__marker {
+  background: #ff7a5c;
+}
+.cbh-bapbar__burst {
+  position: absolute;
+  inset: calc(var(--u) * -8);
+  border-radius: calc(var(--u) * 12);
+  border: calc(var(--u) * 6) solid #ffd84d;
+  box-shadow: 0 0 calc(var(--u) * 26) rgba(255, 200, 40, 0.9);
+  opacity: 0;
+}
+.cbh-bap[data-state='early'] .cbh-bapbar,
+.cbh-bap[data-state='early'] .cbh-bap__label,
+.cbh-bap[data-state='early'] .cbh-bap__thumb {
+  opacity: 0.4;
+  transition: opacity 0.12s ease-out;
+}
+/* Concept 12's thumb disc: the growl ring shrunk under the bar (dark disc, light rim, the charge's gold edge). */
+.cbh-bap__thumb {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(16, 12, 8, 0.62) 0%, rgba(16, 12, 8, 0.5) 72%, rgba(16, 12, 8, 0.34) 100%);
+  border: calc(var(--u) * 4) solid rgba(232, 229, 222, 0.78);
+  box-shadow: 0 0 0 calc(var(--u) * 2.5) rgba(255, 194, 26, 0.6), 0 0 calc(var(--u) * 14) rgba(255, 190, 20, 0.45);
 }
 
 /* ------------------------------------------------------------------ counter */

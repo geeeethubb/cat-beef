@@ -48,6 +48,14 @@ export const GROWL_LABEL: TextB = { B: 320, F: 72 }
  * it is through the tell (the HUD never changes at the tell). Arrow and text are centred as a row.
  */
 export const GROWL_HINT = { row: { bottom: 404, height: 46 }, text: { F: 38 }, arrow: { width: 112, height: 21 } } as const
+/**
+ * RELEASE TO BAP (concept 12, measured on the PNG): the bar with chevron ends (outline B 280-334, 788 wide), its
+ * inner track (inset 9 all round) carrying the gold zone, the marker (75 tall: 10.5 over the bar each way), the
+ * label under it and the thumb disc under that. It replaces the growl prompt while the bar runs.
+ */
+export const BAP_BAR = { left: CX - 394, bottom: 280, width: 788, height: 54, tip: 26, inset: 9, marker: { width: 7, over: 10.5 } } as const
+export const BAP_LABEL: TextB = { B: 201, F: 72 }
+export const BAP_THUMB = { cx: CX, cB: 107, d: 116 } as const
 /** Legacy tell-time swipe prompt (the lab still shows it; the game teaches the swipe with GROWL_HINT). */
 export const SWIPE_LABEL: TextB = { B: 352, F: 96 }
 /** The big cyan arrow (concept 04): the swipe prompt's arrow. */
@@ -59,11 +67,16 @@ export const FIN_RING = { cx: CX, cB: 215, d: 300, t: 24, win: 20 } as const
 export const FIN_LABEL: TextB = { B: 405, F: 60 }
 
 /** What each prompt draws, bottom to top (B). */
-export const PROMPT_SPANS: Readonly<Record<'growl' | 'swipe' | 'counter' | 'finisher', readonly Span[]>> = {
+export const PROMPT_SPANS: Readonly<Record<'growl' | 'bap' | 'swipe' | 'counter' | 'finisher', readonly Span[]>> = {
   growl: [
     [GROWL_RING.cB - GROWL_RING.d / 2, GROWL_RING.cB + GROWL_RING.d / 2],
     lineSpan(GROWL_LABEL),
     [GROWL_HINT.row.bottom, GROWL_HINT.row.bottom + GROWL_HINT.row.height],
+  ],
+  bap: [
+    [BAP_THUMB.cB - BAP_THUMB.d / 2, BAP_THUMB.cB + BAP_THUMB.d / 2],
+    lineSpan(BAP_LABEL),
+    [BAP_BAR.bottom - BAP_BAR.marker.over, BAP_BAR.bottom + BAP_BAR.height + BAP_BAR.marker.over],
   ],
   swipe: [rectSpan(ARROW), lineSpan(SWIPE_LABEL)],
   counter: [[TAPS.bottom, TAPS.bottom + TAPS.size], lineSpan(COUNTER_LABEL)],
@@ -90,12 +103,25 @@ export const LATE_CALL: TextB = { B: 520, F: 80 }
 export const SLAP_CALL: TextB = { B: 172, F: 132 }
 export const WHIFF_CALL: TextB = { B: 172, F: 132 }
 export const RING_POP = 1.42
+/**
+ * The bap's calls, in the lane: BAP! in gold; BLOCKED, WHIFF or TOO EARLY (what earned the cheap shot) over CHEAP
+ * SHOT, which pops under it when his paw lands. Smaller pops than the dodge's keep the two lines apart and inside.
+ */
+export const BAP_CALL: TextB = { B: 505, F: 96 }
+export const CAUSE_CALL: TextB = { B: 534, F: 74 }
+export const CHEAP_CALL: TextB = { B: 470, F: 50 }
+export const CAUSE_POP = 1.12
+export const CHEAP_POP = 1.1
+const mid = (t: TextB): number => (lineSpan(t)[0] + lineSpan(t)[1]) / 2
 /** Pop-in centres (B): scale origins of each callout. */
 export const CALL_CENTRE = {
   dodge: (DODGE_CALL.arrow.bottom + lineSpan(DODGE_CALL.text)[1]) / 2,
-  late: (lineSpan(LATE_CALL)[0] + lineSpan(LATE_CALL)[1]) / 2,
+  late: mid(LATE_CALL),
   slap: 215,
   whiff: 215,
+  bap: mid(BAP_CALL),
+  cause: mid(CAUSE_CALL),
+  cheap: mid(CHEAP_CALL),
 } as const
 
 // ------------------------------------------------------------------------------------------- replay badge

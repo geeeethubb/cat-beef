@@ -35,6 +35,13 @@ export interface CueParamMap {
   uiTap: CommonParams
   rematchWhoosh: CommonParams
   ringOpen: CommonParams
+  // Hold to growl, release to bap (GAME.md rule 1): new cue names on existing synths (mapping below).
+  growlHold: CommonParams
+  bapSwing: PanParams
+  bapHit: SlapParams
+  bapBlocked: PanParams
+  cheapShot: SlapParams
+  guardUp: PanParams
 }
 
 export type CueName = keyof CueParamMap
@@ -106,6 +113,20 @@ export const CUES: Registry = {
   uiTap: { synth: uiTap, bus: 'ui', gainDb: -10, cooldownMs: 30, maxVoices: 2, pitchVar: 0.5, held: false, renderMs: 100 },
   rematchWhoosh: { synth: rematchWhoosh, bus: 'ui', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 580 },
   ringOpen: { synth: ringOpen, bus: 'sfx', gainDb: -6, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 520 },
+  // The bap. growlHold is the windup's rise, ping and shimmer under the open RELEASE TO BAP bar: the ping lands
+  // 300 ms after the bar opens, inside the gold zone (280-460 ms), and the director stops it at the zone's end, so
+  // silence means too late. The tell chokes it with the growl. Levels are first guesses, not yet rendered or heard.
+  growlHold: { synth: finisherWindup, bus: 'sfx', gainDb: -5, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 1200, chokeOnTell: true, renderMs: 700 },
+  // the release: Mango's quick swing (the duck's zip, panned toward Cash)
+  bapSwing: { synth: duckSwish, bus: 'sfx', gainDb: -1, cooldownMs: 100, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
+  // on Cash's cheek: the counter slap's harder variant (the director passes n: 2)
+  bapHit: { synth: slap, bus: 'sfx', gainDb: 2, cooldownMs: 50, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 120 },
+  // on his raised paw: a dull, quieter thud on his side, nothing like the slap's crack
+  bapBlocked: { synth: struck, bus: 'sfx', gainDb: -5, cooldownMs: 100, maxVoices: 1, pitchVar: 1.5, held: false, renderMs: 320 },
+  // Cash's cheap shot on Mango's cheek: a cheeky slap on Mango's side (mangoHurt follows, as after a strike)
+  cheapShot: { synth: slap, bus: 'sfx', gainDb: 0, cooldownMs: 100, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 120 },
+  // his paw coming up: a soft swish on his side
+  guardUp: { synth: duckSwish, bus: 'sfx', gainDb: -9, cooldownMs: 200, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 220 },
 }
 
 export const CUE_NAMES = Object.keys(CUES) as CueName[]

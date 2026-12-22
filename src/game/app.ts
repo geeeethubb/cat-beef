@@ -10,11 +10,11 @@ import { addPlaceholderSet } from '../render/placeholder.ts'
 import { Director, SHOW, type AudioPort } from './director.ts'
 import { Round } from '../sim/round.ts'
 import { GestureRecognizer } from '../sim/gestures.ts'
-import { Bot, ATTRACT, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, type Plan } from '../sim/bot.ts'
+import { Bot, ATTRACT, BAP_KO, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, WHIFF, type Plan } from '../sim/bot.ts'
 import { attractOver, demoStartMs, rematchOpen as rematchGate, reelDemo, type Demo, type FlowView } from '../sim/flow.ts'
 import type { GameEvent, Input, Outcome } from '../sim/types.ts'
 import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
-import { GrowlShown } from '../hud/growl.ts'
+import { BapShown, GrowlShown } from '../hud/growl.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
@@ -30,7 +30,7 @@ interface Settings {
 }
 
 const LS = { motion: 'catbeef.reducedMotion', hand: 'catbeef.leftHanded', dodges: 'catbeef.dodges' }
-const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM, flinch: FLINCH }
+const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM, flinch: FLINCH, whiff: WHIFF, bapko: BAP_KO }
 
 function loadSettings(): Settings {
   const rm = localStorage.getItem(LS.motion)
@@ -163,10 +163,13 @@ export async function startApp(): Promise<void> {
   const gestures = new GestureRecognizer({ mirror: settings.leftHanded })
   /** What the growl ring shows: the sim's growl in the chew, the player's own hold through the tell (src/hud/growl.ts). */
   const growlShown = new GrowlShown()
-  /** Every input goes to the round through here, so the ring sees the same holds the round does. */
+  /** What the RELEASE TO BAP bar shows: the sim's bar, swept on through the tell (src/hud/growl.ts). */
+  const bapShown = new BapShown()
+  /** Every input goes to the round through here, so the ring and the bar see the same holds the round does. */
   function input(i: Input): void {
     round.input(i)
     growlShown.input(i)
+    bapShown.input(i)
   }
   /** Show time HOOD STOLEN appeared this round (NaN until the director reveals the sleeper). */
   let sleeperSeenAt = NaN
@@ -315,6 +318,7 @@ export async function startApp(): Promise<void> {
       round.advanceTo(t)
       for (const e of round.drain()) {
         growlShown.event(e)
+        bapShown.event(e)
         director.handle(e)
       }
     })
@@ -381,6 +385,7 @@ export async function startApp(): Promise<void> {
       eventLog.push({ ...e, mode })
       if (eventLog.length > 400) eventLog.shift()
       growlShown.event(e)
+      bapShown.event(e)
       director.handle(e)
       if (e.type === 'roundEnd') {
         endT = e.t
@@ -493,11 +498,18 @@ export async function startApp(): Promise<void> {
     view.swipeHint = Math.max(0, 1 - dodges / 8)
     let prompt: HudPrompt = 'none'
     // The growl prompt stays up through the tell: nothing in the HUD may change when Cash stops chewing (with
-    // the sound off his face is the only tell). The dodge or the hit ends it.
-    if (s.phase === 'chew' || s.phase === 'tell') prompt = 'growl'
+    // the sound off his face is the only tell). The dodge or the hit ends it. It is up while his guard is too (a
+    // hold growls then, and a bap into the paw is blocked: the hint row says to wait).
+    if (s.phase === 'chew' || s.phase === 'tell' || s.phase === 'guard') prompt = 'growl'
     else if (s.phase === 'counter') prompt = 'counter'
     else if (s.phase === 'finisher') prompt = 'finisher'
+    // RELEASE TO BAP takes the growl prompt's place while its bar runs (through the tell too) and for a moment after
+    // it stops; the dodge, a hit and the round's end take it away
+    const bar = bapShown.view(now)
+    if (bar && prompt !== 'counter' && prompt !== 'finisher') prompt = 'bap'
     view.prompt = prompt
+    view.bap = prompt === 'bap' ? bar : null
+    view.guard = s.phase === 'guard'
     view.finisher =
       s.phase === 'finisher'
         ? {

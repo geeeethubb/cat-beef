@@ -103,6 +103,18 @@ export const SPAM: Plan = [{ swipeAt: -90, taps: [-300, -230, -160, -100, -20, 5
  */
 export const FLINCH: Plan = [{ growlMs: 480, flinchAt: 1000 }, { swipeAt: 170, taps: [80, 240], finisher: { pressAt: 220, holdMs: 450 } }]
 
+/**
+ * A late bap: Mango holds past the gold zone (released 60 ms after it) and WHIFFS; Cash's cheap shot catches him
+ * (Mango 3), the charge stays. Next chew: dodge, both counter slaps and the finisher: KO.
+ */
+export const WHIFF: Plan = [
+  { growlMs: rules.charge + bapTuning.zoneEndMs + 60 },
+  { swipeAt: 170, taps: [80, 240], finisher: { pressAt: 220, holdMs: 450 } },
+]
+
+/** Two counter exchanges without a charge (Cash 2, then 1), then a bap in the gold zone empties his nerve: a bap KO. */
+export const BAP_KO: Plan = [{ swipeAt: 150, taps: [80, 210] }, { swipeAt: 150, taps: [90] }, { growlMs: BAP_HOLD }]
+
 type Op = 'up' | 'swipe' | 'down'
 const ORDER: Readonly<Record<Op, number>> = { up: 0, swipe: 1, down: 2 }
 

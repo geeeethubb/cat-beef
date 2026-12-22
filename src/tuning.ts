@@ -123,6 +123,16 @@ export const acting = {
   jawChewDeg: 8,
   jawShiftM: 0.004,
   slap: { anticipationMs: 65, contactMs: 110, holdMs: 45, retractMs: 320, resumeMs: 650 },
+  /**
+   * Mango's bap (concept 12). When the RELEASE TO BAP bar opens, his near paw cocks up off the hood (cockMs) and
+   * stays up while the thumb holds. The release swings it at Cash after a short draw (anticipationMs: the cock was
+   * the anticipation), landing on the counter slap's contact time (slap.contactMs) and holding and retracting like
+   * it. A block bounces the paw back over bounceMs. A let-go before the gold zone, or the tell, puts it back down
+   * over dropMs.
+   */
+  bap: { cockMs: 110, anticipationMs: 40, bounceMs: 90, dropMs: 160 },
+  /** Cash's guard (concept 12): the near paw comes up in front of his chest in raiseMs and goes down in lowerMs. */
+  guard: { raiseMs: 120, lowerMs: 180 },
   blinksMs: [420, 560],
   /** Exclusive clip hand-offs: the last shown pose decays into the new one over this long (anim ms, inertialized). */
   blendMs: 90,

@@ -259,6 +259,7 @@ const defs = {
       // Cash's near (left) paw arcs to Mango's near cheek, contact at t = 110 ms.
       // d.whiffAt (local ms): Mango ducked; the swing blends over him and the paw hangs in empty space.
       // d.hangMs / d.backMs: the director cuts the hang short when a counter lands (knocked out of it).
+      // d.cheap: the cheap shot after a whiffed or blocked bap or a flinch (from wherever the paw is: on the hood, or up in the guard).
       const s: Side = 'L'
       const rival = a.rival
       if (!rival) return
@@ -305,6 +306,11 @@ const defs = {
       const lens = a.lensSide * lunge
       p.rot('neck', -14 * held, 6 * lens, 0).rot('head', 9 * held, 6 * lens, 0)
       p.lids(0.2 * lunge * (1 - wf)).morph('snarl', 0.7 * lunge * (1 - wf))
+      if (d.cheap) {
+        // the cheap shot (no tell, no dodge): a smirk once it has landed
+        const smirk = ramp(t, reach, reach + 120, 'out') * (1 - back)
+        p.morph('smug', 0.8 * smirk).morph('brow_up', 0.35 * smirk).morph('snarl', -0.4 * smirk)
+      }
       if (wf > 0) {
         // "uh oh": paw hangs in empty space, eyes widen, ears go sideways; overbalance a touch
         const oh = ramp(t, reach, reach + 120, 'out') * (1 - back) * wf
@@ -317,6 +323,48 @@ const defs = {
         p.rot('neck', 6 * oh, 4 * a.lensSide * look, 0).rot('head', 6 * oh, 12 * a.lensSide * look, 0)
         p.look = 1 - 0.4 * oh
       }
+    },
+  },
+
+  guard: {
+    dur: 60000,
+    group: 'arm',
+    exclusive: true,
+    blendMs: 110,
+    fn(p, t, a, d) {
+      // Concept 12: after a bap lands, Cash's near (left) paw comes up off the hood and stays up in front of his
+      // chest, pad toward Mango, while he glares over it with his mouth open. A bap into it is blocked. It must not
+      // read as the tell: the windup coils the paw up and BACK in silence with a squint; this paw is high and
+      // forward and he hisses. d.until (local ms): he lowers it to chew again. d.block (local ms): a bap hit it, so
+      // the paw gives and springs back. The cheap shot swings from it (the strike displaces this clip).
+      if (t < 0) return
+      const s: Side = 'L'
+      const G = acting.guard
+      const until = d.until as number | undefined
+      if (until !== undefined && t > until + G.lowerMs) return
+      const rise = ramp(t, 0, G.raiseMs, 'out')
+      const up = rise * (until === undefined ? 1 : 1 - ramp(t, until, until + G.lowerMs, 'inOut'))
+      if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const p0 = d.p0 as THREE.Vector3
+      const bob = Math.sin(t * 0.011)
+      const blk = d.block as number | undefined
+      const jolt = blk === undefined ? 0 : envelope(t - blk, 12, 30, 170)
+      // in front of the chest, a hand's width up, toward Mango; knocked back and down a little by a block
+      const guardPt = localPoint(a, `scapula_${s}`, 0.012, -0.02 + 0.004 * bob - 0.014 * jolt, 0.15 - 0.03 * jolt)
+      const pos = p0.clone().lerp(guardPt, rise)
+      p.target[s] = { pos, w: up }
+      p.plant.pawL = 1 - up
+      p.rot(`paw_${s}`, 30 * up)
+      // the shoulder comes up with it and the body leans back off the bap; the other paws take the weight
+      p.off(`scapula_${s}`, 0, 0.01 * up, 0.004 * up)
+      p.rot('chest', 0, 4 * up, 5 * up).off('chest', 0, 0.004 * up, -0.014 * up - 0.006 * jolt)
+      // the face: chin up, glaring down the paw at Mango, mouth open in a hiss, ears half back
+      p.rot('neck', -6 * up).rot('head', -5 * up + 6 * jolt, 0, -3 * jolt)
+      p.lids(0.18 * up).morph('brow_angry', 0.6 * up).morph('snarl', 0.65 * up).ears(0.55 * up, 0.35 * up)
+      p.jawOpen += 15 * up
+      p.whisker.fan += -8 * up
+      const lash = envelope(t, 60, 40, 240)
+      p.rot('tail_4', 0, 0, -16 * lash).rot('tail_5', 0, 0, -22 * lash)
     },
   },
 
@@ -414,6 +462,118 @@ const defs = {
       p.morph('snarl', 0.85 * into).lids(0.15 * into).ears(0.55 * into, 0.2 * into)
       // pop up out of the duck on the first slap
       if (d.n === 1) p.off('chest', 0, 0.03 * antic * settle * keep, 0)
+    },
+  },
+  bap: {
+    dur: 60000,
+    group: 'armR',
+    exclusive: true,
+    snap: true,
+    fn(p, t, a, d) {
+      // Concept 12. When the RELEASE TO BAP bar opens (local 0) Mango's near (right) paw cocks up off the hood and
+      // stays up, trembling, while the thumb holds. d.swing (local ms, the bap): a short draw, then the arc at Cash,
+      // contact slap.contactMs after the release. d.mode: 'hit' lands on his near cheek, 'blocked' meets his raised
+      // paw and bounces back, 'whiff' falls short through the air in front of his chin. d.drop (local ms): a let-go
+      // before the gold zone, or the tell, puts the paw back down.
+      if (t < 0) return
+      const s: Side = 'R'
+      const rival = a.rival
+      if (!rival) return
+      const B = acting.bap
+      const swing = d.swing as number | undefined
+      const drop = d.drop as number | undefined
+      if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const p0 = d.p0 as THREE.Vector3
+      if (swing === undefined) {
+        if (drop !== undefined && t > drop + B.dropMs) return
+        const lift = ramp(t, 0, B.cockMs, 'out')
+        const w = lift * (drop === undefined ? 1 : 1 - ramp(t, drop, drop + B.dropMs, 'inOut'))
+        // up beside the shoulder and a little forward, the pad turned toward Cash; held power trembles in it
+        const cocked = localPoint(a, `scapula_${s}`, -0.025, 0.0 + 0.0025 * Math.sin(t * 0.13), 0.08)
+        p.target[s] = { pos: p0.clone().lerp(cocked, lift), w }
+        p.plant.pawR = 1 - w
+        p.rot(`paw_${s}`, -40 * w)
+        p.off(`scapula_${s}`, 0, 0.008 * w, -0.012 * w)
+        p.rot('chest', 0, -7 * w, 0)
+        return
+      }
+      const tb = t - swing
+      const mode = (d.mode as string | undefined) ?? 'hit'
+      const C = S.contactMs
+      const A = Math.min(B.anticipationMs, C - 30)
+      const end = mode === 'hit' ? S.resumeMs : C + B.bounceMs + 520
+      if (tb > end) return
+      // the swing starts where the paw is at the release (cocked, or still coming up), latched
+      if (!d.c0) d.c0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const c0 = d.c0 as THREE.Vector3
+      let goal: THREE.Vector3
+      let ref: THREE.Vector3 | null = null
+      if (tb >= C && d.hit) goal = d.hit as THREE.Vector3
+      else {
+        if (mode === 'blocked') {
+          // his raised paw (the guard clip): the pad meets it just on Mango's side of it
+          const gp = rival.rig.worldPos('socket_paw_L', v())
+          goal = gp.clone().add(c0.clone().sub(gp).setY(0).normalize().multiplyScalar(0.022))
+        } else {
+          const cheek = rival.cheek(facingCheek(s), v())
+          const onCheek = cheek.clone().add(cheek.clone().sub(rival.headPos(v())).normalize().multiplyScalar(0.012))
+          if (mode === 'whiff') goal = onCheek.lerp(c0, 0.4).add(new THREE.Vector3(0, -0.04, 0))
+          else {
+            goal = onCheek
+            ref = cheek
+          }
+        }
+        if (tb >= C) d.hit = goal.clone()
+      }
+      const antic = ramp(tb, 0, A, 'out')
+      const strikeU = ramp(tb, A, C, 'in')
+      const draw = c0.clone().add(c0.clone().sub(goal).multiplyScalar(0.12)).add(new THREE.Vector3(0, 0.01, 0))
+      const ctrl = draw.clone().lerp(goal, 0.55).add(new THREE.Vector3(0, 0.04, 0))
+      let back: number
+      let pos: THREE.Vector3
+      if (tb < A) pos = c0.clone().lerp(draw, antic)
+      else if (tb < C) pos = bez(draw, ctrl, goal, strikeU)
+      else if (mode === 'blocked') {
+        // bounced off the paw: back toward Mango and up, then down to the hood
+        const rebound = goal.clone().add(c0.clone().sub(goal).multiplyScalar(0.5)).add(new THREE.Vector3(0, 0.025, 0))
+        pos = goal.clone().lerp(rebound, ramp(tb, C, C + B.bounceMs, 'out'))
+      } else if (mode === 'whiff') {
+        // nothing there: the paw carries on through and down
+        const through = goal.clone().add(goal.clone().sub(c0).multiplyScalar(0.35)).add(new THREE.Vector3(0, -0.03, 0))
+        pos = goal.clone().lerp(through, ramp(tb, C, C + 120, 'out'))
+      } else pos = goal
+      if (mode === 'hit') back = ramp(tb, C + S.holdMs, S.retractMs, 'inOut')
+      else if (mode === 'blocked') back = ramp(tb, C + B.bounceMs, C + B.bounceMs + 260, 'inOut')
+      else back = ramp(tb, C + 150, C + 420, 'inOut')
+      const settle = mode === 'hit' ? 1 - ramp(tb, S.retractMs, S.resumeMs, 'inOut') : 1 - back
+      const socket = `socket_cheek_${facingCheek(s)}`
+      const track = ref
+        ? tb >= C
+          ? { actor: rival, socket, ref, k: 0, latch: d }
+          : { actor: rival, socket, ref, k: tb < A ? 0 : strikeU }
+        : undefined
+      p.target[s] = { pos, w: 1 - back, track, stretch: mode === 'whiff' ? R.restMax : smear(tb, C) }
+      p.plant.pawR = back
+      p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
+      // the body drives it (the shoulders close the reach; a whiff is not fitted to the arm)
+      const into = Math.max(strikeU * (1 - back), 0) * settle
+      reachLunge(p, a, s, goal, into * (mode === 'whiff' ? 0.8 : 1), mode === 'hit' ? 0.015 : 0, true, mode === 'whiff' ? 0 : 1)
+      p.rot('spine', 0, 6 * into, 0)
+      p.morph('snarl', 0.85 * into).lids(0.15 * into).ears(0.55 * into, 0.2 * into)
+      if (mode === 'blocked') {
+        // "uh oh": eyes wide, brows up, the head knocked back as the paw rebounds
+        const oh = ramp(tb, C + 20, C + 120, 'out') * (1 - ramp(tb, C + 520, C + 600))
+        const knock = envelope(tb - C, 15, 40, 220)
+        p.lids(-0.45 * oh).morph('brow_up', 0.85 * oh).morph('brow_angry', -0.5 * oh).ears(-0.1 * oh, 0.5 * oh)
+        p.rot('head', -7 * knock, 0, 0).off('chest', 0, 0, -0.01 * knock)
+      } else if (mode === 'whiff') {
+        // overbalanced after the empty swing, embarrassed
+        const over = envelope(tb - C, 40, 120, 300)
+        const oops = ramp(tb, C + 60, C + 220) * (1 - ramp(tb, C + 480, C + 600))
+        p.off('chest', 0, -0.01 * over, 0.012 * over)
+        p.lids(0.3 * oops).morph('brow_up', 0.65 * oops).ears(0.35 * oops, 0.55 * oops)
+        p.jawOpen += 6 * oops
+      }
     },
   },
   hitReact: {
