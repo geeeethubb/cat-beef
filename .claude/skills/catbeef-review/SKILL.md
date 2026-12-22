@@ -10,7 +10,7 @@ Use this before judging any visual, acting or camera change. A build pass is not
 ## Review pack (whole round, deterministic)
 `node tools/review-pack.mjs --label <name> [--seed 7] [--no-video] [--no-quarter] [--no-perf]`
 writes `captures/review/<name>/` (git-ignored):
-- `beats/NN_<beat>.png` and `beats_sheet.png`: 16 stills at event-derived times (intro, chew, growl, charged, tell, struck, dodge, counter1, counter2, finisher windup/hit, launch, boxes, victory, sleeper, result).
+- `beats/NN_<beat>.png` and `beats_sheet.png`: 17 stills at event-derived times (intro, chew, growl, charged, tell, struck, dodge, counter1, counter2, finisher windup/hit, koHit, launch, boxes, victory, sleeper, result). Each still waits 450 ms of wall-clock time after the seek, because HUD cross-fades run on CSS/WAAPI time, not the sim clock; a still taken right after a seek shows two callouts mid-fade.
 - `compare/<art>.png` and `compare_sheet.png`: concept art (left) against the matching game beat (right) for art 01, 03, 04, 05, 06, 07.
 - `round.mp4` (1x, 30 fps), `counters_quarter.mp4` (0.25x), `perf.json` (real-time frame times, draw calls, triangles).
 Always open the PNGs with Read and look. Compare against `art/*.png`, not against memory.

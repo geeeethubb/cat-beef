@@ -6,7 +6,7 @@
 //
 // Writes captures/review/<label>/ (gitignored):
 //   events.json            round event log (deterministic: seeded bot plan, fixed 60 Hz sim steps)
-//   beats/NN_<beat>.png    phone-size stills of every major action, with the real HUD
+//   beats/NN_<beat>.png    phone-size stills of every major action, with the real HUD (settled: 450 ms wall-clock per still)
 //   beats_sheet.png        all beats tiled
 //   compare/<art>.png      concept frame | game frame, same size, side by side
 //   compare_sheet.png      all comparisons tiled
@@ -103,6 +103,7 @@ const beatDefs = [
   ['counter2', () => (first('counterTap', (e) => e.n === 2)?.t ?? 6530) + 125],
   ['finisherWindup', () => (first('finisherRelease')?.t ?? 7240) - 120],
   ['finisherHit', () => (first('finisherRelease')?.t ?? 7240) + 100],
+  ['koHit', () => endT + 210],
   ['launch', () => endT + 420],
   ['boxes', () => endT + 1700],
   ['victory', () => endT + 2600],
@@ -116,12 +117,14 @@ beatDefs.sort((a, b) => a[1] - b[1])
   for (const [name, t] of beatDefs) {
     await page.evaluate((ms) => window.__catbeef.seek(ms), t)
     await raf(page)
+    // HUD cross-fades are CSS/WAAPI on wall-clock time: let them finish so a still shows the settled HUD for t
+    await page.waitForTimeout(450)
     await page.screenshot({ path: join(out, 'beats', `${String(i).padStart(2, '0')}_${name}.png`) })
     i++
   }
   await ctx.close()
 }
-tile(join(out, 'beats'), join(out, 'beats_sheet.png'), 8, 2, `scale=${W}:-2`)
+tile(join(out, 'beats'), join(out, 'beats_sheet.png'), 9, 2, `scale=${W}:-2`)
 
 // ── concept vs game ──────────────────────────────────────────────────────
 const pairs = [
@@ -129,7 +132,7 @@ const pairs = [
   ['03-hold-to-growl', 'growl'],
   ['04-perfect-dodge', 'dodge'],
   ['05-double-counter', 'counter2'],
-  ['06-beef-settled', 'boxes'],
+  ['06-beef-settled', 'koHit'],
   ['07-hood-stolen', 'sleeper'],
 ]
 const beatFile = (name) => {

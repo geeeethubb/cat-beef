@@ -332,6 +332,7 @@ export class Director {
       case 'finisherOpen':
         this.act(cash, 'flinch', e.t + 60)
         this.cam.setPush(0.6)
+        this.cue('ringOpen', e.t + 30)
         break
       case 'finisherPress':
         this.act(mango, 'finisherWindup', e.t)
@@ -430,7 +431,15 @@ export class Director {
 
   private spectatorsOoh(chance: number): void {
     const t0 = this.simOf(this.lastShow)
-    for (const s of this.cast.spectators) if (this.rng.next() < chance) this.act(s, 'ooh', t0 + this.rng.range(0, 140))
+    let first = Infinity
+    for (const s of this.cast.spectators) {
+      if (this.rng.next() >= chance) continue
+      const t = t0 + this.rng.range(0, 140)
+      this.act(s, 'ooh', t)
+      first = Math.min(first, t)
+    }
+    // the crowd's voice starts with the first mouth that opens (cue cooldown keeps repeats from stacking)
+    if (first < Infinity) this.cue('spectatorOoh', first + 40)
   }
 
   private cancelBeats(t: number): void {

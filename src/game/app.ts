@@ -102,8 +102,15 @@ export async function startApp(): Promise<void> {
   let round!: Round
   let bot: Bot | null = null
   let fresh: GameEvent[] = []
-  let recorded: Input[] = []
-  let lastRound: { seed: number; introMs: number; forceSleeper: boolean; inputs: Input[]; startT: number; endT: number } | null = null
+  /**
+   * Delivery log for instant replay: every input with the round time it was fed at (the last advanceTo).
+   * Replaying advances to exactly that time before feeding it, so inputs that arrived after a transition
+   * they were stamped before resolve exactly as they did live (sim/simulate.ts replay()).
+   */
+  type Fed = { at: number; input: Input }
+  let recorded: Fed[] = []
+  let roundAt = 0
+  let lastRound: { seed: number; introMs: number; forceSleeper: boolean; log: Fed[]; startT: number; endT: number } | null = null
   let endT = NaN
   let outcome: Outcome | null = null
   let sleeperResult = false
@@ -125,6 +132,7 @@ export async function startApp(): Promise<void> {
     sleeperResult = false
     audio.stopAll(t)
     round.start(t)
+    roundAt = t
     pump()
   }
 
@@ -143,7 +151,7 @@ export async function startApp(): Promise<void> {
     const seed = Number(q.get('seed') ?? (Date.now() & 0xffffff))
     lastRound = null
     begin(seed, R.introMs, t, plan && PLANS[plan] ? new Bot(PLANS[plan]!) : null, !sessionWon)
-    lastRound = { seed, introMs: R.introMs, forceSleeper: !sessionWon, inputs: recorded, startT: t, endT: NaN }
+    lastRound = { seed, introMs: R.introMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
   }
 
   function rematch(t: number): void {
@@ -152,7 +160,7 @@ export async function startApp(): Promise<void> {
     const seed = (round.seed * 1103515245 + 12345) & 0x7fffffff
     const plan = q.get('plan')
     begin(seed, R.rematchIntroMs, t, plan && PLANS[plan] ? new Bot(PLANS[plan]!) : null, !sessionWon)
-    lastRound = { seed, introMs: R.rematchIntroMs, forceSleeper: !sessionWon, inputs: recorded, startT: t, endT: NaN }
+    lastRound = { seed, introMs: R.rematchIntroMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
     mode = 'fight'
   }
 
@@ -167,24 +175,32 @@ export async function startApp(): Promise<void> {
     const startShow = Math.max(lr.startT, lr.endT - 2600)
     audio.stopAll(clock())
     round.start(lr.startT)
-    const inputs = [...lr.inputs].sort((a, b) => a.t - b.t)
-    let ii = 0
+    replayLog = lr.log
+    replayK = 0
     // fast-forward silently up to startShow
     const silentAudio = director.audio
     director.audio = null
     for (let t = lr.startT; t < startShow; t += 1000 / 60) {
-      while (ii < inputs.length && inputs[ii]!.t <= t) round.input(inputs[ii++]!)
+      replayFeedTo(t)
       round.advanceTo(t)
       for (const e of round.drain()) director.handle(e)
       director.update(t, aspect())
     }
     director.audio = silentAudio
-    replayInputs = inputs.slice(ii)
     replayBase = clock()
     replayOffset = startShow
     cam.cut('overShoulder', director.show(startShow))
   }
-  let replayInputs: Input[] = []
+  let replayLog: Fed[] = []
+  let replayK = 0
+  /** Feed every logged input fed live at or before round time `t`, each at its own round time. */
+  function replayFeedTo(t: number): void {
+    while (replayK < replayLog.length && replayLog[replayK]!.at <= t) {
+      const f = replayLog[replayK++]!
+      round.advanceTo(f.at)
+      round.input(f.input)
+    }
+  }
   const replayTime = (): number => replayOffset + (clock() - replayBase) * REPLAY_SPEED
 
   const eventLog: Array<GameEvent & { mode: Mode }> = []
@@ -215,7 +231,7 @@ export async function startApp(): Promise<void> {
     if (mode !== 'fight' || paused()) return
     for (const i of inputs) {
       round.input(i)
-      recorded.push(i)
+      recorded.push({ at: roundAt, input: i })
     }
     pump()
   }
@@ -328,7 +344,7 @@ export async function startApp(): Promise<void> {
   function step(now: number): void {
     if (mode === 'replay') {
       const rt = replayTime()
-      while (replayInputs.length && replayInputs[0]!.t <= rt) round.input(replayInputs.shift()!)
+      replayFeedTo(rt)
       round.advanceTo(rt)
       pump()
       audio.syncClock(rt)
@@ -345,6 +361,7 @@ export async function startApp(): Promise<void> {
     if (bot) feed2(bot.step(round.state, fresh, now))
     fresh = []
     round.advanceTo(now)
+    roundAt = Math.max(roundAt, now)
     pump()
     audio.syncClock(now)
     director.update(now, aspect())
@@ -354,7 +371,7 @@ export async function startApp(): Promise<void> {
   function feed2(inputs: Input[]): void {
     for (const i of inputs) {
       round.input(i)
-      recorded.push(i)
+      recorded.push({ at: roundAt, input: i })
     }
   }
 
@@ -398,7 +415,7 @@ export async function startApp(): Promise<void> {
   if (capture) {
     mode = 'fight'
     begin(Number(q.get('seed') ?? 7), R.introMs, 0, new Bot(PLANS[q.get('plan') ?? 'clean'] ?? CLEAN_KO), q.get('sleeper') === '1')
-    lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: false, inputs: recorded, startT: 0, endT: NaN }
+    lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: false, log: recorded, startT: 0, endT: NaN }
   }
   requestAnimationFrame(frame)
 
