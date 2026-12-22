@@ -145,6 +145,7 @@ export async function startApp(): Promise<void> {
   function startAttract(t: number): void {
     mode = 'title'
     director.replay = false
+    director.attract = true
     begin(attractSeed++, R.introMs, t, new Bot(ATTRACT))
   }
 
@@ -153,6 +154,7 @@ export async function startApp(): Promise<void> {
     audio.startAmbience()
     mode = 'fight'
     director.replay = false
+    director.attract = false
     const plan = q.get('plan')
     const seed = Number(q.get('seed') ?? (Date.now() & 0xffffff))
     lastRound = null
@@ -162,6 +164,7 @@ export async function startApp(): Promise<void> {
 
   function rematch(t: number): void {
     if (mode === 'replay') return
+    director.attract = false
     audio.play('rematchWhoosh', t)
     const seed = (round.seed * 1103515245 + 12345) & 0x7fffffff
     const plan = q.get('plan')
@@ -174,6 +177,7 @@ export async function startApp(): Promise<void> {
     if (!lastRound || Number.isNaN(lastRound.endT)) return
     mode = 'replay'
     director.replay = true
+    director.attract = false
     const lr = lastRound
     // re-simulate the same seed and inputs; start the show about 2.6 s before the end
     round = new Round({ seed: lr.seed, introMs: lr.introMs, forceSleeper: lr.forceSleeper })
@@ -420,6 +424,7 @@ export async function startApp(): Promise<void> {
   startAttract(clock())
   if (capture) {
     mode = 'fight'
+    director.attract = false
     begin(Number(q.get('seed') ?? 7), R.introMs, 0, new Bot(PLANS[q.get('plan') ?? 'clean'] ?? CLEAN_KO), q.get('sleeper') === '1')
     lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: false, log: recorded, startT: 0, endT: NaN }
   }

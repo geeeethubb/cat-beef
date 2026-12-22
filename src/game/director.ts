@@ -53,6 +53,8 @@ export const SHOW = {
   counterCamMs: 170,
   counterCamHoldMs: 420,
   counterCamBackMs: 560,
+  /** Attract demo: how long the establishing shot holds before the push in to the title lens. */
+  titleHoldMs: 560,
 } as const
 
 const STRIKE_REACH = 110
@@ -85,6 +87,13 @@ export class Director {
   set: SetHandles | null
   reducedMotion: boolean
   replay: boolean
+  /**
+   * Attract demo behind the title (art 02): each loop opens on the establishing shot (the deli, its awning
+   * and the spectators), then rests on the title lens (both cats whole above the title, which sits over the
+   * grille, the street and the El behind) instead of the combat lens. No counter pull-back: the title lens
+   * already frames the punch.
+   */
+  attract = false
 
   // show clock: equals sim time until a KO slow-mo stretches it
   private slowFrom = Infinity
@@ -134,6 +143,11 @@ export class Director {
     this.reducedMotion = opts.reducedMotion ?? false
     this.replay = opts.replay ?? false
     this.collectBoxes()
+  }
+
+  /** The shot the camera rests on between beats. */
+  private get home(): 'combat' | 'title' {
+    return this.attract ? 'title' : 'combat'
   }
 
   // ── clock ──────────────────────────────────────────────────────────────
@@ -310,7 +324,7 @@ export class Director {
         // up on the hind legs for the exchange (art 05), down again after the last slap's hold
         this.rearUntil(e.t, e.t + SLAP_CONTACT + 300)
         // the punch needs room: pull back to the art 05 framing (deli left, El right, both cats whole)
-        if (e.n === 1 && !this.replay) {
+        if (e.n === 1 && !this.replay && !this.attract) {
           this.cam.move('counter', this.show(e.t), SHOW.counterCamMs, 'out')
           this.counterCam = true
         }
@@ -395,7 +409,7 @@ export class Director {
         this.at(settle + SHOW.counterCamHoldMs, () => {
           if (!this.counterCam || this.koPending || this.outcome) return
           this.counterCam = false
-          this.cam.move('combat', this.show(settle + SHOW.counterCamHoldMs), SHOW.counterCamBackMs, 'inOut')
+          this.cam.move(this.home, this.show(settle + SHOW.counterCamHoldMs), SHOW.counterCamBackMs, 'inOut')
         })
         break
       }
@@ -739,11 +753,13 @@ export class Director {
       this.train.start = Infinity
     }
     this.trainAt = t + introMs + 5200 + this.rng.range(0, 2600)
-    // camera: wide establishing → low combat angle (art 02 → 04); rematches are a quick whoosh back
+    // camera: wide establishing → low combat angle (art 02 → 04), or the title lens behind the title;
+    // rematches are a quick whoosh back
     if (introMs >= 1000 && !this.reducedMotion) {
       this.cam.cut(this.replay ? 'overShoulder' : 'intro', t)
-      this.cam.move('combat', t + 120, introMs - 160, 'inOut')
-    } else this.cam.move('combat', t, Math.min(introMs, 420), 'out')
+      const hold = this.attract && !this.replay ? SHOW.titleHoldMs : 120
+      this.cam.move(this.home, t + hold, introMs - hold - 40, 'inOut')
+    } else this.cam.move(this.home, t, Math.min(introMs, 420), 'out')
     // intro acting: Mango sizes Cash up, Cash answers
     this.act(mango, 'taunt', t + introMs * 0.45)
     this.act(cash, 'answerTilt', t + introMs * 0.45 + acting.rivalOffsetMs)
