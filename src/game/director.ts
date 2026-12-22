@@ -49,6 +49,7 @@ export const SHOW = {
   koSlowMoMs: 260,
   sleeperDelayMs: 2300,
   victoryDelayMs: 420,
+  koBoxesCutMs: 280,
 } as const
 
 const STRIKE_REACH = 110
@@ -513,18 +514,26 @@ export class Director {
     cash.stance = 'free'
     this.act(cash, 'launch', t, { from, to, dur, peak: 0.55 })
     this.cue('cashReact', t + 60, { variant: 'mrrow' })
-    if (!this.reducedMotion) this.cam.move(this.replay ? 'overShoulder' : 'koFront', this.show(t) + 40, 380, 'out')
-    else this.cam.cut('koFront', this.show(t))
+    // art 06: hard cut on the impact to Mango's follow-through big on the left with Cash leaving the hood,
+    // (a portrait frame cannot hold the follow-through and the box pile at once, and the car blocks a pan)
+    if (this.replay) this.cam.move('overShoulder', this.show(t) + 40, 380, 'out')
+    else {
+      this.cam.cutAt('koFront', this.show(t) + 20)
+      // cut on the action to a low lens behind the boxes: Cash flies at it, Mango and the deli door behind
+      this.cam.cutAt('koBoxes', this.show(t) + SHOW.koBoxesCutMs)
+    }
     // the arc runs in show time (slow-mo at the start); convert its end back to sim time
     const land = this.simOf(this.show(t) + dur)
     this.at(land, () => {
       this.act(cash, 'inBoxes', land, { at: to.clone().add(new THREE.Vector3(0, -0.12, 0)) })
       this.cue('boxCrash', land)
+      this.cam.kick(0.5, -1, 1)
       this.knockBoxes()
       this.spectatorsOoh(1)
       for (const s of this.cast.spectators) s.lookAt = boxes.clone().setY(0.5)
     })
     this.at(land + SHOW.victoryDelayMs, () => {
+      if (!this.replay) this.cam.cut('victory', this.show(land + SHOW.victoryDelayMs))
       this.act(mango, 'victory', land + SHOW.victoryDelayMs)
       this.cue('winSting', land + SHOW.victoryDelayMs)
       this.showResult(land + SHOW.victoryDelayMs)

@@ -23,6 +23,8 @@ export class CameraRig {
   reducedMotion = false
   private cur: Shot
   private blend: Blend | null = null
+  /** Hard cuts scheduled at a future presentation time, earliest first. */
+  private pending: { t: number; shot: Shot }[] = []
   private readonly kx = new Spring(7.5, 0.42)
   private readonly ky = new Spring(7.5, 0.42)
   private readonly push = new Spring(3.2, 0.9)
@@ -40,15 +42,24 @@ export class CameraRig {
     return this.cur
   }
 
+  /** Hard cut now. Cancels any blend and any scheduled cut. */
   cut(name: ShotName | Shot, t: number): void {
     this.cur = typeof name === 'string' ? shot(name) : name
     this.blend = null
+    this.pending.length = 0
     this.lastT = t
+  }
+
+  /** Hard cut when presentation time reaches `t` (cut on the action without a sim-time timer). */
+  cutAt(name: ShotName | Shot, t: number): void {
+    this.pending.push({ t, shot: typeof name === 'string' ? shot(name) : name })
+    this.pending.sort((a, b) => a.t - b.t)
   }
 
   /** Move from the current framing to `name` over `ms`. */
   move(name: ShotName | Shot, t: number, ms: number, e: Ease = 'inOut'): void {
     const to = typeof name === 'string' ? shot(name) : name
+    this.pending.length = 0
     if (this.reducedMotion || ms <= 0) {
       this.cut(to, t)
       return
@@ -95,6 +106,11 @@ export class CameraRig {
   update(t: number, aspect: number): void {
     const dt = Math.max(0, Math.min(100, t - this.lastT))
     this.lastT = t
+    for (let next = this.pending[0]; next && next.t <= t; next = this.pending[0]) {
+      this.pending.shift()
+      this.cur = next.shot
+      this.blend = null
+    }
     const s = this.sample(t)
     if (!this.blend) this.cur = s
     const cam = this.camera
