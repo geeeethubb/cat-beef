@@ -89,15 +89,30 @@ export const beginner = {
   ] as readonly (readonly BeginnerAttack[])[],
   /** Double swat: Cash's two shoulder pulses, this long before the chew ends (both inside the chew). */
   pulseLeadMs: [700, 350] as readonly [number, number],
+  /**
+   * A DUCK on the double's pulse beat (from its first pulse to the warning) is forgiven (R3C2-02): the pulse looks
+   * like the paw going back, so Mango pancakes and is up again this soon (ms), with no shield, no pounce and no
+   * wobble, and the "wait" hint asks for the swoosh. The warning that follows is ducked as usual.
+   */
+  pulseDuckMs: 250,
   /** Double swat: the second warning starts this long after the first swipe went (ducked or landed). */
   doubleGapMs: 450,
   /** Guard: after the shield drops he chews again this long (seeded, its own stream) before the warning. */
   rechewMs: [500, 900] as readonly [number, number],
-  /** Beats before the next chew: after a swat lands, after a double or big slap, after a reply ran out. */
-  recoverStruckMs: 800,
-  recoverCounterMs: 900,
-  recoverBigMs: 1200,
-  recoverMissMs: 600,
+  /**
+   * He pounces on a flinch (R3C2-01): after an early duck in a chew that ends in a swipe, the warning starts at the
+   * latest this long after the duck (seeded per flinch, its own stream). Shorter than the early duck's wobble
+   * (beginnerRules.early), so the warning finds Mango still down and leaves its tail for a second, proper duck.
+   */
+  pounceMs: [100, 150] as readonly [number, number],
+  /**
+   * Beats before the next chew (ms, seeded per exchange on its own stream, R3C2-01): after a swat lands, after a
+   * double or big slap, after a reply ran out. Ranges, so a thumb on a fixed period does not stay in step.
+   */
+  recoverStruckMs: [650, 950] as readonly [number, number],
+  recoverCounterMs: [650, 1150] as readonly [number, number],
+  recoverBigMs: [950, 1450] as readonly [number, number],
+  recoverMissMs: [450, 750] as readonly [number, number],
   /** Presses this soon after the round ends are ignored (ms). */
   resultLockMs: 700,
   sleeperChance: 0.34,

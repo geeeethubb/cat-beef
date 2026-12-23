@@ -49,7 +49,7 @@ export type Controls = 'beginner' | 'classic'
 export type LessonStep = 'bap' | 'duck' | 'reply' | 'done'
 
 /** The one short line the HUD shows for a point Mango lost (or a bap into the shield). Ids here, prose in the HUD. */
-export type HintId = 'duck-back' | 'too-early' | 'not-now' | 'twice' | 'shield'
+export type HintId = 'duck-back' | 'too-early' | 'not-now' | 'twice' | 'shield' | 'wait'
 
 /** Where a whiffed bap went: into Cash's warning, between a double's swipes, at nobody, or short (off balance). */
 export type WhiffAt = 'warning' | 'gap' | 'air' | 'short'
@@ -162,7 +162,7 @@ export type GameEvent =
   /** A BAP that hit nothing: the paw swats short and holds holdMs; Mango is off balance until untilT. */
   | { type: 'whiff'; t: number; ex: number; at: WhiffAt; untilT: number; holdMs: number }
   /** A DUCK before the warning: Mango pancakes and rises; off balance (no duck) until untilT. */
-  | { type: 'earlyDuck'; t: number; ex: number; untilT: number }
+  | { type: 'earlyDuck'; t: number; ex: number; untilT: number; pulse?: boolean }
   /** A DUCK while off balance: not accepted, the wobble grows (until untilT). */
   | { type: 'wobble'; t: number; ex: number; untilT: number }
   /** A double swat's announcement: Cash's shoulder pulses (n 1 then 2, inside the chew, before the first warning). */

@@ -175,7 +175,8 @@ Each exchange (ex counts from 0):
 * In the chew, at the press:
   * `quickSlap { ex, nerve }` + `shield { cause: 'slap', ms }` (the rest of the chew), once per exchange.
   * A BAP into a raised shield: `clack { untilT }` (+350 ms), and `hint { id: 'shield' }` on the first clack of the exchange.
-  * An early DUCK: `earlyDuck { untilT }` (+1000 ms, longer than the warning: R3-01), then `shield { cause: 'flinch', ms }` if no shield was up.
+  * An early DUCK: `earlyDuck { untilT }` (+1000 ms, longer than the warning: R3-01), then `shield { cause: 'flinch', ms }` if no shield was up. In a swat's chew, a guard's first chew or behind the guard's shield he pounces (R3C2-01): the chew (or the shield) ends 100-150 ms after the duck, so `tellStart` follows that soon (a guard's first chew skips its `shield { cause: 'guard' }` and `chewResume`; behind the shield, `shieldDown` + `tellStart` with no `chewResume`). The chew's planned `durationMs` is then not reached; the warning's own `tellStart` is what cuts the chew.
+  * A DUCK on a double's pulse beat (after its first `pulse`, before its first `tellStart`) or in the gap between its swipes is forgiven (R3C2-02): `earlyDuck { untilT, pulse: true }` (+250 ms, no pounce). On the pulse beat `shield { cause: 'flinch', ms }` follows if no shield was up, and the first one of the exchange shows `hint { id: 'wait' }`. Presentation: a quick pancake and up, no dizzy wobble.
   * A DUCK while off balance: `wobble { untilT }`.
   * A BAP while off balance: `whiff { at: 'short', untilT, holdMs: 130 }`.
   * Any press while off balance sets untilT to at least t + 1000.
@@ -184,9 +185,9 @@ Each exchange (ex counts from 0):
 * The warning: `shieldDown` (if a shield is up), then `tellStart { ex, windowMs: 850, swipe, double }`.
   * A BAP in it: `whiff { at: 'warning', untilT: t + 300, holdMs: 130 }`.
   * A DUCK at d in [tellStart.t, tellStart.t + 850): `dodge { dodgeMs: d - tellStart.t, swipe, reply }` + `swat { swipe, ducked: true }`. With reply false (a double's first swipe), a gap runs until d + 450 ms. A BAP in the gap is `whiff { at: 'gap' }`, and a DUCK in it is an early duck. The gap ends in `tellStart { swipe: 2 }`. With reply true: `reply { ms, big }`, where ms is 950, or 1250 after a double. big is true after two perfect ducks in a row: a landed swat resets the count and the big slap uses it up.
-  * No duck: at tellStart.t + 850, `swat { swipe, ducked: false }` + `struck { late: false, nerve, swipe }` (Mango -2) + `hint { id }`. The id is 'duck-back', or 'twice' on swipe 2, or the reason: 'too-early' (still wobbling from an early duck), 'not-now' (a press in the warning), 'shield' (bounced off the shield). After a double's first swipe the gap and swipe 2 still follow.
+  * No duck: at tellStart.t + 850, `swat { swipe, ducked: false }` + `struck { late: false, nerve, swipe }` (Mango -2) + `hint { id }`. The id is 'duck-back', or 'twice' on swipe 2, or the reason: 'too-early' (still wobbling from an early duck), 'wait' (still down from a pulse duck), 'not-now' (a press in the warning), 'shield' (bounced off the shield). After a double's first swipe the gap and swipe 2 still follow.
 * The reply is [reply.t, reply.t + ms], close included. One BAP gives `doubleSlap { hitGapMs: 150, nerve }` (Cash -2) or `bigSlap { nerve }` (Cash -3). A DUCK gives `replyMiss { by: 'duck' }` at the press. Neither by the close gives `replyMiss { by: 'time' }` at the close.
-* The exchange ends: `exchangeOver { ex, attack, dealt, taken, nerve }`. The next `chewStart` follows the recovery: 800 ms after a swat lands, 900 ms after a double slap, 1200 ms after a big slap, 600 ms after a missed reply.
+* The exchange ends: `exchangeOver { ex, attack, dealt, taken, nerve }`. The next `chewStart` follows the recovery, a beat drawn per exchange from its own stream (R3C2-01): 650-950 ms after a swat lands, 650-1150 ms after a double slap, 950-1450 ms after a big slap, 450-750 ms after a missed reply.
 * A BAP with no target (the intro, the recovery) is `whiff { at: 'air' }`. A DUCK there is an early duck.
 
 Round end:

@@ -177,11 +177,50 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
 })
 
 describe('early duck and mashing', () => {
-  test('an early duck more than 150 ms before the warning leaves its tail for a proper duck', () => {
+  test('R3C2-01: an early duck in a swat\'s chew makes him pounce: the warning finds Mango still down, the swat lands (too early)', () => {
     const { h, c } = firstChew()
-    h.duck(c + 1000) // 400 ms before the warning: off balance until 2000, the warning runs to 2250
+    h.duck(c + 1000) // 400 ms before the planned warning: off balance until 2000
+    const w = h.until('tellStart')
+    assert.ok(w.t >= c + 1000 + T.pounceMs[0] && w.t <= c + 1000 + T.pounceMs[1], `the warning at ${w.t - c}`)
+    assert.equal(w.windowMs, RULES.warning, 'the warning itself never changes')
     h.duck(c + 2050)
-    assert.equal(h.all('dodge').length, 1)
+    assert.equal(h.all('dodge').length, 0)
+    assert.equal(h.last('struck')?.t, w.t + RULES.warning)
+    assert.equal(h.last('hint')?.id, 'too-early')
+    assert.deepEqual(auditBeginner(h.events), [])
+  })
+  test('R3C2-01: a flinch in a guard\'s first chew skips the shield (he swipes), and one behind the shield drops it into the warning', () => {
+    {
+      const h = new BeginnerHarness({ seed: 7, attacks: ['guard'] })
+      const c = h.until('chewStart')
+      h.duck(c.t + 500)
+      const w = h.until('tellStart')
+      assert.ok(w.t <= c.t + 500 + T.pounceMs[1])
+      assert.equal(h.events.filter((e) => e.type === 'shield' && e.cause === 'guard').length, 0)
+      assert.equal(h.all('chewResume').length, 0)
+      assert.equal(h.until('struck').t, w.t + RULES.warning)
+    }
+    {
+      const h = new BeginnerHarness({ seed: 7, attacks: ['guard'] })
+      const s = h.until('shield', (e) => e.cause === 'guard')
+      h.duck(s.t + 200)
+      const w = h.until('tellStart')
+      assert.ok(w.t >= s.t + 200 + T.pounceMs[0] && w.t <= s.t + 200 + T.pounceMs[1])
+      assert.equal(h.all('chewResume').length, 0, 'no re-chew')
+      assert.equal(h.last('shieldDown')?.t, w.t)
+      assert.deepEqual(auditBeginner(h.events), [])
+    }
+  })
+  test('a double\'s chew is never cut: an early duck before its pulses keeps the warning\'s tail for a proper duck', () => {
+    const h = new BeginnerHarness({ seed: 7, attacks: ['double'] })
+    const c = h.until('chewStart')
+    const end = c.t + c.durationMs
+    h.duck(end - T.pulseLeadMs[0] - 300) // before the first pulse
+    const w = h.until('tellStart')
+    assert.equal(w.t, end)
+    assert.equal(h.all('pulse').length, 2)
+    h.duck(Math.max(w.t, end - T.pulseLeadMs[0] - 300 + RULES.early) + 10)
+    assert.equal(h.last('dodge')?.swipe, 1)
   })
   test('an early duck just before the warning outlasts it (R3-01): the swat lands, too early', () => {
     const { h, c } = firstChew()
@@ -195,7 +234,7 @@ describe('early duck and mashing', () => {
   })
   test('an early duck in the chew raises his shield: no quick slap after it', () => {
     const { h, c } = firstChew()
-    h.duck(c + 100).bap(c + 900)
+    h.duck(c + 100).bap(c + 100 + T.pounceMs[0] - 10)
     assert.equal(h.all('quickSlap').length, 0)
     assert.equal(h.all('clack').length, 1)
   })
@@ -203,9 +242,10 @@ describe('early duck and mashing', () => {
     const { h, c } = firstChew()
     for (let t = c + 200; t < c + 2300; t += 150) h.duck(t)
     h.advanceTo(c + 2300)
+    const w = h.all('tellStart')[0]!
     assert.equal(h.all('dodge').length, 0)
-    assert.equal(h.last('struck')?.t, c + 2250)
-    assert.equal(h.last('hint')?.id, 'too-early')
+    assert.equal(h.all('struck')[0]?.t, w.t + RULES.warning)
+    assert.equal(h.all('hint')[0]?.id, 'too-early')
   })
   test('mashing BAP: one quick slap, then clacks and whiffs, and no duck gets through', () => {
     const { h, c } = firstChew()
@@ -225,6 +265,48 @@ describe("Cash's choices", () => {
     const r3 = beginnerAttacks(7, 2, 13)
     assert.equal(r3[0], 'swat')
     assert.equal(r3.slice(1).filter((a) => a === 'double').length, 6, 'two doubles in each bag of four')
+  })
+  test('R3C2-02: a DUCK on the double\'s pulse beat is forgiven: up again in 250 ms, the "wait" hint, his shield up, both warnings still duckable', () => {
+    for (const n of [1, 2] as const) {
+      const h = new BeginnerHarness({ seed: 7, attacks: ['double'] })
+      const c = h.until('chewStart')
+      const end = c.t + c.durationMs
+      const p = h.until('pulse', (e) => e.n === n)
+      h.duck(p.t + 300)
+      const e = h.last('earlyDuck')!
+      assert.deepEqual([e.pulse, e.untilT], [true, p.t + 300 + T.pulseDuckMs], `pulse ${n}`)
+      assert.equal(h.last('hint')?.id, 'wait')
+      assert.equal(h.last('shield')?.cause, 'flinch', 'no free quick slap after the duck')
+      const w1 = h.until('tellStart')
+      assert.equal(w1.t, end, 'no pounce: the double keeps its beat')
+      h.duck(w1.t + 300)
+      assert.equal(h.last('dodge')?.swipe, 1, `pulse ${n}: the first swipe ducked`)
+      const w2 = h.until('tellStart')
+      h.duck(w2.t + 300)
+      assert.deepEqual([h.last('dodge')?.swipe, h.last('dodge')?.reply], [2, true])
+      assert.equal(h.all('struck').length, 0)
+      assert.equal(h.all('hint').filter((x) => x.id === 'wait').length, 1, 'one wait hint per exchange')
+      assert.deepEqual(auditBeginner(h.events), [])
+    }
+  })
+  test('R3C2-02: a second DUCK in the gap between the swipes is forgiven the same way (no hint: "One more!" says it)', () => {
+    const h = new BeginnerHarness({ seed: 7, attacks: ['double'] })
+    const w1 = h.until('tellStart')
+    h.duck(w1.t + 300)
+    h.duck(w1.t + 300 + T.pulseDuckMs + 50) // in the 450 ms gap
+    assert.deepEqual([h.last('earlyDuck')?.pulse, h.all('hint').length], [true, 0])
+    const w2 = h.until('tellStart')
+    h.duck(w2.t + 300)
+    assert.deepEqual([h.last('dodge')?.swipe, h.all('struck').length], [2, 0])
+  })
+  test('R3C2-02: still down from a pulse duck when the swat lands: the hint is "wait", not "too-early"', () => {
+    const h = new BeginnerHarness({ seed: 7, attacks: ['double'] })
+    const p = h.until('pulse', (e) => e.n === 2)
+    h.duck(p.t + 300)
+    h.duck(p.t + 300 + T.pulseDuckMs - 50) // a second press inside the short wobble: a wobble, as usual
+    const s = h.until('struck')
+    assert.equal(s.swipe, 1)
+    assert.equal(h.last('hint')?.id, 'wait')
   })
   test('guard: the shield for 1100 ms, a BAP into it clacks, then he chews again and swats', () => {
     const h = new BeginnerHarness({ seed: 7, attacks: ['guard'] })
@@ -305,16 +387,38 @@ describe("Cash's choices", () => {
 
 describe('between exchanges', () => {
   /** Exchange 0 played clean (quick slap, duck, counter): the recovery runs from the counter to the next chew. */
-  function recovering(): { h: BeginnerHarness; from: number; to: number } {
+  function played(): { h: BeginnerHarness; from: number } {
     const h = new BeginnerHarness({ seed: 7, attacks: ['swat'] })
     const c = h.until('chewStart')
     h.bap(c.t + 300)
     const w = h.until('tellStart')
     h.duck(w.t + 300)
     h.bap(h.last('reply')!.t + 200)
-    const from = h.last('exchangeOver')!.t
-    return { h, from, to: from + T.recoverCounterMs }
+    return { h, from: h.last('exchangeOver')!.t }
   }
+  /** The same, and where the recovery ends: its beat is seeded on its own stream, so a quiet twin finds it. */
+  function recovering(): { h: BeginnerHarness; from: number; to: number } {
+    const { h, from } = played()
+    const to = played().h.until('chewStart', (e) => e.ex === 1).t
+    return { h, from, to }
+  }
+  test('R3C2-01: his recovery beat is seeded inside its range, one draw per exchange, and presses never shift it', () => {
+    const { from, to } = recovering()
+    assert.ok(to - from >= T.recoverCounterMs[0] && to - from <= T.recoverCounterMs[1], `${to - from}`)
+    const { h: pressed, from: f2 } = played()
+    pressed.bap(f2 + 1).duck(f2 + 200)
+    assert.equal(pressed.until('chewStart', (e) => e.ex === 1).t, to, 'presses in the recovery do not move it')
+    const beats = new Set<number>()
+    for (let seed = 1; seed <= 40; seed++) {
+      const h = new BeginnerHarness({ seed, attacks: ['swat'] })
+      const w = h.until('tellStart')
+      h.duck(w.t + 300)
+      h.bap(h.last('reply')!.t + 200)
+      const end = h.last('exchangeOver')!.t
+      beats.add(h.until('chewStart', (e) => e.ex === 1).t - end)
+    }
+    assert.ok(beats.size >= 20, `${beats.size} different beats on 40 seeds`)
+  })
   test('no press while Cash recovers: the next chew opens exposed and a BAP is the quick slap', () => {
     const { h, to } = recovering()
     const c = h.until('chewStart', (e) => e.ex === 1)
@@ -323,7 +427,7 @@ describe('between exchanges', () => {
     h.bap(c.t + 300)
     assert.equal(h.last('quickSlap')?.ex, 1)
   })
-  for (const [kind, at] of [['bap', 1], ['duck', 1], ['bap', T.recoverCounterMs - 1]] as const) {
+  for (const [kind, at] of [['bap', 1], ['duck', 1], ['bap', T.recoverCounterMs[0] - 1]] as const) {
     test(`a ${kind.toUpperCase()} ${at} ms into his recovery: his next chew opens behind his shield (cause flinch), a BAP clacks`, () => {
       const { h, from, to } = recovering()
       if (kind === 'bap') h.bap(from + at)

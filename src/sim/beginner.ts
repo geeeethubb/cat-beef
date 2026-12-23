@@ -31,6 +31,8 @@ const CHEW_SALT = 0x63686577 // "chew"
 const SLEEPER_SALT = 0x736c6570 // "slep"
 const PLAN_SALT = 0x706c616e // "plan"
 const RECHEW_SALT = 0x72636877 // "rchw"
+const POUNCE_SALT = 0x706f6e63 // "ponc"
+const RECOVER_SALT = 0x72637672 // "rcvr"
 
 export interface BeginnerOptions {
   seed: number
@@ -78,18 +80,20 @@ export class AttackPlan {
 
   at(ex: number): BeginnerAttack {
     if (!this.bag.length) return pick(this.list, ex)
-    while (this.list.length <= ex) {
-      const b = [...this.bag]
-      for (let i = b.length - 1; i > 0; i--) {
-        const j = this.rng.int(0, i)
-        const x = b[i]!
-        b[i] = b[j]!
-        b[j] = x
-      }
-      this.list.push(...b)
-    }
+    while (this.list.length <= ex) this.list.push(...shuffle([...this.bag], this.rng))
     return this.list[ex]!
   }
+}
+
+/** Fisher-Yates in place on a seeded stream. */
+function shuffle<X>(b: X[], rng: Rng): X[] {
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = rng.int(0, i)
+    const x = b[i]!
+    b[i] = b[j]!
+    b[j] = x
+  }
+  return b
 }
 
 /** The first `count` attacks of a seed and round index. */
@@ -107,7 +111,7 @@ interface Deadline {
   readonly close: boolean
 }
 
-type OffCause = 'early' | 'whiff' | 'clack'
+type OffCause = 'early' | 'whiff' | 'clack' | 'pulse'
 
 export class BeginnerRound {
   readonly controls = 'beginner' as const
@@ -119,6 +123,8 @@ export class BeginnerRound {
 
   private readonly chewRng: Rng
   private readonly rechewRng: Rng
+  private readonly pounceRng: Rng
+  private readonly recoverRng: Rng
   private readonly sleeperRng: Rng
   private readonly plan: AttackPlan
   private queue: GameEvent[] = []
@@ -146,6 +152,8 @@ export class BeginnerRound {
   private chewMs = 0
   private chewEnd = Number.NaN
   private rechewed = false
+  /** He pounced on a flinch behind his guard: the shield drops straight into the warning (no re-chew). */
+  private pounced = false
   private pulses = 0
   private shieldUp = false
   private shieldEnd = Number.NaN
@@ -160,6 +168,7 @@ export class BeginnerRound {
   private recoverEnd = Number.NaN
   private warnNote: HintId | null = null
   private clackHinted = false
+  private waitHinted = false
   private dealt = 0
   private taken = 0
 
@@ -180,6 +189,8 @@ export class BeginnerRound {
     const root = new Rng(seed)
     this.chewRng = root.fork(CHEW_SALT)
     this.rechewRng = root.fork(RECHEW_SALT)
+    this.pounceRng = root.fork(POUNCE_SALT)
+    this.recoverRng = root.fork(RECOVER_SALT)
     this.sleeperRng = root.fork(SLEEPER_SALT)
     this.plan = new AttackPlan(seed, this.rematches, attacks)
   }
@@ -365,7 +376,7 @@ export class BeginnerRound {
       case 'chew':
         return this.attack === 'guard' && !this.rechewed ? this.raiseGuard(d.t) : this.startWarning(d.t, 1)
       case 'shield':
-        return this.rechew(d.t)
+        return this.pounced ? this.startWarning(d.t, 1) : this.rechew(d.t)
       case 'warning':
         return this.swatLands(d.t)
       case 'gap':
@@ -405,10 +416,12 @@ export class BeginnerRound {
     this.jabbed = false
     this.shieldUp = false
     this.rechewed = false
+    this.pounced = false
     this.pulses = 0
     this.swipe = 0
     this.warnNote = null
     this.clackHinted = false
+    this.waitHinted = false
     this.dealt = 0
     this.taken = 0
     const [lo, hi] = chewRange(this.rematches)
@@ -453,8 +466,9 @@ export class BeginnerRound {
     this.swipe = swipe
     this.warnStart = t
     this.warnEnd = t + RULES.warning
-    // still wobbling from an early duck as the paw pulls back: that is what a hit now would be about
-    this.warnNote = t < this.offUntil && this.offCause === 'early' ? 'too-early' : null
+    // still wobbling from an early duck as the paw pulls back: that is what a hit now would be about (still down from
+    // a duck on the double's pulse beat: wait for the swoosh)
+    this.warnNote = t < this.offUntil && this.offCause === 'early' ? 'too-early' : t < this.offUntil && this.offCause === 'pulse' ? 'wait' : null
     this.enter('warning', t)
     this.emit({ type: 'tellStart', t, ex: this.ex, windowMs: RULES.warning, swipe, double: this.attack === 'double' })
   }
@@ -468,7 +482,7 @@ export class BeginnerRound {
     this.dodges = 0 // the big slap needs perfect ducks in a row
     this.emit({ type: 'struck', t, late: false, nerve: { ...this.nerve }, swipe })
     this.emit({ type: 'hint', t, ex: this.ex, id: this.warnNote ?? (swipe === 2 ? 'twice' : 'duck-back') })
-    if (this.nerve.mango <= 0) return this.endExchange(t, 0)
+    if (this.nerve.mango <= 0) return this.endExchange(t, null)
     if (this.attack === 'double' && swipe === 1) return this.startGap(t)
     this.endExchange(t, T.recoverStruckMs)
   }
@@ -486,7 +500,14 @@ export class BeginnerRound {
     this.emit({ type: 'reply', t, ex: this.ex, ms, big: this.replyBig })
   }
 
-  private endExchange(t: number, recoverMs: number): void {
+  /**
+   * The exchange is over; Cash recovers for a beat drawn from `recover` (the kind's range, seeded: one draw per
+   * exchange from its own stream, so presses never shift it) before the next chew. R3C2-01: a fixed beat after Mango's
+   * own counter let a blind thumb on a fixed period stay in step with his warnings.
+   */
+  private endExchange(t: number, recover: readonly [number, number] | null): void {
+    const u = this.recoverRng.next()
+    const recoverMs = recover ? Math.round(recover[0] + u * (recover[1] - recover[0])) : 0
     this.shieldUp = false
     this.emit({ type: 'exchangeOver', t, ex: this.ex, attack: this.attack ?? 'swat', dealt: this.dealt, taken: this.taken, nerve: { ...this.nerve } })
     if (this.nerve.mango <= 0 || this.nerve.cash <= 0) return this.endRound(t, 'ko')
@@ -614,8 +635,10 @@ export class BeginnerRound {
       case 'perfect duck':
         return this.perfectDuck(t)
       case 'early':
+        if (this.onPulseBeat()) return this.pulseDuck(t)
         this.setOff(t + RULES.early, 'early', true)
         this.emit({ type: 'earlyDuck', t, ex: this.ex, untilT: this.offUntil })
+        if (this.phase === 'chew' || this.phase === 'shield') this.pounce(t)
         // he saw the flinch: his shield comes up for the rest of this chew (no quick slap now)
         if (this.phase === 'chew' && !this.shieldUp) {
           this.shieldUp = true
@@ -624,7 +647,7 @@ export class BeginnerRound {
         return
       case 'wobble': {
         this.offUntil = Math.max(this.offUntil, t + RULES.extend)
-        if (this.phase === 'warning') this.warnNote = this.offCause === 'early' ? 'too-early' : this.offCause === 'clack' ? 'shield' : 'not-now'
+        if (this.phase === 'warning') this.warnNote = this.offCause === 'early' ? 'too-early' : this.offCause === 'clack' ? 'shield' : this.offCause === 'pulse' ? 'wait' : 'not-now'
         this.emit({ type: 'wobble', t, ex: this.ex, untilT: this.offUntil })
         return
       }
@@ -636,6 +659,58 @@ export class BeginnerRound {
         }
         return
     }
+  }
+
+  /**
+   * The double's pulse beat: inside its chew from the first shoulder pulse on (the warning comes next), and the gap
+   * between its two swipes (a second duck right after the first: the next warning is still to come).
+   */
+  private onPulseBeat(): boolean {
+    return (this.phase === 'chew' && this.attack === 'double' && !this.rechewed && this.pulses >= 1) || this.phase === 'gap'
+  }
+
+  /**
+   * A DUCK on the double's pulse beat (R3C2-02): the pulse cocks the paw like the warning, so the duck is forgiven.
+   * Mango pancakes and is up again after beginner.pulseDuckMs: no shield, no pounce, no long wobble, and the first
+   * one of the exchange shows the "wait" hint. A press inside that short wobble is a wobble as usual.
+   */
+  private pulseDuck(t: number): void {
+    this.setOff(t + T.pulseDuckMs, 'pulse', true)
+    this.emit({ type: 'earlyDuck', t, ex: this.ex, untilT: this.offUntil, pulse: true })
+    // between the swipes the "One more!" callout already says it; on the pulse beat he saw it: no quick slap for the
+    // rest of it (a duck is not a free opening), and the hint asks for the swoosh
+    if (this.phase === 'gap') return
+    if (!this.shieldUp) {
+      this.shieldUp = true
+      this.emit({ type: 'shield', t, ex: this.ex, cause: 'flinch', ms: clamp0(this.chewEnd - t) })
+    }
+    if (!this.waitHinted) {
+      this.waitHinted = true
+      this.emit({ type: 'hint', t, ex: this.ex, id: 'wait' })
+    }
+  }
+
+  /**
+   * He saw the flinch and pounces (R3C2-01): a chew that ends in a swipe (a swat's, a guard's re-chew) ends at the
+   * latest beginner.pounceMs after an early duck (seeded per flinch, its own stream) and the warning starts, so the
+   * paw comes back while Mango is still off balance and the swipe lands before he is up. A guard's first chew ends in
+   * his shield and a double's in its pulses, so neither is cut; the warning itself never changes. A thumb on a blind beat ducks early in nearly
+   * every chew, so it meets the paw on the way up; a player who watches waits for the paw. The double's pulses
+   * keep their own timing (its chew is never cut), and the warning itself never changes.
+   */
+  private pounce(t: number): void {
+    if (this.attack !== 'swat' && this.attack !== 'guard') return
+    const end = t + this.pounceRng.int(T.pounceMs[0], T.pounceMs[1])
+    if (this.phase === 'shield') {
+      // behind his guard: the shield drops straight into the warning
+      if (end < this.shieldEnd) this.shieldEnd = end
+      this.pounced = true
+      return
+    }
+    if (end >= this.chewEnd) return
+    this.chewEnd = end
+    // a guard's first chew: no time for the shield, he swipes at once (the exchange stays a guard's)
+    if (this.attack === 'guard') this.rechewed = true
   }
 
   /** Off balance until `until` (an early duck sets it; a whiff or a clack only lengthens it). */
@@ -653,7 +728,7 @@ export class BeginnerRound {
     this.shieldUp = true
     this.emit({ type: 'quickSlap', t, ex: this.ex, nerve: { ...this.nerve } })
     this.emit({ type: 'shield', t, ex: this.ex, cause: 'slap', ms: clamp0(this.chewEnd - t) })
-    if (this.nerve.cash <= 0) this.endExchange(t, 0)
+    if (this.nerve.cash <= 0) this.endExchange(t, null)
   }
 
   private clack(t: number): void {

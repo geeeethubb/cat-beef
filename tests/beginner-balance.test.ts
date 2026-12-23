@@ -36,9 +36,9 @@ describe(`beginner balance (${SEEDS} seeds per model, rounds 1 and 3)`, () => {
     })
   }
   test('round 1: the honest model wins at least 90%', () => assert.ok(measure('honest', 0, SEEDS).win >= 90))
-  test('round 1: the beginner model wins 62-88% (measured 73.5% on 400 seeds, 80.3% before R3-01; target 55-80%)', () => {
+  test('round 1: the beginner model wins 56-84% (measured 66.3% on 400 seeds; 73.5% before R3C2-01, 80.3% before R3-01; target 55-80%)', () => {
     const w = measure('beginner', 0, SEEDS).win
-    assert.ok(w >= 62 && w <= 88, `${w}%`)
+    assert.ok(w >= 56 && w <= 84, `${w}%`)
   })
   test('round 3 is harder for the beginner model than round 1 (400 seeds)', () => assert.ok(measure('beginner', 2, 400).win < measure('beginner', 0, 400).win))
 })
@@ -47,6 +47,22 @@ describe(`beginner balance (${SEEDS} seeds per model, rounds 1 and 3)`, () => {
 // mean win was 11.8% in round 1 (81 of 312 rhythms winning more than 10%, a duck every 1050 ms with a BAP 600 ms
 // later 20 of 20) and Mango went unhit in a tie in 4.2%. The gate plays periods 600-2400 ms, two offsets, four BAP
 // lags and two jitters (208 rhythms) on 12 seeds in rounds 1 and 3.
+// R3C2-01: the worst rhythm, not only the mean. Before the pounce and the seeded recovery, a DUCK every 1650 ms with a
+// BAP 300 ms later won 15 of 20 in round 1 (Cash's next chew was timed off Mango's own counter). The full grid of the
+// balance tool (312 rhythms: periods 600-2400 ms, two offsets, four BAP lags, three jitters) on 20 seeds.
+describe('blind rhythms (R3C2-01): no rhythm wins more than 10% of 20 seeds', () => {
+  const pers: number[] = []
+  for (let p = 600; p <= 2400; p += 150) pers.push(p)
+  for (const round of [0, 1, 2]) {
+    const s = blindSummary(blindGrid(pers).map((r) => measureBlind(r, round, 20)))
+    const w = s.worst
+    test(`round ${round + 1}: the worst of ${s.configs} rhythms wins at most 2 of 20 (measured ${w.win}: duck/${w.rhythm.per} from ${w.rhythm.off} bap+${w.rhythm.q} sd${w.rhythm.sd}) and none ties unhit more than 2`, () => {
+      assert.ok(w.win <= 2, `duck/${w.rhythm.per} from ${w.rhythm.off} bap+${w.rhythm.q} won ${w.win} of 20`)
+      assert.ok(s.over10Tie0 === 0, `${s.over10Tie0} rhythms tie unhit in more than 10%`)
+    })
+  }
+})
+
 describe('blind rhythms (R3-01): watching Cash is the way to win', () => {
   const pers: number[] = []
   for (let p = 600; p <= 2400; p += 150) pers.push(p)

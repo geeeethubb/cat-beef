@@ -46,6 +46,7 @@ export const HINT_TEXT: Readonly<Record<HintId, string>> = {
   'too-early': 'Too early! Wait for the paw',
   'not-now': 'Paw pulled back? DUCK, not bap',
   shield: 'Paw up front: wait, then duck',
+  wait: 'Shoulder bumps: wait for the swoosh',
 }
 
 /** The lesson's line for each step (the lit pad says the rest). */
