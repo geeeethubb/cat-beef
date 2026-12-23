@@ -195,29 +195,24 @@ test.describe('V2 regression net (paused page clock)', () => {
     expect(await stored(page, DUCKS_KEY), 'Practice re-arms the glow').toBe(String(B.duckPromptDucks))
   })
 
-  test('YOU WIN shrinks to a badge under HOOD STOLEN (plan v2big, the session\'s first win reveals the sleeper)', async ({ page, clock, touch }) => {
+  test('one headline under HOOD STOLEN: the V3 banner (MANGO WINS / HOOD STOLEN), the old YOU WIN gone (plan v2big, the session\'s first win reveals the sleeper)', async ({ page, clock, touch }) => {
     test.setTimeout(120_000)
     await seedStorage(page, DONE)
     await boot(page, clock, `${V2}&plan=v2big`)
     const rs = await startFight(page, touch)
     const end = await waitEvent(page, clock, 'roundEnd', { since: rs.t, step: 50, maxMs: 30_000 })
     expect(end.outcome).toBe('win')
-    await waitUntil(page, clock, () => page.evaluate(() => (document.querySelector('.cbh-v2') as HTMLElement).dataset.res), (r) => r === 'win', { step: 32, maxMs: 8000, what: 'the win card' })
-    const verdict = (): Promise<{ w: number; h: number; phase: string | undefined }> =>
-      page.evaluate(() => {
-        const r = document.querySelector('.cbh-v2res__verdict')!.getBoundingClientRect()
-        return { w: r.width, h: r.height, phase: (document.querySelector('.cbh') as HTMLElement).dataset.phase }
-      })
-    // the card's own pop-in runs on the wall clock: let it settle before measuring the full-size headline
-    await page.waitForTimeout(400)
-    const full = await verdict()
-    expect(full.phase, 'HOOD STOLEN not up yet').toBe('main')
-    await waitUntil(page, clock, async () => (await verdict()).phase, (p) => p === 'sleeper', { step: 50, maxMs: 15_000, what: 'HOOD STOLEN' })
-    // the shrink is a 0.32 s CSS transition (wall clock)
-    await expect.poll(async () => (await verdict()).h / full.h, { message: 'YOU WIN at half size under HOOD STOLEN', timeout: 3000 }).toBeLessThan(0.55)
-    const small = await verdict()
-    expect(small.w / full.w, 'both ways').toBeLessThan(0.55)
-    expect(small.h / full.h, 'still readable: a badge, not gone').toBeGreaterThan(0.45)
+    const v2data = (k: string): Promise<string | undefined> => page.evaluate((k) => (document.querySelector('.cbh-v2') as HTMLElement).dataset[k], k)
+    const phase = (): Promise<string | undefined> => page.evaluate(() => (document.querySelector('.cbh') as HTMLElement).dataset.phase)
+    await waitUntil(page, clock, () => v2data('res'), (r) => r === 'win', { step: 32, maxMs: 8000, what: 'the win banner' })
+    expect(await phase(), 'HOOD STOLEN not up yet').toBe('main')
+    await waitUntil(page, clock, phase, (p) => p === 'sleeper', { step: 50, maxMs: 15_000, what: 'HOOD STOLEN' })
+    // V3 (P2, after 03-Hood): one banner low over the grille replaces the YOU WIN card, which used to shrink to a
+    // badge here; HOOD STOLEN takes the banner's stripe once the sleeper shows
+    await waitUntil(page, clock, () => v2data('sub'), (s) => s === 'stolen', { step: 32, maxMs: 8000, what: 'the HOOD STOLEN stripe' })
+    await expect(page.locator('.cbh-v3ban__title')).toHaveText('Mango wins')
+    await expect(page.locator('.cbh-v3ban__sub')).toHaveText('Hood stolen')
+    expect(await box(page, '.cbh-v2res__verdict'), 'the old YOU WIN headline is gone').toBeNull()
   })
 })
 

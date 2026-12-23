@@ -188,11 +188,12 @@ test.describe('V2 pads and HUD (beginner controls, real touch, paused page clock
     // the line fades in on the wall clock (0.12 s), so it is waited for (a check straight after the step caught it
     // below the visible opacity once at 430)
     const line = await seen(page, '.cbh-v2hint__t', 'the hint line shows')
-    await expect(page.locator('.cbh-v2hint__t')).toHaveText('Duck when the paw pulls BACK')
+    // V3 (P2): the hint in plain words, as the learner's cue
+    await expect(page.locator('.cbh-v2hint__t')).toHaveText('Paw pulled back? DUCK!')
     expect(line.y + line.h, `${msg}: the hint line above the pads`).toBeLessThanOrEqual(padTop + 1)
     const f2 = await faces(page)
     for (const who of ['mango', 'cash'] as const) expect(overlap(line, headBox(who, f2[who], f2.frame.w)), `the hint line clear of ${who}'s head`).toBe(false)
-    await expect(page.locator('.cbh-sr')).toContainText('Duck when the paw pulls BACK')
+    await expect(page.locator('.cbh-sr')).toContainText('Paw pulled back? DUCK!')
     // the pause screen hides the pads and shows the toggles
     await touch.tap(mid(pause!).x, mid(pause!).y, 3)
     await expect.poll(() => isPaused(page), { message: 'the pause button pauses' }).toBe(true)
