@@ -1,9 +1,10 @@
-// Ending props, authored here as original geometry (no textures from anywhere else, no text, no logos):
+// Ending props, authored here as original geometry (no textures from anywhere else, no brand names or logos; the only
+// lettering is the judge's 10):
 //  * a brown paper deli bag (the loss gag): flat-bottomed, side gussets, a zigzag-torn mouth, flat facets like the street
 //    props, two fold creases across it and a soft crumple, grease spots, grime at the foot and the deli's red fish
 //    stamp on the front. Its walls deform on the CPU (about 300 vertices) so the bag can swallow, puff and chew.
 //  * a judge's score paddle with a fish on it (the victory gag): a thin card on a stick, its face a canvas drawing made
-//    here (a hand-lettered 10 over a fish, the deli's green border).
+//    here (a hand-lettered 10 over the deli's sign-painted red fish, the deli's green border).
 // Both draw with one material cloned from the set's own baked, vertex-coloured unlit material, so they reuse a shader
 // program the boot precompile already built (a program of their own compiled on the first loss: a 235 ms frame), with
 // the light baked into their vertex colours like the set's. They share one small canvas texture: the fish card on top,
@@ -374,49 +375,81 @@ export function drawFishCard(ctx: CanvasRenderingContext2D, w: number, h: number
   ctx.restore()
 }
 
-/** A happy fish in thick ink outline, centred at (0.46 w, 0.52 h) of a w x h region. */
+/**
+ * The deli's fish as a sign painter does it (the red fish of the bag's stamp, not a cartoon): a tapered body, a forked
+ * tail and a dorsal fin in one deli red, a darker back and a pale belly laid on with the brush, a gill stroke, a few
+ * scale ticks and a pale eye. Centred at (0.46 w, 0.52 h) of a w x h region.
+ */
 function drawFish(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const cx = w * 0.46
   const cy = h * 0.52
+  const L = w * 0.3 // half the body's length
+  const H = h * 0.26 // half its depth
+  const red = '#a3302a'
+  const dark = '#5f1a15'
+  const pale = '#f1dcc0'
+  ctx.save()
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
-  ctx.lineWidth = 16
-  ctx.strokeStyle = '#1d1a17'
-  // tail
-  ctx.fillStyle = '#ff9f1c'
+  ctx.fillStyle = red
+  // forked tail, from the tail root
   ctx.beginPath()
-  ctx.moveTo(cx + w * 0.22, cy)
-  ctx.lineTo(cx + w * 0.4, cy - h * 0.24)
-  ctx.lineTo(cx + w * 0.37, cy)
-  ctx.lineTo(cx + w * 0.4, cy + h * 0.24)
+  ctx.moveTo(cx + L * 0.78, cy)
+  ctx.quadraticCurveTo(cx + L * 1.08, cy - H * 0.45, cx + L * 1.42, cy - H * 1.05)
+  ctx.quadraticCurveTo(cx + L * 1.25, cy, cx + L * 1.42, cy + H * 1.05)
+  ctx.quadraticCurveTo(cx + L * 1.08, cy + H * 0.45, cx + L * 0.78, cy)
+  ctx.fill()
+  // dorsal fin
+  ctx.beginPath()
+  ctx.moveTo(cx - L * 0.3, cy - H * 0.86)
+  ctx.quadraticCurveTo(cx + L * 0.02, cy - H * 1.6, cx + L * 0.46, cy - H * 0.72)
   ctx.closePath()
   ctx.fill()
-  ctx.stroke()
-  // body
-  ctx.fillStyle = '#ffc21a'
+  // body: a blunt head (left) tapering into the tail root
   ctx.beginPath()
-  ctx.ellipse(cx, cy, w * 0.27, h * 0.27, 0, 0, Math.PI * 2)
+  ctx.moveTo(cx - L, cy + H * 0.06)
+  ctx.bezierCurveTo(cx - L * 0.9, cy - H * 1.1, cx + L * 0.4, cy - H * 1.05, cx + L * 0.9, cy - H * 0.14)
+  ctx.lineTo(cx + L * 0.9, cy + H * 0.14)
+  ctx.bezierCurveTo(cx + L * 0.4, cy + H * 1.0, cx - L * 0.85, cy + H * 0.95, cx - L, cy + H * 0.06)
   ctx.fill()
-  ctx.stroke()
-  // fin and gill
-  ctx.lineWidth = 12
+  // the brush: a darker back, a pale belly
+  ctx.globalAlpha = 0.55
+  ctx.strokeStyle = dark
+  ctx.lineWidth = H * 0.34
   ctx.beginPath()
-  ctx.moveTo(cx - w * 0.02, cy - h * 0.26)
-  ctx.quadraticCurveTo(cx + w * 0.06, cy - h * 0.42, cx + w * 0.13, cy - h * 0.23)
+  ctx.moveTo(cx - L * 0.62, cy - H * 0.5)
+  ctx.quadraticCurveTo(cx, cy - H * 0.84, cx + L * 0.72, cy - H * 0.18)
   ctx.stroke()
+  ctx.globalAlpha = 0.65
+  ctx.strokeStyle = pale
+  ctx.lineWidth = H * 0.24
   ctx.beginPath()
-  ctx.arc(cx - w * 0.1, cy, h * 0.15, -0.9, 0.9)
+  ctx.moveTo(cx - L * 0.6, cy + H * 0.48)
+  ctx.quadraticCurveTo(cx, cy + H * 0.74, cx + L * 0.56, cy + H * 0.3)
   ctx.stroke()
-  // eye
+  ctx.globalAlpha = 1
+  // the gill, and scale ticks across the flank
+  ctx.strokeStyle = dark
+  ctx.lineWidth = Math.max(4, H * 0.12)
+  ctx.beginPath()
+  ctx.arc(cx - L * 0.42, cy, H * 0.62, -1.0, 1.0)
+  ctx.stroke()
+  ctx.lineWidth = Math.max(3, H * 0.08)
+  for (const [sx, sy] of [[-0.08, -0.22], [0.18, -0.26], [0.44, -0.1], [0.06, 0.16], [0.32, 0.14]] as const) {
+    ctx.beginPath()
+    ctx.arc(cx + L * sx, cy + H * sy, H * 0.22, -0.9, 0.9)
+    ctx.stroke()
+  }
+  // the eye
+  ctx.fillStyle = pale
+  ctx.beginPath()
+  ctx.arc(cx - L * 0.7, cy - H * 0.2, H * 0.21, 0, Math.PI * 2)
+  ctx.fill()
   ctx.fillStyle = '#1d1a17'
   ctx.beginPath()
-  ctx.arc(cx - w * 0.17, cy - h * 0.06, h * 0.045, 0, Math.PI * 2)
+  ctx.arc(cx - L * 0.74, cy - H * 0.2, H * 0.11, 0, Math.PI * 2)
   ctx.fill()
-  // smile
-  ctx.lineWidth = 10
-  ctx.beginPath()
-  ctx.arc(cx - w * 0.2, cy + h * 0.05, h * 0.06, 0.2, 1.4)
-  ctx.stroke()
+  ctx.restore()
 }
 
 /** The deli's stamp on the bag, in red ink on white (the vertex colour tints the white to kraft): a fish in a ring. */
