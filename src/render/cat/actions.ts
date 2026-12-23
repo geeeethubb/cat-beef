@@ -410,7 +410,7 @@ const defs = {
       const trem = (Math.sin(t * 0.083) * (0.5 + 1.1 * L) + 0.6 * Math.sin(t * 0.211 + 1.1) * L) * draw
       const sway = held ? Math.sin(t * 0.0042) * ramp(t, 900, 1500, 'inOut') : 0
       // the cocked paw: beside his head and back (model -Z), a little out toward the lens so it never hides
-      const cock = localPoint(a, `scapula_${s}`, W.pawOut, W.pawUp + 0.012 * L + 0.0016 * trem, -W.pawBack - 0.018 * L + 0.006 * sway)
+      const cock = localPoint(a, `scapula_${s}`, W.pawOut, W.pawUp + 0.012 * L + 0.0016 * trem, -W.pawBack - W.loadBackM * L + 0.006 * sway)
       const pos = p0.clone().lerp(cock, draw)
       // up and over on the way back (never through his own face)
       pos.y += 0.03 * Math.sin(Math.PI * draw)
@@ -772,10 +772,14 @@ const defs = {
     exclusive: true,
     snap: true,
     fn(p, t, _a, d) {
-      // Art 05: up on the hind legs for the counters; d.until (local ms) brings him back down; d.k (V2) part way up
+      // Art 05: up on the hind legs for the counters; d.until (local ms) brings him back down; d.k (V2) part way up;
+      // d.stepM (V2's big slap): he steps in toward the rival as he rears, so the rear-up's lean back (about 13 cm at
+      // the head) leaves his head in the duel frame through the windup
       const until = (d.until as number | undefined) ?? 460
       const up = ramp(t, 0, 85, 'out') * (1 - ramp(t, until, until + 300, 'inOut')) * ((d.k as number | undefined) ?? 1)
       p.rear = Math.max(p.rear, up)
+      const step = (d.stepM as number | undefined) ?? 0
+      if (step) p.root.z += step * ramp(t, 0, 110, 'out') * (1 - ramp(t, until, until + 300, 'inOut'))
       // landing: a small settle into the hood as the front paws come down
       const land = envelope(t - until - 230, 30, 20, 160)
       p.off('chest', 0, -0.012 * land, 0)

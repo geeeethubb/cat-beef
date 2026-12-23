@@ -464,7 +464,7 @@ export class V2Director {
     const c = go + G.swingMs
     this.popUp(t)
     d.lastContact = c
-    d.act(mango, 'rear', t, { until: G.rearMs, k: G.rearK })
+    d.act(mango, 'rear', t, { until: G.rearMs, k: G.rearK, stepM: G.stepInM })
     d.act(mango, 'finisherWindup', t)
     d.chainKick(0.7)
     const h = d.cue('finisherWindup', t)

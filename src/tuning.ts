@@ -306,9 +306,11 @@ export const actingV2 = {
   /**
    * Cash's warning: the near paw goes up and BACK over his shoulder in drawMs (away from Mango, the white boot behind
    * his head), the jaw freezes, and the head and shoulders keep loading to the swat over loadMs. pawUp / pawBack /
-   * pawOut: the cocked paw from his shoulder blade (m, model frame); the front sinks crouchM into the crouch (art 01).
+   * pawOut: the cocked paw from his shoulder blade (m, model frame), drawn loadBackM further back over the load; the
+   * front sinks crouchM into the crouch (art 01). The paw stays high over the shoulder rather than far behind it, so
+   * the cocked white boot stays inside the duel lens at 360 to 430 px (it sat on the right edge before).
    */
-  warn: { drawMs: 150, loadMs: 850, pawUp: 0.105, pawBack: 0.05, pawOut: 0.045, crouchM: 0.022 },
+  warn: { drawMs: 150, loadMs: 850, pawUp: 0.125, pawBack: 0.012, loadBackM: 0.012, pawOut: 0.045, crouchM: 0.022 },
   /**
    * Cash's forward shield: the near paw straight out at Mango's face, pad first (raiseMs up, lowerMs down). After a
    * quick slap it comes up afterSlapMs after the contact (his hit reaction first). reachFwd / reachUp / outM (toward the
@@ -342,9 +344,10 @@ export const actingV2 = {
    * for rearMs and a windup of windupMs (the paw goes up and back), then the haymaker:
    * contact swingMs after it leaves. Cash's head snap is the big hit reaction; without a KO the lens cuts in on his
    * face punchInMs after the contact (once the head snap has peaked: his face is in the shot) and back to the duel
-   * punchHoldMs later (never in reduced motion or the replay).
+   * punchHoldMs later (never in reduced motion or the replay). stepInM: he steps in toward Cash as he rears (m), so
+   * the rear-up's lean back keeps his head inside the tighter duel lens through the windup.
    */
-  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.75, punchInMs: 180, punchHoldMs: 620 },
+  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.09 },
   /** Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. */
   lesson: { lickMs: 520, contactMs: 110 },
   /**
