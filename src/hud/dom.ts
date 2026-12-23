@@ -72,12 +72,31 @@ export function textT(cls: string, text: string, capTop: number, F: number, cx =
   return place(txt(cls, text), { left: cx - w / 2, width: w, top: capTop - 0.2 * F, height: F, font: F })
 }
 
-/** A clickable HUD control that never leaks its press into game input. */
-export function button(cls: string, label: string, onClick: () => void): HTMLButtonElement {
+/**
+ * A clickable HUD control that never leaks its press into game input. `through`: a full-screen hit whose pointer
+ * press IS game input (the title's "Tap to fight"): its pointerdown bubbles on to the game's own handler, which
+ * answers on the press at the event's own timestamp (PLAY.md: trigger on pointerdown), so only keyboard activation
+ * (detail 0) calls onClick.
+ */
+export function button(cls: string, label: string, onClick: () => void, through = false): HTMLButtonElement {
   const b = document.createElement('button')
   b.type = 'button'
   b.className = `cbh-btn ${cls}`
   b.setAttribute('aria-label', label)
+  if (through) {
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.stopPropagation()
+    })
+    b.addEventListener('keyup', (e) => {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.stopPropagation()
+    })
+    b.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (e.detail > 0) return b.blur() // the press already acted on pointerdown
+      onClick()
+    })
+    return b
+  }
   b.dataset.hudUi = ''
   const stop = (e: Event): void => e.stopPropagation()
   const stopKey = (e: KeyboardEvent): void => {

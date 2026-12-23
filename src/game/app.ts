@@ -132,7 +132,10 @@ export async function startApp(): Promise<void> {
   const hud = createHud(
     hudRoot,
     {
-      onStart: () => startFromTitle(clock()),
+      // keyboard activation of the focused title button only: a pointer press reaches frameEl's pointerdown
+      onStart: () => {
+        if (mode === 'title' && !paused()) startFromTitle(clock())
+      },
       onRematch: () => rematch(clock()),
       onReplay: () => startReplay(),
       onResume: () => (glState === 'gone' ? location.reload() : resume()),
@@ -734,6 +737,9 @@ export async function startApp(): Promise<void> {
   }
   // Every release frees its zone, wherever it lands (a HUD button may stop its bubbling).
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, (e) => padTracker.end(e.pointerId), { capture: true, passive: true })
+  // A touch's pointerdown is not a user activation (HTML: a non-mouse pointer activates on pointerup, as touchend
+  // does on iOS), so the context that the press created may only be allowed to start on the lift.
+  window.addEventListener('pointerup', () => audio.unlock(), { capture: true, passive: true })
   /** Help card (V2): open over the title, the pause screen or a fight (which it pauses). */
   let helpOpen = false
   function setHelp(open: boolean): void {
@@ -766,6 +772,9 @@ export async function startApp(): Promise<void> {
     audio.unlock()
     if (paused()) return
     if (mode === 'title') {
+      // the title's full-screen hit lets its press through (src/hud/dom.ts button `through`): the fight starts on
+      // the press, at its own timestamp, not on the lift's click
+      if (e.button !== 0) return
       startFromTitle(tOf(e))
       // the playful bap's pointer holds the arena until it lifts (a second finger is a press of its own)
       if (round instanceof BeginnerRound && round.lesson && padTracker.down('arena', e.pointerId, e.button)) frameEl.setPointerCapture(e.pointerId)

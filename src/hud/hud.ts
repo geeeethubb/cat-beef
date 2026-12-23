@@ -606,7 +606,9 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
 
   // ---------------------------------------------------------------- title screen
   const title = div('cbh-screen cbh-title')
-  const startHit = button('cbh-hit', 'Tap to fight', () => handlers.onStart())
+  // The press passes through to the game's pointerdown (app.ts), which starts the fight at the touch's own time;
+  // click is only the keyboard's path (Enter or Space on the focused button).
+  const startHit = button('cbh-hit', 'Tap to fight', () => handlers.onStart(), true)
   const titleArt = div('cbh-b cbh-title__art')
   titleArt.setAttribute('aria-hidden', 'true')
   const tMango = textB('cbh-title__name cbh-title__name--mango', 'Mango', 262, 103, 378 - 300, 600)
