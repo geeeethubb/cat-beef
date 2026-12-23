@@ -300,6 +300,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   const ds = layer.dataset
   ds.pads = '0'
   ds.lit = ''
+  ds.nudge = ''
   ds.demo = '0'
   ds.reply = '0'
   ds.pause = '0'
@@ -493,6 +494,7 @@ export function createV2(ctx: V2Ctx): V2Part {
     set('crown', on && x!.crown ? '1' : '0')
     const lit = on && x!.pads ? (x!.lit ?? (x!.reply ? 'bap' : '')) : ''
     set('lit', lit)
+    set('nudge', on && x!.pads && !lit && x!.nudge ? x!.nudge : '')
     set('reply', on && x!.reply ? '1' : '0')
     const demo = on && x!.pads && !!x!.lit && x!.waitMs >= 4000
     set('demo', demo ? '1' : '0')

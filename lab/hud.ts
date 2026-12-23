@@ -51,7 +51,7 @@ const result = (v: HudView, timeLeftMs: number, outcome: HudOutcome, sleeper = f
 const v2 = (v: HudView, x: Partial<HudV2> = {}): void => {
   v.controls = 'beginner'
   v.maxNerve = 6
-  v.v2 = { pads: true, lit: null, lesson: null, waitMs: 0, reply: false, clockOut: false, help: false, keys: false, crown: false, challenge: null, portrait: false, warnPose: false, ...x }
+  v.v2 = { pads: true, lit: null, nudge: null, lesson: null, waitMs: 0, reply: false, clockOut: false, help: false, keys: false, crown: false, challenge: null, portrait: false, warnPose: false, ...x }
 }
 const v2Nerve = { mango: 6, cash: 6 }
 

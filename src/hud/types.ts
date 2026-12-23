@@ -68,6 +68,9 @@ export interface HudV2 {
   pads: boolean
   /** The lesson lights this pad (null: none). */
   lit: HudPad | null
+  /** After the lesson: Cash's warning is on and the player has not yet ducked enough of them (tuning beginner
+   *  duckPromptDucks), so the DUCK pad glows softly (null: none). */
+  nudge: HudPad | null
   /** The lesson step on screen (null outside the lesson). */
   lesson: LessonStep | null
   /** How long the lesson has waited for this step's press (ms; 0 when nothing waits). */

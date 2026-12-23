@@ -195,6 +195,20 @@
 .cbh-v2[data-reply='1'][data-lit='bap'] .cbh-pad--bap .cbh-pad__glow {
   animation-duration: 0.28s;
 }
+/* after the lesson, each warning nudges the DUCK pad (app.ts, tuning beginner.duckPromptDucks): softer than the
+   lesson's light and steady (no breathing), the lit face fades in with the warning and out after it */
+.cbh-pad--duck .cbh-pad__face::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #1d7684 0%, #0d4049 58%, #072429 100%);
+  opacity: 0;
+  transition: opacity 0.3s ease-out;
+}
+.cbh-v2[data-nudge='duck'] .cbh-pad--duck .cbh-pad__face::after {
+  opacity: 0.75;
+  transition: opacity 0.1s ease-out;
+}
 @keyframes cbh-padglow {
   from {
     opacity: 0.25;

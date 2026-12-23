@@ -110,6 +110,11 @@ export const beginner = {
    * stuck with the paw up until one BAP; its two automatic swats play for replyBeatMs, then the real round starts.
    */
   lesson: { bapBeatMs: 1100, idleMs: 2500, replyBeatMs: 1300 },
+  /**
+   * After the lesson (a device's first fight, or Help > Practice) the DUCK pad glows softly through each warning until
+   * this many real perfect ducks, rematches included: the lesson's lit pad, weaned off. Cash's paw stays the tell.
+   */
+  duckPromptDucks: 2,
 } as const
 
 /** Game flow in the browser driver (src/game/app.ts): result gating, instant replay. */

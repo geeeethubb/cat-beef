@@ -501,6 +501,16 @@ export async function startApp(): Promise<void> {
   /** A tap rematches only in a fight, once the result card (and a planned HOOD STOLEN) has shown. */
   const rematchOpen = (t: number): boolean => mode === 'fight' && rematchGate(flowView(t))
 
+  /**
+   * R1-02: the lesson teaches DUCK on a lit pad; the real round's warnings then nudge the DUCK pad softly until
+   * B2.duckPromptDucks real perfect ducks (across rematches). A lesson round arms it; replays never touch it.
+   */
+  let duckNudge = 0
+  function duckNudgeEvent(e: GameEvent): void {
+    if (e.type === 'roundStart' && e.lesson) duckNudge = B2.duckPromptDucks
+    else if (e.type === 'dodge' && !e.lesson && duckNudge > 0) duckNudge -= 1
+  }
+
   /** A tap on the game area after the round: a rematch request, never game input. */
   function tapAfterRound(t: number): void {
     if (rematchOpen(t)) rematch(t)
@@ -630,6 +640,7 @@ export async function startApp(): Promise<void> {
       if (v2) {
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
         if (mode === 'fight') challengeEvent(e)
+        if (mode === 'fight') duckNudgeEvent(e)
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
         // the instant replay shows its callouts too, but not in bursts while a skip runs silently to the end
         if (mode !== 'replay' || job === null) hud.event(e)
@@ -1060,6 +1071,7 @@ export async function startApp(): Promise<void> {
     const x: HudV2 = (view.v2 ??= {
       pads: false,
       lit: null,
+      nudge: null,
       lesson: null,
       waitMs: 0,
       reply: false,
@@ -1074,6 +1086,7 @@ export async function startApp(): Promise<void> {
     x.pads = live && !helpOpen
     x.lesson = s.lesson
     x.lit = waiting ? (s.lesson === 'duck' ? 'duck' : 'bap') : null
+    x.nudge = live && ph === 'warning' && !s.lesson && duckNudge > 0 ? 'duck' : null
     x.waitMs = waiting ? Math.max(0, now - lessonWaitFrom) : 0
     x.reply = live && ph === 'reply'
     x.clockOut = !(s.timeLeftMs > 0)
