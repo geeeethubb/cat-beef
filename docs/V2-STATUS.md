@@ -2,6 +2,26 @@
 
 This page tracks the V2 overnight upgrade described in `CatBeef-V2/`. It is updated at every checkpoint so an interrupted session knows the exact next test.
 
+## Play V2 now
+
+V2 is playable on `claude/cat-beef`. All four tracks run as one game: the beginner duel, the new cats, the recorded voices and the ending gags.
+
+    npm install
+    npm run dev
+
+Open the printed address, normally http://localhost:5173/.
+
+- **First visit:** a short lesson teaches the two pads.
+  1. Tap BAP once.
+  2. When Cash's paw pulls BACK, tap DUCK.
+  3. When he is stuck overbalanced, tap BAP.
+
+  Later visits skip the lesson. Help > Practice runs it again.
+- **Keys:** Space or Enter is BAP, and A or the left arrow is DUCK.
+- **V1 rules inside V2:** add `?controls=classic` to the address, or use the Classic toggle on the title screen. V1 itself is still at commit 522a909 (see below).
+- **Voices:** `?chew=A` plays the V1 la-wu voice, and `?chew=C` plays a two-take variant. The blind A/B/C listening page is `/lab/audition.html` (dev server only).
+- **Never tested:** a real phone, a human listener and a first-time player. Every number on this page comes from headless Edge on a desktop.
+
 ## Baseline (V1, kept for comparison)
 
 - **V1 commit: 522a909.** This is the last build before V2 work started. It has the classic rules: hold to growl, release to bap, swipe to dodge, a double-tap counter and a hold-release finisher.
@@ -73,17 +93,41 @@ Once V2 lands, the classic rules will also stay inside V2 behind `?controls=clas
     - `node --test`: 836 of 836 pass.
     - The typecheck is clean.
     - e2e on phone-390 (boot, flows, readability, captures): 12 of 12 pass.
-- **In progress: the V2 ending on top of these.** It is on the local branch `int-v2`.
-  - The ending's 13 commits apply with one trivial import conflict.
-  - `node --test` passes 842 of 842.
-  - Two cross-track e2e checks fail:
-    - The ending now delays Cash's gloat until the cut back to him, which breaks an assumption in the sound track's replay test.
-    - With the cats4 meshes, Mango's seated forepaw floats 10.9 mm, against a 10.5 mm limit, in HOOD STOLEN.
-  - A fix agent is working on both.
+- **b589f18: the V2 core, wired into the other tracks.** This is the playable V2.
+  - **What it brings:**
+    - The beginner duel: DUCK and BAP pads, six nerve pips, 25 s, the lesson, hints, the help card, result cards, the "Can you dodge twice?" crown, and the attract reel.
+    - V2 acting for every move: Cash's crouched warning with a trail, his shield paw, the double swat, Mango's quick, double and big slaps, the pancake duck and the wobble.
+  - **Wiring:**
+    - The blocked bap plays the new clack with Mango's grumble, plus the dust puff.
+    - Cash's warning goes silent through the sound track's own path: every phrase ends before the warning.
+    - The double's shoulder pumps and the wobble have soft synthesized sounds.
+    - The deli bag crunches.
+    - A first V2 win of a session reaches HOOD STOLEN.
+  - **Checks:**
+    - `node --test`: 924 of 924 pass.
+    - The typecheck is clean.
+    - e2e (headless Edge): 176 of 176 pass for phone-390 (every spec), hz-390 and prod-390.
+    - The V2 and ending specs pass 36 of 36 on phone-360 and phone-430.
+  - **Known weaknesses:**
+    - The still duel shot shows the faces at about half the size of V1's close-ups.
+    - The double's pulses still look like the shield.
+    - Mango's face turns away at his counters.
+    - A sharp player can win in 6 s.
+    - The mix has never been heard.
 
-## V2 work in progress
+  Review cycle 1 is running on it now.
+- **b0229d3: the V2 ending**, after the two cross-track fixes. This is the ending's 13 commits plus two fixes:
+  - the replay audio test waits for the loss gag's cut back to Cash;
+  - the seated rivals' forepaws are planted.
 
-Each track below works on its own local branch from 58c9878 and gets an independent review before it is integrated.
+  Checks:
+  - `node --test`: 842 of 842 pass.
+  - e2e on phone-390: 44 of 44 pass.
+  - The ending and audio specs pass on 360 and 430 (12 passed).
+  - hz-390 and prod-390: 57 of 57 pass.
+## How V2 was built
+
+Each track below was built on its own local branch from 58c9878 and reviewed independently before it was integrated. All of them are now on `claude/cat-beef`.
 
 | Track | Branch | Scope |
 |---|---|---|
@@ -141,10 +185,10 @@ A trial merge of the four tracks onto main produces only three conflicts, and in
 
 ## Next test
 
-When the core track's merge stage reports (wrap-up about 05:10), run the V2 smoke play on `v2core`:
+Review cycle 1 is running on b589f18. Three independent reviewers check:
 
-- Lesson, then a real round, a result, three rematches and a replay.
-- Real touch on the pads at 390×844.
-- `node --test`, the typecheck, and e2e for phone-390, hz-390 and prod-390.
+- **The first minute:** muted, with labels hidden, by real touch.
+- **The picture and sound:** they score it out of 100.
+- **Regressions:** the full e2e matrix, 30/60/120 Hz, strategies, ten matches through real controls, rematches, pause, mute and the classic mode.
 
-Then integrate the tracks onto `claude/cat-beef` in this order: ending, sound, cats, core.
+Two fixers then work through their findings, one on flow and code, one on art, acting and sound. The second also takes the crouched fighting stance from the unported `stance` branch, the lids and the gaze. A merger brings both fix branches together, runs every test, and builds the final captures and the V1-against-V2 pairs.
