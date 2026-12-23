@@ -23,6 +23,14 @@ export const CATCHLIGHT = { du: 0.042, dv: -0.042, r0: 0.02, r1: 0.034, strength
  * the texture's slit, seen across the gaze turn, was 1-2 device px and vanished. */
 export const PUPIL = { w: 0.032, h: 0.088, depth: 0.96 } as const
 
+/** V3 iris rim (CatBeef-V3 PROMPTS.md, Cash: "add iris rim and lid contrast"; art 01: amber irises that deepen
+ * toward their edge inside a dark lid line). From r0 to r1 (UV from the iris centre) the iris colour and its glow
+ * are multiplied toward `tint`: the bright centre with the pupil stays, the almond's corners and lower edge go deep
+ * amber, so the eye reads as a lit disc framed by the lids instead of a flat yellow chip on the black fur. The
+ * visible almond reaches about 0.09 UV above and below the centre and 0.2 to the sides (the iris texture's own edge
+ * is at 0.2, 72 degrees). */
+export const IRIS_RIM = { r0: 0.07, r1: 0.15, tint: [0.92, 0.62, 0.3] } as const
+
 const CHUNK = '#include <emissivemap_fragment>'
 const f = (x: number): string => x.toFixed(4)
 
@@ -31,6 +39,9 @@ export const CATCH_GLSL = `${CHUNK}
 #ifdef USE_MAP
 	{
 		vec2 cbE = vMapUv - vec2( 0.5 );
+		vec3 cbRim = mix( vec3( 1.0 ), vec3( ${IRIS_RIM.tint.map(f).join(', ')} ), smoothstep( ${f(IRIS_RIM.r0)}, ${f(IRIS_RIM.r1)}, length( cbE ) ) );
+		diffuseColor.rgb *= cbRim;
+		totalEmissiveRadiance *= cbRim;
 		float cbHalf = ${f(PUPIL.w)} * sqrt( clamp( 1.0 - pow2( cbE.y / ${f(PUPIL.h)} ), 0.0, 1.0 ) );
 		float cbAa = fwidth( cbE.x ) + 0.0005;
 		float cbPupil = 1.0 - smoothstep( cbHalf - cbAa, cbHalf + cbAa, abs( cbE.x ) );
