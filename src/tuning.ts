@@ -332,10 +332,10 @@ export const actingV2 = {
    * front sinks crouchM into the crouch (art 01). The paw stays high over the shoulder rather than far behind it, so
    * the cocked white boot stays inside the duel lens at 360 to 430 px (it sat on the right edge before). coilM: how far
    * the chest coils back from Mango as he loads (m; 0.6 coilM more over the load). Cycle 2 (R1-05, R2-03): the paw sits
-   * just over the shoulder blade (pawBack below zero), close in toward the lens (pawOut), and the chest coils back half
-   * as far, so the paw's socket stays 31-41 CSS px inside the right edge at 360, 390 and 430 (it reached 387 of 390).
+   * straight over the shoulder blade, just behind it (pawBack 0), close in toward the lens (pawOut), and the chest coils back half
+   * as far, so the paw's socket stays 26-34 CSS px inside the right edge at 360, 390 and 430 (it reached 387 of 390).
    */
-  warn: { drawMs: 150, loadMs: 850, pawUp: 0.125, pawBack: -0.012, loadBackM: 0.006, pawOut: 0.015, crouchM: 0.022, coilM: 0.011 },
+  warn: { drawMs: 150, loadMs: 850, pawUp: 0.13, pawBack: 0.0, loadBackM: 0.008, pawOut: 0.015, crouchM: 0.022, coilM: 0.011 },
   /**
    * Cash's forward shield: the near paw straight out at Mango's face, pad first (raiseMs up, lowerMs down). After a
    * quick slap it comes up afterSlapMs after the contact (his hit reaction first). reachFwd / reachUp / outM (toward the
