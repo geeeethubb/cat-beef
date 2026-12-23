@@ -393,6 +393,7 @@ COATS = {
 #   mouth_corner      gum pink of the gape's corner walls; mouth_deep the maroon fold on the slot's end walls
 #                     (#2c0d10); mouth_ao how much AO the slot walls, teeth, gums and tongue lose
 #   ear_tuft          colour of the painted hair tufts in the ear hollows
+#   ruff_under        tabbies: how far the down-facing rims of the cheek-ruff locks turn cream (0.75)
 HERO_COATS = {
     # a deeper, redder ginger than the classic coat (art 03, 08, 12: lit fur about #aa6636 under the warm key, the
     # cream about #d9ac83), brushed: dry-brush streaks and hair strokes along the fur flow, a small per-facet value
@@ -413,7 +414,7 @@ HERO_COATS = {
 # Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
 # without per-coat colour changes (soft painted key, no plane AO, gentle per-facet jitter, hair strokes, no eye
 # bags, pink gape walls; the ear tufts need ear_tuft and stay off)
-HERO_DEFAULT = dict(tail_r=0.115, gape="#a2464c", plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
+HERO_DEFAULT = dict(tail_r=0.115, ruff_under=0.75, gape="#a2464c", plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
                     hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
                     mouth_ao=0.75)
 
@@ -633,6 +634,14 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
             e = R.L["eye_c_" + side]
             spect = np.maximum(spect, sstep(1.25, 0.9, R.ellipsoid(e + np.array([0, -0.008, 0.004]), (0.024, 0.012, 0.02))))
         col = mix(col, np.tile(cream, (M, 1)), spect * 0.45 * (R.win > 0.001) * ((1 - st) if bold else 1.0))
+        if cfg.get("ruff_under", 0.0) > 0:
+            # hero: cream under the cheek-ruff locks. The low combat lens looks up into them, where the key light
+            # never reaches: in ginger fur their down-facing rims read as dark notches behind the eye
+            ru = np.zeros(M)
+            for sx in (1.0, -1.0):
+                ru = np.maximum(ru, sstep(1.0, 0.75, R.ellipsoid((sx * 0.070, 0.292, 0.212), (0.024, 0.040, 0.030))))
+            ru = ru * sstep(-0.15, -0.50, N[:, 1]) * (pid == 0)
+            col = mix(col, np.tile(cream, (M, 1)), ru * cfg["ruff_under"])
     elif kind == "tuxedo":
         white = hex_lin(cfg["white"])
         mz = R.muzzle(width=1.18)

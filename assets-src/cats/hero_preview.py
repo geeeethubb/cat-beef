@@ -75,7 +75,29 @@ else:
     tail = (cen[:, 2] < -0.215) & (cen[:, 1] > 0.2)
     rest = ~(head | paws | tail)
     for k, m in (("head", head), ("paws", paws), ("tail", tail), ("body", rest)):
+        if not m.any():
+            continue
         print("[preview] region %-5s tris %5d  area cm2 median %.3f p90 %.3f max %.2f" % (
             k, m.sum(), np.median(area[m]) * 1e4, np.percentile(area[m], 90) * 1e4, area[m].max() * 1e4))
+    # cheek-ruff lock rims that face down and out: the low combat lens sees them unlit (dark notches behind the eye)
+    T = Pg[bl.tris_np(high.data)]
+    fn = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
+    fn /= np.linalg.norm(fn, axis=1, keepdims=True) + 1e-12
+    band = (np.abs(cen[:, 0]) > 0.060) & (cen[:, 1] > 0.25) & (cen[:, 1] < 0.335) & (cen[:, 2] > 0.185) & (cen[:, 2] < 0.235)
+    under = band & (fn[:, 1] < -0.45) & (fn[:, 0] * np.sign(cen[:, 0]) > 0.25)
+    print("[preview] cheek band tris %d, down-and-out facets %d, area %.2f cm2 (largest %.2f)" % (
+        band.sum(), under.sum(), area[under].sum() * 1e4, (area[under].max() if under.any() else 0.0) * 1e4))
+    # the same band seen from three game frames (seed 7: chew 1930, combat lens 4300, tell 6100): Mango's right
+    # cheek in the head bone's rest frame, the camera position and the key light direction probed in the game.
+    # A facet the camera sees while the key misses it reads as a dark notch.
+    shots = {"1930": ((-0.640, -0.064, 0.815), (-0.977, 0.109, 0.180)),
+             "4300": ((-0.995, 0.136, 0.494), (-0.883, 0.349, -0.314)),
+             "6100": ((-1.210, -0.199, 1.305), (-0.907, 0.400, -0.130))}
+    right = band & (cen[:, 0] < 0)
+    for k, (cam, key) in shots.items():
+        see = right & (np.einsum("ij,ij->i", fn, np.asarray(cam) - cen) > 0)
+        dark = see & (fn @ np.asarray(key) < 0.12)
+        print("[preview] shot %s: right cheek band seen %.2f cm2, key-dark %.2f cm2 in %d facets (largest %.2f)" % (
+            k, area[see].sum() * 1e4, area[dark].sum() * 1e4, dark.sum(), (area[dark].max() if dark.any() else 0.0) * 1e4))
 preview.render_views(out, tag, views=tuple(views), res=(640, 640))
 print("[preview] wrote", os.path.join(out, tag + "_sheet.png"))

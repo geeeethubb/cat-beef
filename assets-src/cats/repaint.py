@@ -29,11 +29,11 @@ from catlib import coatpaint, contract, paint  # noqa: E402
 GEO = {"mango": "base", "cash": "cash", "sleeper": "base", "brownTabby": "base", "black": "base", "calico": "base",
        "grey": "base"}
 SIZE = {"mango": 1024, "cash": 1024}
-# hero-profile builds (build.py --profile hero) cache mango under its own geometry and paint the heroes at 2048;
-# a hero-profile cat_base.glb (--base_profile hero, the default) carries the sleeper and spectator coats at 1024
+# hero-profile builds (build.py --profile hero) cache mango under its own geometry; the coat sizes come from the
+# shipped coats.json (1536 for the heroes and 512 for the cat_base coats by default), these only when it is missing
 HERO_GEO = {"mango": "mango", "cash": "cash"}
-HERO_SIZE = 2048
-BASE_HERO_SIZE = 1024
+HERO_SIZE = 1536
+BASE_HERO_SIZE = 512
 GLB = {"mango": "mango.glb", "cash": "cash.glb", "sleeper": "cat_base.glb"}
 
 
@@ -64,6 +64,13 @@ def hero_cache(coat):
 
 
 def coat_size(coat, hero):
+    """The shipped size of the coat (coats.json, written by the build: --hero_res / --base_res), else the defaults."""
+    path = os.path.join(contract.PUBLIC_DIR, "coats.json")
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            size = json.load(fh).get("coats", {}).get(coat, {}).get("size")
+        if size:
+            return int(size)
     if hero:
         return HERO_SIZE if coat in HERO_GEO else BASE_HERO_SIZE
     return SIZE.get(coat, 512)

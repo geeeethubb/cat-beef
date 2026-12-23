@@ -34,8 +34,13 @@ cat, `cat_base.glb` included) is lean and leggy with medium, crisp facets:
   triangular plates whose lifted tips break the outline into soft spikes, 5 a ring on Mango, 6 lifted further on
   Cash's bottle brush) and an end plume. A chest ruff (`_chest_ruff`: a bib and nine locks combed down) under Mango's
   chain; the chain guide is traced on the neck without the ruff tips, so the chain sinks into it. Cheek ruffs
-  (`_hero_cheek_ruffs`): one mass behind each jowl under three locks swept out, back and down (no crevice under the
-  eye, so no dark notch). Ears 5.3 cm tall (4.75 cm before) with a deeper hollow; the painted ear tufts stay.
+  (`_hero_cheek_ruffs`): one mass behind each jowl under three locks swept out, back and down. The dark notches behind
+  Mango's eye (v1 and the first cats2 build) were the locks' lower rims: upright plates whose rims faced down and out,
+  which the low combat lens sees and the key light (from behind and above in the head's frame) never reaches; neither
+  the coat, the facet term nor shadows made them (a flat coat, smooth normals and no shadow casting all kept them).
+  The locks' flat faces now tilt up (normal y 0.30) and the tabbies paint the down-facing rims cream (`ruff_under`):
+  at 4300 ms the cheek behind the eye holds 42 pixels darker than luminance 45 (686 before, 214 with the tilt alone).
+  Ears 5.3 cm tall (4.75 cm before) with a deeper hollow; the painted ear tufts stay.
 - **Hackles morph** (the ninth morph target, `hackles`, after the first eight). The fighters carry fur fins
   (`parts.hackle_fins`: Mango 28 fins of 1.2–2.7 cm in a midline row and two staggered side rows, Cash 37 of
   2.0–4.0 cm) whose rest positions sit 3 mm inside the back, so at 0 the back is smooth and nothing shows; the morph
@@ -83,8 +88,9 @@ cat, `cat_base.glb` included) is lean and leggy with medium, crisp facets:
   the smooth normals (+7% / −3.5%), a ±3–4.5% per-facet value step and a temperature jitter, dry brush and hair strokes
   along the fur flow, a paper grain, little AO round the eyes and under the jaw. Stripe and white edges break into
   brush strokes along the fur flow (`stripe_break 0.28`, `white_break 0.18`); the tail rings now reach the whole
-  bushy tail (`tail_r 0.115`). Mango: base `#966f44`, back `#825c35`, stripes `#684323`, cream `#d6ba93`; in the game
-  (fur pixels of Mango's visibility mask, median) V 0.45–0.55, S 0.63–0.74, H 22.5–25.9° against art 02/03/05/08/12
+  bushy tail (`tail_r 0.115`). On the tabbies the down-facing rims of the cheek-ruff locks are cream
+  (`ruff_under 0.75`). Mango: base `#966f44`, back `#825c35`, stripes `#684323`, cream `#d6ba93`; in the game
+  (fur pixels of Mango's visibility mask, median) V 0.46–0.55, S 0.62–0.73, H 22.6–26.0° against art 02/03/05/08/12
   V 0.39–0.53, S 0.67–0.70, H 23–26° (v1: V 0.55–0.60, S 0.63–0.76, H 21–25°). Cash: a cool charcoal (`#24272d`, back
   `#1b1d22`, sheen `#5b5e66`): in the game V 0.13–0.15, S 0.36–0.38 against the art's V 0.14–0.15, S 0.35–0.37 (v1
   S 0.38–0.42). Hero coats are 1536² (`--hero_res`, painted at 1×), the `cat_base` coats 512² (`--base_res`, painted
@@ -96,13 +102,15 @@ cat, `cat_base.glb` included) is lean and leggy with medium, crisp facets:
 - **Head proxies.** `python assets-src/cats/head_proxy.py --write` regenerates `HEAD_PROXY` in
   `src/render/cat/headProxy.ts` from the shipped GLBs (`--check` compares); `tests/acting.test.ts` reads them.
 - **Shape iteration.** `hero_preview.py` renders the hero SDF, decimated and flat-shaded (every facet at full
-  strength), in about a minute without UVs, bakes or paint (`--head` for the head block only).
+  strength), in about a minute without UVs, bakes or paint (`--head` for the head block only). It also prints the
+  cheek band's down-and-out facet area and, from three game frames (camera and key in the head's rest frame), the
+  area the camera sees while the key misses it.
 
 | File | Bytes | Body triangles | All triangles | Draw calls | Coat |
 |---|---|---|---|---|---|
-| `mango.glb` | 1,059,004 | 7,224 (7,000 + 224 fin) | 9,732 | 7 (unchanged) | 1536², `coat_mango.jpg` 446,381 |
-| `cash.glb` | 962,924 | 7,296 (7,000 + 296 fin) | 9,804 | 7 (unchanged) | 1536², `coat_cash.jpg` 330,270 |
-| `cat_base.glb` | 592,068 | 5,998 | 8,506 | 7 (unchanged) | 512² sleeper and spectator coats |
+| `mango.glb` | 1,045,132 | 7,224 (7,000 + 224 fin) | 9,732 | 7 (unchanged) | 1536², `coat_mango.jpg` 437,634 |
+| `cash.glb` | 967,096 | 7,296 (7,000 + 296 fin) | 9,804 | 7 (unchanged) | 1536², `coat_cash.jpg` 334,937 |
+| `cat_base.glb` | 591,856 | 6,000 | 8,508 | 7 (unchanged) | 512² sleeper and spectator coats |
 
 Before this profile (the 12k pass): 1,237,792 / 1,128,456 / 803,516 bytes, 12,000 / 12,000 / 9,000 body triangles,
 2048² hero coats and 1024² `cat_base` coats.
@@ -111,15 +119,15 @@ Before this profile (the 12k pass): 1,237,792 / 1,128,456 / 803,516 bytes, 12,00
 
 | File | Bytes | Contents |
 |---|---|---|
-| `mango.glb` | 1,059,004 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
-| `cash.glb` | 962,924 | Black tuxedo with a two-bite notch in the LEFT ear, heavier jowls and a wedge face. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
-| `cat_base.glb` | 592,068 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² sleeper coat |
-| `coat_mango.jpg`, `coat_cash.jpg` | 446,381 / 330,270 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
-| `coat_sleeper/brownTabby/black/calico/grey.jpg` | 73,941 / 73,490 / 36,240 / 73,929 / 52,279 | 512² atlases on `cat_base.glb`'s UV layout |
+| `mango.glb` | 1,045,132 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
+| `cash.glb` | 967,096 | Black tuxedo with a two-bite notch in the LEFT ear, heavier jowls and a wedge face. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
+| `cat_base.glb` | 591,856 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² sleeper coat |
+| `coat_mango.jpg`, `coat_cash.jpg` | 437,634 / 334,937 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
+| `coat_sleeper/brownTabby/black/calico/grey.jpg` | 74,835 / 74,850 / 37,082 / 74,274 / 52,784 | 512² atlases on `cat_base.glb`'s UV layout |
 | `coats.json` | 1,591 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 3.70 MB (5.07 MB before). Mango holds 9,732 triangles: body 7,224, eyes 2 × 440, lids 2 × 456, mouth 524,
-whiskers 192; Cash 9,804; the base mesh 8,506 (body 5,998). That is 7 draw calls per cat plus a hidden LINES guide on
+All cat files total 3.69 MB (5.07 MB before). Mango holds 9,732 triangles: body 7,224, eyes 2 × 440, lids 2 × 456, mouth 524,
+whiskers 192; Cash 9,804; the base mesh 8,508 (body 6,000). That is 7 draw calls per cat plus a hidden LINES guide on
 Mango, and 4 shadow-pass draws (body, lids, mouth).
 
 ## Rebuild
@@ -128,7 +136,7 @@ Run from the repo root, with the portable Blender outside the repo:
 
 ```sh
 BL=../.cat-beef-tools/blender/blender-5.2.6-windows-x64/blender.exe
-# full build (about 7.5 min for all three on a Ryzen AI 9 365: about 2.5 min a hero, 3 min for base with its five
+# full build (7.5–8 min for all three on a Ryzen AI 9 365: about 2.5 min a hero, 3 min for base with its five
 # coats). Writes the GLBs, coats, coats.json and _build/report.json. CATBEEF_CATS_OUT=<dir> writes to a scratch folder
 "$BL" -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- --only base,mango,cash --dump_maps
 #   hero options: --profile hero|classic (every cat), --base_profile hero|classic (cat_base only),
@@ -385,7 +393,7 @@ skin point over the upper-arm joints; head width: across the head in front of th
 | Ear tip height | 0.42 | 0.431 | 0.431 | 0.426 / 0.426 |
 | Nose to rump | 0.575 | 0.562 | 0.554 | 0.570 / 0.564 |
 | Withers skin line (midline) | 0.285 shoulder height | 0.320 | 0.320 | 0.324 / 0.334 |
-| Head width including jowls and ruffs | 0.13 | 0.179 | 0.184 | 0.167 / 0.171 |
+| Head width including jowls and ruffs | 0.13 | 0.177 | 0.181 | 0.167 / 0.171 |
 
 The withers sit higher than the shoulder joint because the neck and scruff blend over the shoulders. The heads are
 wider on purpose: the art calls for jowly cheeks with full ruffs. Nose to rump is shorter than before because the

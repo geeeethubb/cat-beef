@@ -469,7 +469,9 @@ def _hero_tail(J, heavy, brush=1.0):
 
 def _hero_cheek_ruffs(heavy):
     """Cheek ruffs (art 03, 08): a full fan of fur behind each jowl, under the ear: one mass per side under
-    locks combed out, back and down (no crevice under the eye for the AO to darken)."""
+    locks combed out, back and down (no crevice under the eye for the AO to darken). The locks' flat faces tilt up
+    a little (normal y 0.30): upright plates showed the low combat lens a rim that faced down and out, which the
+    key light missed, the dark notches behind Mango's eye."""
     node = Node("ruffs")
     w = 1.03 if heavy else 1.0
     for s, side in _sides():
@@ -480,7 +482,7 @@ def _hero_cheek_ruffs(heavy):
                               ((0.0555, 0.2805, 0.2200), (0.0750, 0.2640, 0.2070), 0.0095)):
             b = _sx(base, s, w)
             tp = _sx(tip, s, w)
-            out = normalize(np.array([s * 1.0, 0.0, -0.35]))
+            out = normalize(np.array([s * 1.0, 0.30, -0.35]))
             node.add(_lock(b, tp, hw, thick=0.0085, rnd=0.0020, normal=out), 0.0065)
     return node
 
