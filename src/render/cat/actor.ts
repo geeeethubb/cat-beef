@@ -715,6 +715,8 @@ export class CatActor {
         // ending's contact solve (src/game/ending.ts) rests the lowest skinned vertex on the hood heightfield.
         const C = ENDING.curl
         p.root.yaw += C.rootYaw
+        p.root.pitch += C.rootPitch
+        p.root.roll += C.rootRoll
         p.root.y -= CURL_DROP
         p.rot('pelvis', ...C.pelvis).rot('spine', ...C.spine).rot('chest', ...C.chest).rot('neck', ...C.neck).rot('head', ...C.head)
         // the "?" of the rest tail laid flat on the hood, then wrapped round the front of the donut: each joint
@@ -728,6 +730,7 @@ export class CatActor {
         }
         for (const s of ['L', 'R'] as const) {
           p.rot(`upperarm_${s}`, ...C.upperarm).rot(`forearm_${s}`, ...C.forearm).rot(`paw_${s}`, ...C.paw)
+          if (s === 'R') p.rot('upperarm_R', ...C.upperarmR)
           p.rot(`thigh_${s}`, ...C.thigh).rot(`shin_${s}`, ...C.shin).rot(`hock_${s}`, ...C.hock)
         }
         Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })

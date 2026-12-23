@@ -560,15 +560,22 @@ export const ending = {
   /**
    * The sleeper's curl (art 07): belly down on the hood, forelegs folded flat under the chin, hind legs tucked
    * along the flank. Joint angles in degrees (rx pitch, ry yaw, rz roll); the contact solve sets the height.
+   * rootPitch/rootRoll lay the bent body down on the hood: untilted, the contact solve rested the chest and forepaws
+   * and left the hips 41 mm and the tail 61 mm in the air; tilted, the folded paws, chest, belly and hips all rest
+   * within 8 mm of the lowest point and the tail within 9 (searched on a grid, every skinned vertex). upperarmR: the
+   * tilt lifts the right foreleg, which reaches back down.
    */
   curl: {
     rootYaw: -25,
+    rootPitch: -5,
+    rootRoll: -8,
     pelvis: [0, -60, 0],
     spine: [0, 40, 0],
     chest: [-12, 40, 0],
     neck: [18, 45, 0],
     head: [6, 35, -6],
     upperarm: [-70, 0, 0],
+    upperarmR: [6, 0, 0],
     forearm: [25, 0, 0],
     paw: [0, 0, 0],
     thigh: [-40, 0, 0],
