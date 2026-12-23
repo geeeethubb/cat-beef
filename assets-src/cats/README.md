@@ -516,7 +516,12 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
 13. **Lids (cats4).** Note 4's eye emissive is now iris × 0.28 on spectators, 0.34 on Mango and 0.50 on Cash
     (`paint.EYE_GLOW`). The bigger almond only reads if the acting opens it: hold Cash's duel lids at 0.40 (23°)
     or less outside blinks and short squint accents (now 0.48-0.56, 0.64-0.69 at 2.2 and 3.3 s); Mango's 0.30
-    (17.4°) already shows about 190 of 289 mm².
+    (17.4°) already shows about 190 of 289 mm². The slit pupil also needs the gaze near the opening's centre: the
+    rival lock (`actor.ts`, `pose.eyeLimit` 34°, 40-44° in some actions) yaws Cash's eyes 30-44° toward Mango at
+    1.93-5.0 s and pitches Mango's 17-29° down at 0.6 and 4.3-5.0 s (39° at 3.26 s; eye bone angles probed in the
+    anim lab, attract plan, seed 7). The slit shows in the lab's forward-looking close-ups but not at game framing,
+    where it sits at the nasal or lower edge of the opening or under the lid (judged from 2.5x crops). A smaller
+    face-off clamp is the acting's call and is untested here.
 14. **Mouth corner and chain (cats4).** The fighters' commissure moved 6 mm forward (`mouth_corner_*`, the smug and
     smug_L morphs follow it). Mango's thicker neck moved the chain guide 4.3 mm out on each side and its lowest point
     7.2 mm down; the chain follows the guide.
@@ -564,7 +569,9 @@ in `actions.ts`, 0.172 m) still hold.
   line through the 3 mm lip gap. Lip curl and a real commissure fold still need mouth geometry and weights.
 - **Eyes under the acting's lids.** The eyes are bigger and brighter (cats4), but the duel holds Cash's lids at
   0.48-0.69 (28-40°), which hides 55-79% of the open eye; at 0.40 he would show 158 mm² (`actions.ts`, `tuning.ts`
-  belong to the acting).
+  belong to the acting). The rival lock turns the eyes 30-44° (Cash, yaw) and 17-39° (Mango, pitch) off the opening's
+  centre, so the slit pupil is not visible at game framing (note 13). The catchlight reads in 8x crops but is pale
+  against the brighter iris: strength 3.0 was tried and looked the same as 1.8, so 1.8 ships.
 - **Brisket in the finisher wind-up.** The pleat fan and the crease are gone (33 ms steps over 6.28–6.75 s); a dark
   triangle stays under the chest between the raised forelegs (down-facing planes the key does not reach).
 - **Tails.** Soft tufted tubes now (no shards); art 02's tails are fuller and curl into a plume, and Cash's black
