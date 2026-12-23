@@ -83,6 +83,17 @@ const EXPECT: Record<string, { outcome: 'win' | 'loss' | 'tie'; reason: 'ko' | '
       assert.ok(hints(ev).includes('too-early'))
     },
   },
+  v2pulse: {
+    outcome: 'win',
+    reason: 'ko',
+    check: (ev) => {
+      // the duck on the shoulder pump is forgiven: no struck, the 'wait' hint once, both swipes ducked
+      assert.ok(ev.some((e) => e.type === 'earlyDuck' && e.pulse === true), 'a forgiven pulse duck')
+      assert.ok(hints(ev).includes('wait'))
+      assert.equal(count(ev, 'struck'), 0)
+      assert.ok(count(ev, 'bigSlap') >= 1)
+    },
+  },
   [V2_SPAM]: { outcome: 'loss', reason: 'ko', check: (ev) => assert.equal(count(ev, 'dodge'), 0) },
 }
 

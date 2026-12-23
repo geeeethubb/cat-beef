@@ -59,6 +59,8 @@ export const V2_PLANS: Readonly<Record<string, V2Plan>> = {
   v2big: { attacks: ['swat'], sleeper: true, exchanges: [CLEAN] },
   /** Too early: a duck just before the warning, a second press inside the wobble, struck; then a clean exchange. */
   v2early: { attacks: ['swat'], exchanges: [{ earlyAt: -120, duckAt: [200] }, CLEAN] },
+  /** The double's forgiven pulse duck (R3C2-02): a DUCK on the shoulder pump ("Wait for it!", the 'wait' hint), then both swipes ducked and the big slap. */
+  v2pulse: { attacks: ['double'], exchanges: [{ earlyAt: -400, duckAt: [300, 330], replyAt: 300 }] },
 }
 
 /** v2spam: mashing BAP every 90-200 ms (seeded), never looking at Cash. */

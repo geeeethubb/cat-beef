@@ -63,7 +63,7 @@ type CallKind = 'gold' | 'big' | 'cyan' | 'steel' | 'red' | 'white'
 type CashCue = 'pulse' | 'guard' | 'tell'
 
 /** Callout text and look per event (null: no callout). `lead`: the one cue it announces, which never clears it. */
-function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number; lead?: CashCue } | null {
+function callFor(e: GameEvent, gap: boolean): { text: string; kind: CallKind; ms: number; lead?: CashCue } | null {
   switch (e.type) {
     case 'playBap':
       return e.first ? { text: 'Bap!', kind: 'gold', ms: 700 } : null
@@ -74,6 +74,9 @@ function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number; lead
     case 'whiff':
       return { text: e.at === 'short' ? 'Wobbly!' : 'Whiff', kind: 'white', ms: 700 }
     case 'earlyDuck':
+      // a duck on the double's shoulder pump is forgiven (R3C2-02): not a mistake, so no "Too early" (C3-05); between
+      // the swipes "One more!" already says it
+      if (e.pulse) return gap ? null : { text: 'Wait for it!', kind: 'cyan', ms: 800, lead: 'pulse' }
       return { text: 'Too early', kind: 'white', ms: 700 }
     case 'wobble':
       return { text: 'Wobbly!', kind: 'white', ms: 600 }
@@ -421,12 +424,15 @@ export function createV2(ctx: V2Ctx): V2Part {
   let callT = -Infinity
   let callMs = 1
   let callLead: CashCue | null = null
+  /** Between the double's two swipes (after the first duck, before the second warning). */
+  let gap = false
 
   /**
    * Cash opens a new beat (a shoulder pulse, the guard's shield, the warning): the last callout reports something
    * already over and must not sit on the beat where the player has to watch him (C3-01: a fading "Quick slap!" stayed
    * up through the double's first pulse). It fades in 90 ms from where it is, worked out on the HUD clock from its
-   * keyframes. A callout that announces this very cue ("One more!" before the second swipe) stays.
+   * keyframes. A callout that announces this very cue ("One more!" before the second swipe, "Wait for it!" through
+   * the second pulse) stays.
    */
   function yieldCall(t: number, cue: CashCue): void {
     if (callLead === cue || !Number.isFinite(callT)) return
@@ -473,6 +479,7 @@ export function createV2(ctx: V2Ctx): V2Part {
     callIn.style.opacity = '0'
     callT = -Infinity
     callLead = null
+    gap = false
     setHint('', -Infinity)
     lessonLine = ''
   }
@@ -491,6 +498,9 @@ export function createV2(ctx: V2Ctx): V2Part {
         break
       case 'shield':
         if (e.cause === 'guard') yieldCall(t, 'guard')
+        break
+      case 'exchangeOver':
+        gap = false
         break
       case 'lessonStep':
         lessonStep = e.step
@@ -512,7 +522,10 @@ export function createV2(ctx: V2Ctx): V2Part {
         // "Paw up front: wait, then duck" is stale once the shield drops or the paw pulls back: the line fades
         // (the lost-point hints keep their time)
         if (hintId === 'shield') setHint(lessonStep ? lessonLine : '', Infinity)
-        if (e.type === 'tellStart') yieldCall(t, 'tell')
+        if (e.type === 'tellStart') {
+          gap = false
+          yieldCall(t, 'tell')
+        }
         break
       case 'playBap':
         // the lesson's free bap landed (the title tap is one): its "Bap him!" line has done its job and would read as
@@ -523,6 +536,7 @@ export function createV2(ctx: V2Ctx): V2Part {
         }
         break
       case 'struck':
+        gap = false
         play(vignette, [{ opacity: 0 }, { opacity: 1, offset: 0.14 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
         break
       case 'roundEnd':
@@ -531,7 +545,8 @@ export function createV2(ctx: V2Ctx): V2Part {
         lessonLine = ''
         return
     }
-    const c = callFor(e)
+    const c = callFor(e, gap)
+    if (e.type === 'dodge' && e.reply === false) gap = true
     // the title reel plays its fight under the title text: no callouts there, nor announcements of them (C3-01)
     if (c && !attract) {
       callout(c.text, c.kind, c.ms, c.lead ?? null)
