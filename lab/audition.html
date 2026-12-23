@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Cat Beef — blind A/B/C of Cash's chew voice</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --bg: #140f0b;
+        --panel: #221911;
+        --line: #3a2a1d;
+        --text: #f3e6d4;
+        --dim: #a8927a;
+        --mango: #ffc21a;
+        --cash: #1ee6ff;
+        --hot: #ff6a3d;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: radial-gradient(120% 70% at 50% 0%, #2c1d12 0%, var(--bg) 60%);
+        color: var(--text);
+        font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        min-height: 100vh;
+        padding: 14px max(14px, env(safe-area-inset-right)) 40px max(14px, env(safe-area-inset-left));
+        max-width: 760px;
+        margin-inline: auto;
+      }
+      h1 { margin: 0 0 6px; font-size: 21px; font-style: italic; font-weight: 900; color: var(--mango); }
+      h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--dim); }
+      p { margin: 6px 0; color: var(--dim); }
+      section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 12px 0; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0; }
+      button, select {
+        appearance: none; border: 1px solid var(--line); background: #2e2217; color: var(--text);
+        padding: 9px 13px; border-radius: 9px; font: inherit; font-weight: 600; cursor: pointer; min-height: 42px;
+      }
+      button.play { min-width: 92px; font-size: 18px; }
+      button.on { background: var(--cash); color: #0b0b0b; border-color: var(--cash); }
+      button.pick.on { background: var(--mango); border-color: var(--mango); }
+      button:disabled { opacity: 0.45; cursor: default; }
+      table { border-collapse: collapse; width: 100%; font-size: 13px; }
+      th, td { border-bottom: 1px solid var(--line); padding: 5px 6px; text-align: left; }
+      .hidden { display: none; }
+      .note { font-size: 13px; }
+      code { color: var(--cash); }
+      #err { color: var(--hot); }
+    </style>
+  </head>
+  <body>
+    <h1>Cash's chew voice: blind A/B/C</h1>
+    <p>
+      The same round three ways, rendered offline through the game's engine and matched in EBU R128 loudness (each clip
+      turned down to the quietest, none turned up). Each kind is shuffled on its own, on every load. Listen, pick the most natural
+      cat for each kind, then reveal. Nothing is recorded: no microphone, no upload.
+    </p>
+    <p id="err" class="hidden"></p>
+    <section id="setup">
+      <h2>Excerpt</h2>
+      <div class="row">
+        <select id="excerpt" aria-label="Excerpt"></select>
+        <button id="stop" type="button">Stop</button>
+        <button id="shuffle" type="button">New order</button>
+      </div>
+      <p class="note" id="round"></p>
+    </section>
+    <section>
+      <h2>Cash's voice alone</h2>
+      <div class="row" data-kind="voice"></div>
+      <div class="row"><button type="button" class="all" data-kind="voice">Play X, Y, Z in turn</button></div>
+      <p class="note">Most natural:</p>
+      <div class="row" data-pick="voice"></div>
+    </section>
+    <section>
+      <h2>The whole round (street, hits, both cats)</h2>
+      <div class="row" data-kind="mix"></div>
+      <div class="row"><button type="button" class="all" data-kind="mix">Play X, Y, Z in turn</button></div>
+      <p class="note">Most natural:</p>
+      <div class="row" data-pick="mix"></div>
+    </section>
+    <section>
+      <div class="row"><button id="reveal" type="button">Reveal</button></div>
+      <div id="answer" class="hidden">
+        <table id="table"></table>
+        <p class="note">
+          A: the V1 chain (la/wu syllables cut from the yowls, pitched to one note, glided, a wet gum smack on each beat).
+          B: one whole recorded yowl per breath at its native speed, no synthetic mouth sound (the game's default).
+          C: two different whole yowls per chew, a breath apart.
+        </p>
+      </div>
+    </section>
+    <script type="module" src="./audition.ts"></script>
+  </body>
+</html>

@@ -6,8 +6,10 @@
 //   C  two different whole yowls per chew a breath apart (?chew=C)
 //
 // The same round (plan and seed) is played in capture mode three times and rendered through the game's own engine and
-// mix (__catbeef.renderAudio): Cash's voice alone and the full mix. Every clip is then measured with ffmpeg's EBU R128
-// filter and attenuated to the quietest clip's integrated loudness of its kind, so no version wins by being louder.
+// mix: the full mix (__catbeef.renderAudio, street bed included) and Cash's voice alone (the round's own audio calls for
+// his voice and the tell that chokes it, replayed offline in the lab page with no street bed). Every clip is then
+// measured with ffmpeg's EBU R128 filter and attenuated to the quietest clip's integrated loudness of its kind, so no
+// version wins by being louder.
 // The clips, a loudness table and the manifest lab/audition.html reads are written to captures/v2sound/abc/
 // (git-ignored; nothing here is committed).
 //
@@ -35,24 +37,50 @@ mkdirSync(out, { recursive: true })
 /** Cash's chew voice in each version (the isolated render keeps only these cues). */
 const VOICE = { A: ['lawu'], B: ['cashPhrase'], C: ['cashPhrase'] }
 const browser = await chromium.launch({ channel: args.browser ?? 'msedge', headless: true, args: ['--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--use-angle=d3d11'] })
+// the voice alone renders in the lab page: the engine and mix with no street bed
+const lab = await browser.newPage()
+await lab.goto(`${base}/lab/audio.html`)
+await lab.waitForTimeout(1500)
 const clips = []
+/** The round's chews (sim ms; the same in every version: the chew mode changes only Cash's voice and jaw). */
+let chews = []
 for (const v of ['A', 'B', 'C']) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await page.goto(`${base}/?capture=1&plan=${plan}&seed=${seed}&chew=${v}&audiodebug=1`)
   await page.waitForFunction(() => window.__catbeef?.ready === true, null, { timeout: 60000 })
   for (let t = 0; t <= to; t += 500) await page.evaluate((ms) => window.__catbeef.seek(ms), t)
-  for (const [kind, pick] of [['voice', { only: VOICE[v] }], ['mix', undefined]]) {
-    const b64 = await page.evaluate(async ([a, b, p]) => window.__catbeef.renderAudio(a, b, p), [0, to, pick])
+  // Cash's voice: its plays, their stops and the tells (they choke it), as the director called them
+  const calls = await page.evaluate(() => window.__catbeef.audioCalls())
+  const ids = new Set(calls.filter((c) => c.m === 'play' && VOICE[v].includes(c.cue)).map((c) => c.id))
+  const voiceCalls = calls.filter((c) => (c.m === 'play' && ids.has(c.id)) || (c.m === 'stop' && ids.has(c.id)) || c.m === 'tell' || c.m === 'stopAll')
+  writeFileSync(join(out, `calls-${plan}-s${seed}-${v}.json`), JSON.stringify(voiceCalls, null, 1))
+  const voiceB64 = await lab.evaluate(async ([ms, log]) => {
+    const off = await import('/src/audio/offline.ts')
+    const rec = await import('/src/audio/record.ts')
+    const r = await off.renderScript(ms, (e) => rec.replayCalls(e, log, 0), { limiter: true })
+    const bytes = off.encodeWav(r.buffer)
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    return btoa(bin)
+  }, [to, voiceCalls])
+  const mixB64 = await page.evaluate(async ([a, b]) => window.__catbeef.renderAudio(a, b), [0, to])
+  for (const [kind, b64] of [['voice', voiceB64], ['mix', mixB64]]) {
     const raw = join(out, `raw-${plan}-s${seed}-${v}-${kind}.wav`)
     writeFileSync(raw, Buffer.from(b64, 'base64'))
     clips.push({ version: v, kind, raw })
   }
+  if (v === 'B') {
+    const ev = await page.evaluate(() => window.__catbeef.events())
+    const ends = ev.filter((e) => e.type === 'tellStart' || e.type === 'bap' || e.type === 'roundEnd').map((e) => e.t)
+    chews = ev.filter((e) => e.type === 'chewStart' || e.type === 'chewResume').map((e) => ({ from: e.t, to: Math.min(e.t + e.durationMs, ...ends.filter((t) => t > e.t)) }))
+  }
   const debug = await page.evaluate(() => (window.__catbeefAudioDebug?.log ?? []).filter((l) => l.ctx === 'offline'))
-  const voice = debug.filter((l) => VOICE[v].includes(l.cue))
+  const voice = debug.filter((l) => VOICE[v].includes(l.cue) && !l.skipped)
   writeFileSync(join(out, `debug-${plan}-s${seed}-${v}.json`), JSON.stringify(debug, null, 1))
-  clips.filter((c) => c.version === v).forEach((c) => (c.voices = voice.length / 2))
+  clips.filter((c) => c.version === v).forEach((c) => (c.voices = voice.length))
   await page.close()
 }
+await lab.close()
 await browser.close()
 
 /** EBU R128 integrated loudness (LUFS), loudness range and true-peak-ish sample peak, from ffmpeg. */
@@ -77,7 +105,7 @@ for (const kind of ['voice', 'mix']) {
   }
 }
 const table = [
-  `Round: plan=${plan} seed=${seed}, 0-${to} ms, rendered offline through the game's engine and mix (limiter on).`,
+  `Round: plan=${plan} seed=${seed}, 0-${to} ms, rendered offline through the game's engine and mix (limiter on). Voice: Cash's chew voice alone (no street bed); mix: the whole round with the street.`,
   'Loudness: ffmpeg ebur128 (EBU R128 integrated, LRA, sample peak). Each kind matched to its quietest clip (turned down only).',
   '',
   '| Version | Kind | Integrated before (LUFS) | Gain (dB) | Integrated after (LUFS) | LRA (LU) | Peak after (dBFS) | Cash voice plays |',
@@ -87,6 +115,6 @@ const table = [
 writeFileSync(join(out, 'loudness.md'), table + '\n')
 writeFileSync(
   join(out, 'abc.json'),
-  JSON.stringify({ plan, seed, toMs: to, made: new Date().toISOString(), clips: clips.map((c) => ({ version: c.version, kind: c.kind, file: c.file, lufs: c.after.I, gainDb: c.gainDb })) }, null, 1),
+  JSON.stringify({ plan, seed, toMs: to, made: new Date().toISOString(), chews, clips: clips.map((c) => ({ version: c.version, kind: c.kind, file: c.file, lufs: c.after.I, gainDb: c.gainDb })) }, null, 1),
 )
 console.log(table)
