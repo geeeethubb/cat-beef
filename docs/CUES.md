@@ -123,6 +123,16 @@ Over 40 capture rounds (`attract`, `clean`, `loss`, `tie`, `spam`, `flinch`, `wh
 What it costs:
 
 - **The silence before the tell is longer on average.** From the phrase's end to the tell it is now 10–190 ms, median 116 ms (before: 10–188 ms, median 59 ms). The worst case is the same, but the gap is near it more often. A gap the player reads as the tell's silence could start a flinch. No player has tried it; `silenceMs` is the knob.
+
+  `silenceMs` trades that gap against fades and late starts. The planner was fed the same 125 captured chews (`rounds2/`, the gloats left out) at four settings:
+
+  | `silenceMs` | Faded (worst cut) | Gap before the tell: median / worst | Late starts (worst) |
+  |---|---|---|---|
+  | 60 | 11 of 125 (11.6 %) | 60 / 60 ms | 79 (277 ms) |
+  | 100 | 5 (11.6 %) | 100 / 100 ms | 73 (281 ms) |
+  | 140 | 3 (11.6 %) | 116 / 140 ms | 50 (279 ms) |
+  | 190 (shipped, the V2 review's "about 200 ms") | 3 (11.6 %) | 116 / 190 ms | 32 (229 ms) |
+
 - **Cash sometimes answers later.** 32 phrases start late, by up to 229 ms (median 0; the planner allows 300), so that they end near the tell. After a grumble of Mango's, that is on top of the 70 ms answer gap.
 - **An early bap hears less of a late phrase.** In 15 of the 125 chews a bap cuts the chew short. The yowl heard before the bap is 21–545 ms, median 340 ms (before: 21–770 ms, median 340 ms), and none goes unheard. The first chew of `attract` seed 7 is the worst case: the bot baps at 2210 ms, and Cash's whole take 1 starts at 2047 ms, so 163 ms of it sounds (before: 340 ms of a faded take 0 from 1870 ms).
 
