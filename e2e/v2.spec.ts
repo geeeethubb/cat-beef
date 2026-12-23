@@ -581,30 +581,26 @@ test.describe('V2 visits (real clock)', () => {
     expect(only(await gameEvents(page), 'roundStart').length, 'Help never starts a round').toBe(0)
   })
 
-  test('the Classic controls toggle switches the rules for the next load and back (stored)', async ({ page }) => {
+  test('the Classic controls toggle switches the rules and back without a reload (stored)', async ({ page }) => {
     test.setTimeout(120_000)
     const cdp = await page.context().newCDPSession(page)
-    /** Tap through CDP: the toggle reloads the page, which tears down the touch helper's input log. */
-    async function tapReload(b: Box): Promise<void> {
+    async function tapToggle(b: Box): Promise<void> {
       const at = { ...mid(b), id: 0, radiusX: 3, radiusY: 3, force: 1 }
-      const reloaded = page.waitForEvent('load')
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-      await reloaded
-      await expect.poll(() => page.evaluate(() => (window as unknown as Partial<V2Window>).__catbeef?.ready === true), { timeout: 60_000 }).toBe(true)
     }
     await open(page, `/?seed=${SEED}`)
     expect(await page.evaluate(() => (window as unknown as V2Window).__catbeef.controls()), 'V2 is the default').toBe('beginner')
     await expect(page.locator('.cbh')).toHaveAttribute('data-controls', 'beginner')
     await expect(page.locator('.cbh-toggle--classic')).toHaveAttribute('aria-pressed', 'false')
-    await tapReload(await seen(page, '.cbh-toggle--classic', 'the Classic toggle on the title'))
-    expect(await page.evaluate(() => (window as unknown as V2Window).__catbeef.controls()), 'the toggle picks classic').toBe('classic')
+    await tapToggle(await seen(page, '.cbh-toggle--classic', 'the Classic toggle on the title'))
+    await expect.poll(() => page.evaluate(() => (window as unknown as V2Window).__catbeef.controls()), { timeout: 5000 }).toBe('classic')
     expect(await stored(page, 'catbeef.controls')).toBe('classic')
     await expect(page.locator('.cbh')).toHaveAttribute('data-controls', 'classic')
     await expect(page.locator('.cbh-toggle--classic')).toHaveAttribute('aria-pressed', 'true')
     expect(await box(page, '.cbh-toggle--help'), 'no Help in classic').toBeNull()
-    await tapReload(await seen(page, '.cbh-toggle--classic', 'the Classic toggle in classic'))
-    expect(await page.evaluate(() => (window as unknown as V2Window).__catbeef.controls()), 'and back to V2').toBe('beginner')
+    await tapToggle(await seen(page, '.cbh-toggle--classic', 'the Classic toggle in classic'))
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __catbeef: { controls(): string } }).__catbeef.controls()), { timeout: 5000 }).toBe('beginner')
     expect(await stored(page, 'catbeef.controls')).toBe('beginner')
     // the URL still wins for a session: ?controls=classic plays classic whatever is stored
     await open(page, `/?seed=${SEED}&controls=classic`)

@@ -1412,8 +1412,12 @@ export class Director {
     }
     place(mango, this.v2 ? F.mango.duelPos : F.mango.pos, this.v2 ? F.mango.duelYawDeg : F.mango.yawDeg)
     place(cash, this.v2 ? F.cash.duelPos : F.cash.pos, this.v2 ? F.cash.duelYawDeg : F.cash.yawDeg)
+    // a loss (or a KO) can leave one fighter culled off the ending lens; reveal both before the duel fit
+    this.cast.culling?.reveal(mango)
+    this.cast.culling?.reveal(cash)
     this.fitDuel()
     sleeper.holder.visible = false
+    sleeper.holder.scale.setScalar(1)
     sleeper.clearClips()
     for (const [i, s] of this.cast.spectators.entries()) {
       const sp = layout.spectators[i]!
@@ -1431,16 +1435,18 @@ export class Director {
       this.train.start = Infinity
     }
     this.trainAt = t + introMs + 5200 + this.rng.range(0, 2600)
-    // camera: wide establishing → low combat angle (art 02 → 04), or the title lens behind the title;
-    // rematches are a quick whoosh back
+    // camera: wide establishing → low combat angle (art 02 → 04), or the title lens behind the title.
+    // Rematches cut straight to the fight lens so the ending close-up, follow or push cannot linger.
+    this.cam.resetLens()
+    const camT = this.show(t)
     if (introMs >= 1000 && !this.reducedMotion && !this.v2Lesson) {
-      this.cam.cut(this.replay ? 'overShoulder' : 'intro', t)
+      this.cam.cut(this.replay ? 'overShoulder' : 'intro', camT)
       const hold = this.attract && !this.replay ? SHOW.titleHoldMs : 120
       // in fights the aim swings onto the cats early so both faces stay whole through the crane move (V2's still duel
       // lens too: with the aim on the position's curve Cash's head passed 37-48 px from the right edge at 800-950 ms)
       const fight = this.closeCam || (this.v2 && !this.attract && !this.replay)
-      this.cam.move(this.home, t + hold, introMs - hold - 40, 'inOut', fight ? 'out' : undefined)
-    } else this.cam.move(this.home, t, Math.min(introMs, 420), 'out')
+      this.cam.move(this.home, camT + hold, introMs - hold - 40, 'inOut', fight ? 'out' : undefined)
+    } else this.cam.cut(this.home, camT)
     // intro acting: Mango sizes Cash up, Cash answers
     this.act(mango, 'taunt', t + introMs * 0.45)
     this.act(cash, 'answerTilt', t + introMs * 0.45 + acting.rivalOffsetMs)

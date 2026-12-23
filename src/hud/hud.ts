@@ -189,6 +189,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   ds.btns = '0'
   ds.replay = '0'
   ds.busy = '0'
+  ds.pause = '0'
 
   const anims = new Map<Element, Animation>()
   /** When each callout started (HUD clock) and for how long, so it can give way to a prompt. */
@@ -723,7 +724,7 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const [v2Layer, v2Help] = v2.layers as [HTMLElement, HTMLElement]
   ds.controls = 'classic'
 
-  hud.append(scrim, vignette, top, bot, res, title, pause, v2Layer, toggles, v2Help, busyRing, sr)
+  hud.append(scrim, vignette, top, bot, res, title, pause, v2Layer, v2.pauseBtn, toggles, v2Help, busyRing, sr)
   root.append(hud)
 
   // ---------------------------------------------------------------- animation helpers
@@ -1137,6 +1138,10 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     }
     const bv = barVisible() && !replay ? '1' : '0'
     if (ds.bar !== bv) ds.bar = bv
+    // Pause stays on the fight HUD in both rule sets, so Classic can reach the settings toggles without a reload.
+    const clockOut = v.controls === 'beginner' && !!v.v2?.clockOut
+    const pauseOn = v.screen === 'fight' && !replay && !clockOut ? '1' : '0'
+    if (ds.pause !== pauseOn) ds.pause = pauseOn
 
     // Nerve bars (on their own clock, see HudOptions.barNow) and the round clock.
     const bt = nf(barNow())

@@ -569,6 +569,7 @@
 
 /* ------------------------------------------------------------------ in-fight pause (under the clock) */
 .cbh-v2pause {
+  position: absolute;
   top: calc(var(--st) + var(--u) * 104);
   left: calc(var(--u) * 411.5);
   width: calc(var(--u) * 118);
@@ -577,6 +578,7 @@
   visibility: hidden;
   transition: opacity 0.16s ease-out, visibility 0s linear 0.16s;
 }
+.cbh[data-pause='1'] .cbh-v2pause,
 .cbh-v2[data-pause='1'] .cbh-v2pause {
   opacity: 1;
   visibility: visible;
