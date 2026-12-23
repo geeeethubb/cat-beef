@@ -72,6 +72,28 @@ export const BEGINNER_V2: V2Model = {
   replyReact: [480, 0.35],
 }
 
+/**
+ * A first-session player who copies the lesson's three steps literally (CatBeef-V2 first-minute skill: learning by
+ * imitation): BAP when Cash starts chewing (the lesson's first, free bap), DUCK when the paw goes back, BAP when the
+ * paw is stuck in the air. Honest-speed reactions, no jumping the gun, no extra baps; it never reads the shoulder
+ * stamps, so after the first duck of a double (or a flurry) it baps as the lesson taught (a whiff in the gap).
+ */
+export const IMITATION_V2: V2Model = {
+  name: 'imitation',
+  react: [380, 0.25],
+  lapse: 0.04,
+  panic: 0,
+  quick: 1,
+  chewReact: [420, 0.3],
+  extra: 0,
+  early: 0,
+  shieldBap: 0.5,
+  pulseRead: 0,
+  confuse: 1,
+  reply: 1,
+  replyReact: [380, 0.25],
+}
+
 function gauss(rng: Rng): number {
   const u = 1 - rng.next()
   const v = rng.next()
@@ -336,6 +358,7 @@ export class SharpV2 implements BeginnerPlayer {
 /** The models the balance tool and tests measure, by name. */
 export const V2_MODELS: Readonly<Record<string, (seed: number) => BeginnerPlayer>> = {
   honest: (s) => new V2Human(HONEST_V2, s),
+  imitation: (s) => new V2Human(IMITATION_V2, s),
   beginner: (s) => new V2Human(BEGINNER_V2, s),
   'spam-bap': spamBap,
   'spam-duck': spamDuck,

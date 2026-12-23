@@ -93,8 +93,10 @@ export interface BeginnerRules {
   readonly nerve: number
   /** Round clock (ms), from the first real chew (after the lesson). */
   readonly roundMs: number
-  /** The warning: DUCK anywhere in [chew, chew + warning) is a perfect duck; at its end the swat lands. */
+  /** The warning: DUCK anywhere in [chew, chew + warning) is a perfect duck; at its end the swat lands. Round one's. */
   readonly warning: number
+  /** The warning's length by round index (rematches), the last entry repeating: round one keeps `warning`. */
+  readonly warnings: readonly number[]
   /** Reply window after a perfect duck on a single swat: one BAP in [duck, duck + reply] is the double slap. */
   readonly reply: number
   /** Reply window after the second perfect duck of a double swat. */
@@ -109,10 +111,8 @@ export interface BeginnerRules {
   readonly swat: number
   /** Cash's guard choice: the forward shield's length. */
   readonly shield: number
-  /** Off balance after an early duck (DUCK not accepted, a bap falls short). */
+  /** Off balance after an early duck: a bap falls short (DUCK always responds). */
   readonly early: number
-  /** Any press while off balance keeps Mango off balance at least this long after it (fumbling never steadies). */
-  readonly extend: number
   /** Off balance after a whiff. */
   readonly whiffLock: number
   /** Off balance after a bap bounces off the shield (the stagger). */
@@ -121,6 +121,9 @@ export interface BeginnerRules {
 
 export const beginner: BeginnerRules
 
+/** The warning (ms) of a round index (0 = the first round): beginner.warnings, the last entry repeating. */
+export function beginnerWarning(rematches?: number): number
+
 export type BeginnerAction = 'bap' | 'duck'
 
 export type BeginnerOutcome =
@@ -128,7 +131,6 @@ export type BeginnerOutcome =
   | 'blocked'
   | 'whiff'
   | 'early'
-  | 'wobble'
   | 'perfect duck'
   | 'hit'
   | 'double slap'

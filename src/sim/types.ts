@@ -94,10 +94,12 @@ export type GameEvent =
   | { type: 'guardDown'; t: number }
   /**
    * V2: the warning (paw pulled BACK, jaw frozen, silent). windowMs: DUCK anywhere in [t, t + windowMs) is a perfect
-   * duck, at t + windowMs the swat lands. swipe 1 or 2 (a double's second warning), double: this is a double swat.
-   * held: the lesson's warning, which waits for DUCK (windowMs NaN, no swat comes). ex -1 in the lesson.
+   * duck, at t + windowMs the swat lands (850 ms in round one, beginnerWarning(rematches) later). swipe 1 (the
+   * first) or 2 (a follow-up: a double's second, a flurry's second and third); nth/of: which swipe of how many (a
+   * flurry swipes three times). double: a multi-swipe attack (a double or a flurry). held: the lesson's warning, which
+   * waits for DUCK (windowMs NaN, no swat comes). ex -1 in the lesson.
    */
-  | { type: 'tellStart'; t: number; ex: number; windowMs?: number; swipe?: 1 | 2; double?: boolean; held?: boolean }
+  | { type: 'tellStart'; t: number; ex: number; windowMs?: number; swipe?: 1 | 2; double?: boolean; held?: boolean; nth?: 1 | 2 | 3; of?: 1 | 2 | 3 }
   /** A swipe outside the tell window (ignored by the rules unless it is a flinch). */
   | { type: 'preSwipe'; t: number }
   /**
@@ -109,12 +111,13 @@ export type GameEvent =
   | { type: 'cheapShot'; t: number; cause: CheapCause; nerve: Nerve }
   /**
    * V2: a perfect duck (Mango pancakes, Cash commits at once and the paw sails overhead: a swat event at the same t).
-   * swipe 1 or 2; reply: this duck opens the reply (a single swat, a double's second swipe, the lesson); lesson.
+   * swipe 1 or 2 (a follow-up), nth/of as tellStart; reply: this duck opens the reply (a single swat, the last swipe of
+   * a double or a flurry, the lesson); lesson.
    */
-  | { type: 'dodge'; t: number; dodgeMs: number; swipe?: 1 | 2; reply?: boolean; lesson?: boolean }
+  | { type: 'dodge'; t: number; dodgeMs: number; swipe?: 1 | 2; reply?: boolean; lesson?: boolean; nth?: 1 | 2 | 3; of?: 1 | 2 | 3 }
   /** Mango loses one nerve. `late` is true when he swiped after the window. */
-  /** V2: the swat landed at the warning's end (late always false); swipe 1 or 2. A hint event follows at the same t. */
-  | { type: 'struck'; t: number; late: boolean; nerve: Nerve; swipe?: 1 | 2 }
+  /** V2: the swat landed at the warning's end (late always false); swipe 1 or 2, nth/of. A hint follows at the same t. */
+  | { type: 'struck'; t: number; late: boolean; nerve: Nerve; swipe?: 1 | 2; nth?: 1 | 2 | 3; of?: 1 | 2 | 3 }
   /** A counter slap (n = 1 or 2). Reported at the press so the slap starts immediately. */
   | { type: 'counterTap'; t: number; n: 1 | 2 }
   | { type: 'finisherOpen'; t: number }
@@ -161,14 +164,14 @@ export type GameEvent =
   | { type: 'clack'; t: number; ex: number; untilT: number }
   /** A BAP that hit nothing: the paw swats short and holds holdMs; Mango is off balance until untilT. */
   | { type: 'whiff'; t: number; ex: number; at: WhiffAt; untilT: number; holdMs: number }
-  /** A DUCK before the warning: Mango pancakes and rises; off balance (no duck) until untilT. */
+  /** A DUCK before the warning: Mango pancakes and rises; a bap falls short until untilT (DUCK always responds). */
   | { type: 'earlyDuck'; t: number; ex: number; untilT: number; pulse?: boolean }
-  /** A DUCK while off balance: not accepted, the wobble grows (until untilT). */
+  /** Not emitted since 8ff159c (DUCK always responds); kept so older logs and presentation code still type-check. */
   | { type: 'wobble'; t: number; ex: number; untilT: number }
-  /** A double swat's announcement: Cash's shoulder pulses (n 1 then 2, inside the chew, before the first warning). */
+  /** A double's or a flurry's announcement: Cash's shoulder pulses (n 1 then 2, inside the chew, before the first warning). */
   | { type: 'pulse'; t: number; ex: number; n: 1 | 2 }
   /** Cash's swipe goes: over a ducked Mango (at the duck, with dodge) or into him (at the warning's end, with struck). */
-  | { type: 'swat'; t: number; ex: number; swipe: 1 | 2; ducked: boolean; lesson?: boolean }
+  | { type: 'swat'; t: number; ex: number; swipe: 1 | 2; ducked: boolean; lesson?: boolean; nth?: 1 | 2 | 3; of?: 1 | 2 | 3 }
   /**
    * Cash is stuck with the paw in the air: one BAP in [t, t + ms] is the counter (the big slap when big). Opens at
    * the perfect duck that earns it (same t as dodge). held: the lesson's reply waits for its BAP (ms NaN).
@@ -246,8 +249,10 @@ export interface BeginnerState {
   readonly ex: number
   /** What Cash does in this exchange (null before the first chew). */
   readonly attack: BeginnerAttack | null
-  /** The swipe the current warning or gap belongs to (0 outside them). */
+  /** The swipe the current warning or gap belongs to: 1 the first, 2 a follow-up (0 outside them). */
   readonly swipe: 0 | 1 | 2
+  /** Which swipe of the attack (1-3; a flurry has three; 0 outside them). */
+  readonly nth: 0 | 1 | 2 | 3
   readonly nerve: Readonly<Nerve>
   readonly clockStart: number
   readonly timeLeftMs: number

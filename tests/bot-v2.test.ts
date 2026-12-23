@@ -79,8 +79,26 @@ const EXPECT: Record<string, { outcome: 'win' | 'loss' | 'tie'; reason: 'ko' | '
     outcome: 'win',
     reason: 'ko',
     check: (ev) => {
-      assert.ok(count(ev, 'wobble') >= 1)
-      assert.ok(hints(ev).includes('too-early'))
+      // V3 (8ff159c's repeat-duck rule): no wobble refuses a duck any more; the early duck alone is no shield, so the
+      // swat lands with the too-early hint (this replaces the old "a second press inside the wobble" assertion)
+      assert.equal(count(ev, 'wobble'), 0)
+      assert.ok(count(ev, 'earlyDuck') >= 1)
+      const s = ev.find((e) => e.type === 'struck')
+      assert.ok(s, 'the swat lands')
+      const h = ev[ev.indexOf(s!) + 1]
+      assert.ok(h && h.type === 'hint' && h.id === 'too-early', 'with the too-early hint')
+      assert.equal(count(ev, 'struck'), 1)
+    },
+  },
+  v2retry: {
+    outcome: 'win',
+    reason: 'ko',
+    check: (ev) => {
+      // an early duck, then a fresh duck 60 ms into the warning: one dodge, never struck (CHECK.md row one)
+      const early = ev.find((e) => e.type === 'earlyDuck')
+      const d = ev.find((e) => e.type === 'dodge')
+      assert.ok(early && d && d.t > early.t && d.type === 'dodge' && d.dodgeMs === 60)
+      assert.equal(count(ev, 'struck'), 0)
     },
   },
   v2pulse: {

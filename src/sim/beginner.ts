@@ -12,12 +12,15 @@
 //   warning's end is too late, the lab's 2250), then inputs, then the reply's close (a BAP stamped exactly at the
 //   close still counts, the lab's 2450). An input stamped before the current phase started (delivered late across a
 //   transition) is handled in the current phase at its start; nothing already emitted is rewritten.
-// * Off balance affects attacks only. Every fresh duck is eligible during a warning.
-//   A repeated duck in reply neither scores twice nor cancels the counter. The big slap needs perfect ducks in
-//   a row: a landed swat resets the count.
+// * Off balance affects attacks only. Every fresh duck is eligible during a warning (8ff159c, Zuyu's rule: DUCK
+//   always responds; a successful duck clears attack recovery). A repeated duck in reply neither scores twice nor
+//   cancels the counter. No press ever lengthens a recovery (V3, decided for Zuyu: spamming may win). The big slap
+//   needs perfect ducks in a row: a landed swat resets the count.
+// * Multi-swipe attacks: a double swipes twice, a flurry three times, each swipe with its own full warning; only the
+//   last duck opens the reply. Events say swipe 1 (the first) or 2 (a follow-up) and nth/of (which swipe of how many).
 // * Cash's schedule (swat, guard, double) and every chew length are seeded per seed and round index (rematches),
 //   each from its own stream, so inputs never shift them.
-import { beginner as RULES, beginnerMove } from '../../combat.mjs'
+import { beginner as RULES, beginnerMove, beginnerWarning } from '../../combat.mjs'
 import type { BeginnerMoveContext, BeginnerOutcome } from '../../combat.mjs'
 import { beginner as T } from '../tuning.ts'
 import type { BeginnerAttack } from '../tuning.ts'
@@ -31,6 +34,7 @@ const OPENING_SALT = 0x6f70656e // "open"
 const RECHEW_SALT = 0x72636877 // "rchw"
 const POUNCE_SALT = 0x706f6e63 // "ponc"
 const RECOVER_SALT = 0x72637672 // "rcvr"
+const RETALIATE_SALT = 0x7274616c // "rtal"
 
 export interface BeginnerOptions {
   seed: number
@@ -103,6 +107,9 @@ export function beginnerAttacks(seed: number, rematches: number, count: number):
 
 const clamp0 = (n: number): number => (n > 0 ? n : 0)
 
+/** Swipes in an attack: a double two, a flurry three, anything else one. */
+export const swipesOf = (a: BeginnerAttack | null): 1 | 2 | 3 => (a === 'flurry' ? 3 : a === 'double' ? 2 : 1)
+
 interface Deadline {
   readonly t: number
   readonly kind: 'timeout' | 'phase' | 'pulse'
@@ -119,11 +126,14 @@ export class BeginnerRound {
   readonly forceSleeper: boolean
   readonly lesson: boolean
   readonly rematches: number
+  /** The warning's length in this round (beginnerWarning(rematches)). */
+  readonly warnMs: number
 
   private readonly chewRng: Rng
   private readonly rechewRng: Rng
   private readonly pounceRng: Rng
   private readonly recoverRng: Rng
+  private readonly retaliateRng: Rng
   private readonly sleeperRng: Rng
   private readonly plan: AttackPlan
   private queue: GameEvent[] = []
@@ -157,7 +167,8 @@ export class BeginnerRound {
   private shieldUp = false
   private shieldEnd = Number.NaN
   private jabbed = false
-  private swipe: 0 | 1 | 2 = 0
+  /** Which swipe of the current attack the warning or gap belongs to (1-3; 0 outside them). */
+  private swipe: 0 | 1 | 2 | 3 = 0
   private warnStart = Number.NaN
   private warnEnd = Number.NaN
   private gapEnd = Number.NaN
@@ -185,11 +196,13 @@ export class BeginnerRound {
     this.forceSleeper = forceSleeper
     this.lesson = lesson
     this.rematches = roundIx(rematches)
+    this.warnMs = beginnerWarning(this.rematches)
     const root = new Rng(seed)
     this.chewRng = root.fork(CHEW_SALT)
     this.rechewRng = root.fork(RECHEW_SALT)
     this.pounceRng = root.fork(POUNCE_SALT)
     this.recoverRng = root.fork(RECOVER_SALT)
+    this.retaliateRng = root.fork(RETALIATE_SALT)
     this.sleeperRng = root.fork(SLEEPER_SALT)
     this.plan = new AttackPlan(seed, this.rematches, attacks)
   }
@@ -280,7 +293,8 @@ export class BeginnerRound {
       now: Number.isFinite(now) ? now : Number.NaN,
       ex: this.ex,
       attack: this.attack,
-      swipe: this.swipe,
+      swipe: this.swipe === 0 ? 0 : this.swipe === 1 ? 1 : 2,
+      nth: this.swipe,
       nerve: { ...this.nerve },
       clockStart: this.clockStart,
       timeLeftMs: Number.isNaN(this.clockStart) ? RULES.roundMs : clamp0(this.clockStart + RULES.roundMs - clockEnd),
@@ -321,7 +335,7 @@ export class BeginnerRound {
       if (d && (!best || d.t < best.t)) best = d
     }
     if (!this.timeUp && !Number.isNaN(this.clockStart)) take({ t: this.clockStart + RULES.roundMs, kind: 'timeout', close: false })
-    if (p === 'chew' && this.attack === 'double' && !this.rechewed && this.pulses < 2) {
+    if (p === 'chew' && this.multi() && !this.rechewed && this.pulses < 2) {
       take({ t: Math.max(this.phaseStart, this.chewEnd - T.pulseLeadMs[this.pulses]!), kind: 'pulse', close: false })
     }
     take(this.phaseDeadline())
@@ -379,7 +393,7 @@ export class BeginnerRound {
       case 'warning':
         return this.swatLands(d.t)
       case 'gap':
-        return this.startWarning(d.t, 2)
+        return this.startWarning(d.t, this.swipe === 2 ? 3 : 2)
       case 'reply':
         this.emit({ type: 'replyMiss', t: d.t, ex: this.ex, by: 'time' })
         return this.endExchange(d.t, T.recoverMissMs)
@@ -457,37 +471,46 @@ export class BeginnerRound {
     this.emit({ type: 'chewResume', t, ex: this.ex, durationMs: this.chewMs })
   }
 
-  private startWarning(t: number, swipe: 1 | 2): void {
+  /** A double or a flurry: more than one swipe, announced by the two shoulder stamps (pulses). */
+  private multi(): boolean {
+    return swipesOf(this.attack) > 1
+  }
+
+  private startWarning(t: number, nth: 1 | 2 | 3): void {
     if (this.shieldUp) {
       this.shieldUp = false
       this.emit({ type: 'shieldDown', t, ex: this.ex })
     }
-    this.swipe = swipe
+    this.swipe = nth
     this.warnStart = t
-    this.warnEnd = t + RULES.warning
+    this.warnEnd = t + this.warnMs
     // still wobbling from an early duck as the paw pulls back: that is what a hit now would be about (still down from
     // a duck on the double's pulse beat: wait for the swoosh)
     this.warnNote = t < this.offUntil && this.offCause === 'early' ? 'too-early' : t < this.offUntil && this.offCause === 'pulse' ? 'wait' : null
     this.enter('warning', t)
-    this.emit({ type: 'tellStart', t, ex: this.ex, windowMs: RULES.warning, swipe, double: this.attack === 'double' })
+    const of = swipesOf(this.attack)
+    this.emit({ type: 'tellStart', t, ex: this.ex, windowMs: this.warnMs, swipe: nth === 1 ? 1 : 2, double: of > 1, nth, of })
   }
 
   /** No duck by the warning's end: the swat lands. */
   private swatLands(t: number): void {
-    const swipe = this.swipe === 2 ? 2 : 1
-    this.emit({ type: 'swat', t, ex: this.ex, swipe, ducked: false })
+    const nth = this.swipe === 0 ? 1 : this.swipe
+    const swipe = nth === 1 ? 1 : 2
+    const of = swipesOf(this.attack)
+    this.emit({ type: 'swat', t, ex: this.ex, swipe, ducked: false, nth, of })
     this.nerve = { ...this.nerve, mango: clamp0(this.nerve.mango - RULES.swat) }
     this.taken += RULES.swat
     this.dodges = 0 // the big slap needs perfect ducks in a row
-    this.emit({ type: 'struck', t, late: false, nerve: { ...this.nerve }, swipe })
+    this.emit({ type: 'struck', t, late: false, nerve: { ...this.nerve }, swipe, nth, of })
     this.emit({ type: 'hint', t, ex: this.ex, id: this.warnNote ?? (swipe === 2 ? 'twice' : 'duck-back') })
     if (this.nerve.mango <= 0) return this.endExchange(t, null)
-    if (this.attack === 'double' && swipe === 1) return this.startGap(t)
+    if (nth < of) return this.startGap(t)
     this.endExchange(t, T.recoverStruckMs)
   }
 
+  /** Between the swipes of a double (doubleGapMs) or a flurry (flurryGapMs): the next warning comes at its end. */
   private startGap(t: number): void {
-    this.gapEnd = t + T.doubleGapMs
+    this.gapEnd = t + (this.attack === 'flurry' ? T.flurryGapMs : T.doubleGapMs)
     this.enter('gap', t)
   }
 
@@ -555,6 +578,7 @@ export class BeginnerRound {
       case 'warning':
         rel = t - this.warnStart
         ctx.chew = 0
+        ctx.warning = this.warnMs
         break
       case 'reply':
         rel = t - this.replyStart
@@ -657,7 +681,7 @@ export class BeginnerRound {
    * between its two swipes (a second duck right after the first: the next warning is still to come).
    */
   private onPulseBeat(): boolean {
-    return (this.phase === 'chew' && this.attack === 'double' && !this.rechewed && this.pulses >= 1) || this.phase === 'gap'
+    return (this.phase === 'chew' && this.multi() && !this.rechewed && this.pulses >= 1) || this.phase === 'gap'
   }
 
   /**
@@ -683,6 +707,7 @@ export class BeginnerRound {
   }
 
   /**
+   * Off in V3 (beginner.pounce false, decided for Zuyu: spamming may win; the pounce only sped a mashing thumb up).
    * He saw the flinch and pounces (R3C2-01): after an early duck in a swat's or a guard's chew, or behind a guard's
    * shield, the warning starts at the latest beginner.pounceMs later (seeded per flinch, its own stream), so the paw
    * comes back while Mango is still off balance but Mango may immediately duck again. A guard's first chew cut this way
@@ -691,7 +716,7 @@ export class BeginnerRound {
    * meets the paw on the way up; a player who watches waits for the paw.
    */
   private pounce(t: number): void {
-    if (this.attack !== 'swat' && this.attack !== 'guard') return
+    if (!T.pounce || (this.attack !== 'swat' && this.attack !== 'guard')) return
     const end = t + this.pounceRng.int(T.pounceMs[0], T.pounceMs[1])
     if (this.phase === 'shield') {
       // behind his guard: the shield drops straight into the warning
@@ -703,6 +728,18 @@ export class BeginnerRound {
     this.chewEnd = end
     // a guard's first chew: no time for the shield, he swipes at once (the exchange stays a guard's)
     if (this.attack === 'guard') this.rechewed = true
+  }
+
+  /**
+   * He swats right back (V3 tempo, decided for Zuyu): a quick slap in a swat's chew brings his warning
+   * beginner.retaliateMs after the slap (seeded per slap, its own stream), never later than planned. The warning
+   * itself never changes, so the paw still goes back for its whole length; a guard keeps its shield and a double or a
+   * flurry its stamps. A player who reads him gets the next swipe sooner: watching is faster than mashing.
+   */
+  private retaliate(t: number): void {
+    if (!T.retaliate || this.phase !== 'chew' || this.attack !== 'swat') return
+    const end = t + this.retaliateRng.int(T.retaliateMs[0], T.retaliateMs[1])
+    if (end < this.chewEnd) this.chewEnd = end
   }
 
   /** Off balance until `until` (an early duck sets it; a whiff or a clack only lengthens it). */
@@ -718,13 +755,13 @@ export class BeginnerRound {
     this.dealt += RULES.quick
     this.jabbed = true
     this.shieldUp = true
+    this.retaliate(t)
     this.emit({ type: 'quickSlap', t, ex: this.ex, nerve: { ...this.nerve } })
     this.emit({ type: 'shield', t, ex: this.ex, cause: 'slap', ms: clamp0(this.chewEnd - t) })
     if (this.nerve.cash <= 0) this.endExchange(t, null)
   }
 
   private clack(t: number): void {
-    if (t < this.offUntil) this.offUntil = Math.max(this.offUntil, t + RULES.extend)
     this.setOff(t + RULES.stagger, 'clack')
     this.emit({ type: 'clack', t, ex: this.ex, untilT: this.offUntil })
     if (!this.clackHinted) {
@@ -734,21 +771,22 @@ export class BeginnerRound {
   }
 
   private whiff(t: number, at: WhiffAt): void {
-    if (t < this.offUntil) this.offUntil = Math.max(this.offUntil, t + RULES.extend)
     this.setOff(t + RULES.whiffLock, 'whiff')
     this.emit({ type: 'whiff', t, ex: this.ex, at, untilT: this.offUntil, holdMs: T.whiffHoldMs })
   }
 
   /** DUCK inside the warning: Cash commits at once and the paw sails overhead. */
   private perfectDuck(t: number): void {
-    const swipe = this.swipe === 2 ? 2 : 1
-    const first = this.attack === 'double' && swipe === 1
+    const nth = this.swipe === 0 ? 1 : this.swipe
+    const swipe = nth === 1 ? 1 : 2
+    const of = swipesOf(this.attack)
+    const more = nth < of
     this.offUntil = t // successful defense ends attack recovery too
     this.dodges += 1
-    this.emit({ type: 'dodge', t, dodgeMs: t - this.warnStart, swipe, reply: !first })
-    this.emit({ type: 'swat', t, ex: this.ex, swipe, ducked: true })
-    if (first) return this.startGap(t)
-    this.openReply(t, this.attack === 'double' ? RULES.replyDouble : RULES.reply)
+    this.emit({ type: 'dodge', t, dodgeMs: t - this.warnStart, swipe, reply: !more, nth, of })
+    this.emit({ type: 'swat', t, ex: this.ex, swipe, ducked: true, nth, of })
+    if (more) return this.startGap(t)
+    this.openReply(t, of > 1 ? RULES.replyDouble : RULES.reply)
   }
 
   /** One BAP in the reply: two automatic swats, or the big slap. */

@@ -55,8 +55,11 @@ export const bap = {
   flinchGraceMs: 120,
 } as const
 
-/** The two exchange kinds Cash can pick besides the single swat (GAME.md "Beginner rules (V2 default)"). */
-export type BeginnerAttack = 'swat' | 'guard' | 'double'
+/**
+ * What Cash does after a chew (GAME.md "Beginner rules (V2 default)"): the single swat, the guard (shield, re-chew,
+ * swat), the double (two swipes) and, from round two, the flurry (three swipes), each swipe with its own warning.
+ */
+export type BeginnerAttack = 'swat' | 'guard' | 'double' | 'flurry'
 
 /**
  * Beginner duel (V2 default, src/sim/beginner.ts; GAME.md "Beginner rules (V2 default)"). The windows, damage,
@@ -66,33 +69,39 @@ export type BeginnerAttack = 'swat' | 'guard' | 'double'
 export const beginner = {
   introMs: 1400,
   rematchIntroMs: 520,
-  /** Chew length range (integer ms, seeded per chew) by round index (rematch count); the last entry repeats. */
+  /**
+   * Chew length range (integer ms, seeded per chew) by round index (rematch count); the last entry repeats. V3 tempo
+   * (decided for Zuyu, "make the other cat fight faster and more aggressively"): 1.2-1.9 s, 1.1-2.1 s and 1.0-2.3 s
+   * before.
+   */
   chewMs: [
-    [1200, 1900],
-    [1100, 2100],
-    [1000, 2300],
+    [1000, 1600],
+    [900, 1500],
+    [800, 1400],
   ] as readonly (readonly [number, number])[],
   /**
    * What Cash does after each chew, by round index (the last entry repeats): the taught opening, one exchange per
    * entry, then shuffled bags (seeded per seed and round index), one bag after another. A guard is the shield, a
    * short re-chew and then a single swat (the exchange always ends in an attack); a double is two swipes.
-   * Round one teaches one move at a time (a player who copies the lesson KOs him in about 10 s, before the double).
-   * From the first rematch the guard and the double come first (R1-07), so even a sharp player who KOs Cash in two
-   * exchanges has met both; from round three their order is seeded (openingShuffled).
+   * Round one teaches one move at a time: a plain swat, then the double (stamps, two swipes). From the first rematch the guard and a
+   * multi-swipe attack come first (R1-07), so even a sharp player who KOs Cash in two exchanges has met both; round
+   * two opens guard, double, flurry, and from round three the guard and the flurry open in a seeded order
+   * (openingShuffled). V3 tempo: doubles and flurries more often, the guard rarer (one in six of the bag; one in four
+   * before, and no flurry).
    */
   opening: [
-    ['swat', 'swat', 'guard', 'swat', 'double'],
-    ['guard', 'double'],
-    ['guard', 'double'],
+    ['swat', 'double', 'swat', 'double', 'guard'],
+    ['guard', 'double', 'flurry'],
+    ['guard', 'flurry'],
   ] as readonly (readonly BeginnerAttack[])[],
   /** Per round index (the last entry repeats): the opening's order is shuffled per seed (its own stream). */
   openingShuffled: [false, false, true] as readonly boolean[],
   bag: [
-    ['swat', 'swat', 'guard', 'double'],
-    ['swat', 'swat', 'guard', 'double'],
-    ['swat', 'swat', 'guard', 'double'],
+    ['swat', 'double', 'double', 'swat', 'double', 'guard'],
+    ['swat', 'double', 'flurry', 'double', 'swat', 'guard'],
+    ['swat', 'double', 'flurry', 'swat', 'double', 'guard'],
   ] as readonly (readonly BeginnerAttack[])[],
-  /** Double swat: Cash's two shoulder pulses, this long before the chew ends (both inside the chew). */
+  /** Double swat and flurry: Cash's two shoulder pulses, this long before the chew ends (both inside the chew). */
   pulseLeadMs: [700, 350] as readonly [number, number],
   /**
    * A DUCK on the double's pulse beat (from its first pulse to the warning) is forgiven (R3C2-02): the pulse looks
@@ -100,24 +109,35 @@ export const beginner = {
    * wobble, and the "wait" hint asks for the swoosh. The warning that follows is ducked as usual.
    */
   pulseDuckMs: 250,
-  /** Double swat: the second warning starts this long after the first swipe went (ducked or landed). */
-  doubleGapMs: 450,
-  /** Guard: after the shield drops he chews again this long (seeded, its own stream) before the warning. */
-  rechewMs: [500, 900] as readonly [number, number],
+  /** Double swat: the second warning starts this long after the first swipe went (ducked or landed). 450 before V3. */
+  doubleGapMs: 400,
+  /** Flurry: each next warning starts this long after the swipe before it went (ducked or landed). */
+  flurryGapMs: 340,
+  /** Guard: after the shield drops he chews again this long (seeded, its own stream) before the warning. 500-900 before V3. */
+  rechewMs: [400, 700] as readonly [number, number],
   /**
    * He pounces on a flinch (R3C2-01): after an early duck in a chew that ends in a swipe, the warning starts at the
    * latest this long after the duck (seeded per flinch, its own stream). Shorter than the early duck's wobble
    * (beginnerRules.early), so the warning finds Mango still down and leaves its tail for a second, proper duck.
    */
   pounceMs: [100, 150] as readonly [number, number],
+  /** The pounce on a flinch is on (V3 measures it both ways: GAME.md). */
+  pounce: false as boolean,
+  /**
+   * He swats right back (V3): a quick slap in a swat's chew brings the warning this long after the slap (seeded per
+   * slap, its own stream; never later than planned). The warning keeps its full length.
+   */
+  retaliateMs: [250, 450] as readonly [number, number],
+  retaliate: true as boolean,
   /**
    * Beats before the next chew (ms, seeded per exchange on its own stream, R3C2-01): after a swat lands, after a
-   * double or big slap, after a reply ran out. Ranges, so a thumb on a fixed period does not stay in step.
+   * double or big slap, after a reply ran out. Ranges, so a thumb on a fixed period does not stay in step. V3 tempo:
+   * 650-950, 650-1150, 950-1450 and 450-750 before.
    */
-  recoverStruckMs: [650, 950] as readonly [number, number],
-  recoverCounterMs: [650, 1150] as readonly [number, number],
-  recoverBigMs: [950, 1450] as readonly [number, number],
-  recoverMissMs: [450, 750] as readonly [number, number],
+  recoverStruckMs: [450, 700] as readonly [number, number],
+  recoverCounterMs: [500, 850] as readonly [number, number],
+  recoverBigMs: [900, 1250] as readonly [number, number],
+  recoverMissMs: [300, 550] as readonly [number, number],
   /** Presses this soon after the round ends are ignored (ms). */
   resultLockMs: 700,
   sleeperChance: 0.34,

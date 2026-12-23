@@ -1,7 +1,7 @@
 // Batch runner, replay, scripted harness and event audit for the beginner round (V2), the same shapes as the classic
 // ones in simulate.ts (which dispatches here for `controls: 'beginner'`). Inputs are fed at their own timestamps on
 // a frame grid that never decides an outcome (docs/DESIGN.md §6).
-import { beginner as RULES } from '../../combat.mjs'
+import { beginner as RULES, beginnerWarning } from '../../combat.mjs'
 import type { BeginnerAttack } from '../tuning.ts'
 import { BeginnerRound } from './beginner.ts'
 import type { BeginnerOptions } from './beginner.ts'
@@ -180,7 +180,8 @@ export class BeginnerHarness {
  * (quick slap, double and big slap on Cash, a landed swat on Mango) and never in the lesson; at most one quick slap
  * per exchange; every warning is followed by its swipe (at a duck inside it, or at its end with struck and a hint);
  * the reply opens only at a duck that earns it and a counter falls inside it; the big slap only after
- * beginner.bigAfter perfect ducks in a row (a landed swat resets them); pulses only in a double's chew; every exchange ends once.
+ * beginner.bigAfter perfect ducks in a row (a landed swat resets them); pulses only in a double's or a flurry's chew; every
+ * warning as long as its round's (beginnerWarning); every exchange ends once.
  */
 export function auditBeginner(events: readonly GameEvent[]): string[] {
   const bad: string[] = []
@@ -190,6 +191,7 @@ export function auditBeginner(events: readonly GameEvent[]): string[] {
   let ex = -1
   let quick = 0
   let attack: string | undefined
+  let warnMs: number = RULES.warning
   let warn: { t: number; ms: number; swipe: number; held: boolean } | null = null
   let reply: { t: number; ms: number; big: boolean; held: boolean } | null = null
   let dodges = 0
@@ -213,6 +215,7 @@ export function auditBeginner(events: readonly GameEvent[]): string[] {
     switch (e.type) {
       case 'roundStart':
         if (k !== 0) bad.push(`${at}: roundStart not first`)
+        warnMs = beginnerWarning(e.rematches ?? 0)
         break
       case 'chewStart':
         if (open) bad.push(`${at}: a chew opens before exchange ${ex} ended`)
@@ -228,12 +231,12 @@ export function auditBeginner(events: readonly GameEvent[]): string[] {
         if (!follows(k, 'shield', e.t)) bad.push(`${at}: no shield after the quick slap`)
         break
       case 'pulse':
-        if (attack !== 'double') bad.push(`${at}: a pulse in a ${attack} exchange`)
+        if (attack !== 'double' && attack !== 'flurry') bad.push(`${at}: a pulse in a ${attack} exchange`)
         break
       case 'tellStart':
         if (warn) bad.push(`${at}: a warning while another runs`)
         warn = { t: e.t, ms: e.windowMs ?? Number.NaN, swipe: e.swipe ?? 1, held: !!e.held }
-        if (!e.held && e.windowMs !== RULES.warning) bad.push(`${at}: warning ${e.windowMs} ms`)
+        if (!e.held && e.windowMs !== warnMs) bad.push(`${at}: warning ${e.windowMs} ms (this round's is ${warnMs})`)
         break
       case 'dodge':
         lastDodge = e

@@ -17,7 +17,7 @@ export interface V2ExchangePlan {
   readonly earlyAt?: number
   /** BAP after the guard's shield rises (a clack). */
   readonly shieldAt?: number
-  /** DUCK after each warning starts (index 0: the first swipe, 1: a double's second); null or missing: no duck. */
+  /** DUCK after each warning starts (index 0: the first swipe, 1: the second; the last entry repeats); null or missing: no duck. */
   readonly duckAt?: readonly (number | null)[]
   /** BAP after the warning starts (a whiff), first swipe only. */
   readonly whiffAt?: number
@@ -45,8 +45,12 @@ const CLEAN: V2ExchangePlan = { quickAt: 360, duckAt: [310, 300], replyAt: 230 }
 export const V2_PLANS: Readonly<Record<string, V2Plan>> = {
   /** The first-minute lesson, then a clean round: the big slap KOs Cash in the second exchange. */
   lesson: { lesson: true, lessonAt: { bap: 650, duck: 700, reply: 520 }, exchanges: [CLEAN] },
-  /** A win with one mistake: a clean exchange, a jumpy early duck that eats the swat, then the guard, a clack, the KO slap. */
-  v2win: { exchanges: [CLEAN, { earlyAt: -150, duckAt: [260] }, { quickAt: 380, shieldAt: 420, duckAt: [320], replyAt: 240 }] },
+  /**
+   * A win with one mistake: a clean exchange, a jumpy early duck with no second duck (the swat lands: too early), then
+   * the guard, a clack, the KO slap. Since 8ff159c a fresh duck after an early one dodges, so the mistake is not ducking
+   * again. Its attacks are fixed (V3's round one opens swat, double).
+   */
+  v2win: { attacks: ['swat', 'swat', 'guard'], exchanges: [CLEAN, { earlyAt: -150 }, { quickAt: 380, shieldAt: 420, duckAt: [320], replyAt: 240 }] },
   /** Never ducks: three swats, KO loss. */
   v2loss: { exchanges: [{ quickAt: 420 }] },
   /** Ducks every swipe and never slaps: 6-6 at the buzzer. */
@@ -57,8 +61,13 @@ export const V2_PLANS: Readonly<Record<string, V2Plan>> = {
   v2double: { attacks: ['double'], exchanges: [{ quickAt: 360, duckAt: [300, 330], gapBapAt: 160, replyAt: 300 }] },
   /** The big slap: two clean exchanges, the second counter is the big slap (KO). */
   v2big: { attacks: ['swat'], sleeper: true, exchanges: [CLEAN] },
-  /** Too early: a duck just before the warning, a second press inside the wobble, struck; then a clean exchange. */
-  v2early: { attacks: ['swat'], exchanges: [{ earlyAt: -120, duckAt: [200] }, CLEAN] },
+  /**
+   * Too early: a duck just before the warning and no second duck, struck with the too-early hint; then clean exchanges.
+   * (Before 8ff159c a second duck inside the wobble was refused; now any fresh duck in the warning dodges.)
+   */
+  v2early: { attacks: ['swat'], exchanges: [{ earlyAt: -120 }, CLEAN] },
+  /** An early duck, then a fresh duck as the paw goes back: the dodge (CHECK.md: the second fresh Duck succeeds), then clean. */
+  v2retry: { attacks: ['swat'], exchanges: [{ earlyAt: -120, duckAt: [60] }, CLEAN] },
   /** The double's forgiven pulse duck (R3C2-02): a DUCK on the shoulder pump ("Wait for it!", the 'wait' hint), then both swipes ducked and the big slap. */
   v2pulse: { attacks: ['double'], exchanges: [{ earlyAt: -400, duckAt: [300, 330], replyAt: 300 }] },
 }
@@ -147,7 +156,9 @@ export class V2Bot implements BeginnerPlayer {
       case 'tellStart': {
         if (e.held) break
         const p = this.entry()
-        const d = p.duckAt?.[(e.swipe ?? 1) - 1]
+        // by the swipe's number (a flurry's third swipe takes the last entry)
+        const ds = p.duckAt ?? []
+        const d = ds[Math.min((e.nth ?? e.swipe ?? 1) - 1, ds.length - 1)]
         if (typeof d === 'number') this.push(e.t + d, 'duck')
         if ((e.swipe ?? 1) === 1 && p.whiffAt !== undefined) this.push(e.t + p.whiffAt, 'bap')
         break
