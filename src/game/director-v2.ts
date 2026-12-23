@@ -69,6 +69,9 @@ const SLAP_CONTACT = acting.slap.contactMs
  */
 const REACT_MS = 330
 
+/** A forgiven pulse duck's swish (dB against a duck's): the same zip, lighter. */
+const PULSE_DUCK_SWISH_DB = -4
+
 export class V2Director {
   private readonly d: V2Port
   /** Nerve as the HUD should show it: drops on the visible contact. */
@@ -147,6 +150,13 @@ export class V2Director {
       case 'earlyDuck': {
         // the same pancake, up again at once, then the wobble to untilT
         d.act(mango, 'pancake', e.t, { until: 150, early: true })
+        if (e.pulse) {
+          // a duck on the double's pulse is forgiven (beginner.ts pulseDuck: up again in pulseDuckMs, no wobble): only a
+          // quick, lighter swish. No dizzy whistle and no look from Cash, so it never sounds like a mistake.
+          d.cue('duckSwish', e.t, { gainDb: PULSE_DUCK_SWISH_DB })
+          d.chainKick(1)
+          return true
+        }
         d.cue('duckSwish', e.t)
         d.chainKick(1)
         this.offBalance(e.t + 260, e.untilT, 1)
