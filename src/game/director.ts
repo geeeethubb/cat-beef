@@ -1301,8 +1301,10 @@ export class Director {
     if (introMs >= 1000 && !this.reducedMotion && !this.v2Lesson) {
       this.cam.cut(this.replay ? 'overShoulder' : 'intro', t)
       const hold = this.attract && !this.replay ? SHOW.titleHoldMs : 120
-      // in fights the aim swings onto the cats early so both faces stay whole through the crane move
-      this.cam.move(this.home, t + hold, introMs - hold - 40, 'inOut', this.closeCam ? 'out' : undefined)
+      // in fights the aim swings onto the cats early so both faces stay whole through the crane move (V2's still duel
+      // lens too: with the aim on the position's curve Cash's head passed 37-48 px from the right edge at 800-950 ms)
+      const fight = this.closeCam || (this.v2 && !this.attract && !this.replay)
+      this.cam.move(this.home, t + hold, introMs - hold - 40, 'inOut', fight ? 'out' : undefined)
     } else this.cam.move(this.home, t, Math.min(introMs, 420), 'out')
     // intro acting: Mango sizes Cash up, Cash answers
     this.act(mango, 'taunt', t + introMs * 0.45)
