@@ -183,11 +183,11 @@ Each exchange (ex counts from 0):
 * A guard only, at the chew end: `shield { cause: 'guard', ms: 1100 }`. 1100 ms later: `shieldDown` (only if no quick slap landed), then `chewResume { durationMs }` (500-900 ms). The warning follows at its end.
 * The warning: `shieldDown` (if a shield is up), then `tellStart { ex, windowMs: 850, swipe, double }`.
   * A BAP in it: `whiff { at: 'warning', untilT: t + 300, holdMs: 130 }`.
-  * A DUCK at d in [tellStart.t, tellStart.t + 850): `dodge { dodgeMs: d - tellStart.t, swipe, reply }` + `swat { swipe, ducked: true }`. With reply false (a double's first swipe), a gap runs until d + 450 ms. A BAP in the gap is `whiff { at: 'gap' }`. The gap ends in `tellStart { swipe: 2 }`. With reply true: `reply { ms, big }`, where ms is 950, or 1250 after a double. big is true after two perfect ducks in a row: a landed swat resets the count and the big slap uses it up.
+  * A DUCK at d in [tellStart.t, tellStart.t + 850): `dodge { dodgeMs: d - tellStart.t, swipe, reply }` + `swat { swipe, ducked: true }`. With reply false (a double's first swipe), a gap runs until d + 450 ms. A BAP in the gap is `whiff { at: 'gap' }`, and a DUCK in it is an early duck. The gap ends in `tellStart { swipe: 2 }`. With reply true: `reply { ms, big }`, where ms is 950, or 1250 after a double. big is true after two perfect ducks in a row: a landed swat resets the count and the big slap uses it up.
   * No duck: at tellStart.t + 850, `swat { swipe, ducked: false }` + `struck { late: false, nerve, swipe }` (Mango -2) + `hint { id }`. The id is 'duck-back', or 'twice' on swipe 2, or the reason: 'too-early' (still wobbling from an early duck), 'not-now' (a press in the warning), 'shield' (bounced off the shield). After a double's first swipe the gap and swipe 2 still follow.
 * The reply is [reply.t, reply.t + ms], close included. One BAP gives `doubleSlap { hitGapMs: 150, nerve }` (Cash -2) or `bigSlap { nerve }` (Cash -3). A DUCK gives `replyMiss { by: 'duck' }` at the press. Neither by the close gives `replyMiss { by: 'time' }` at the close.
 * The exchange ends: `exchangeOver { ex, attack, dealt, taken, nerve }`. The next `chewStart` follows the recovery: 800 ms after a swat lands, 900 ms after a double slap, 1200 ms after a big slap, 600 ms after a missed reply.
-* A BAP with no target (the intro, the recovery) is `whiff { at: 'air' }`.
+* A BAP with no target (the intro, the recovery) is `whiff { at: 'air' }`. A DUCK there is an early duck.
 
 Round end:
 
