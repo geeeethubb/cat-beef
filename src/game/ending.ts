@@ -279,7 +279,12 @@ export class Ending {
   /** Per frame, after the director set every grounded cat's suspension offset and before the cats pose. */
   update(simNow: number, now: number): void {
     if (this.tracks.length) {
-      for (const tr of this.tracks) if (simNow >= tr.from && simNow < tr.to) this.track(tr, now)
+      // the last step is taken at exactly the window's end, so the tip that holds (and the fit after it) never depends
+      // on where the frames fell: live, a catch-up and a replay settle the same
+      for (const tr of this.tracks) {
+        if (simNow >= tr.to) this.track(tr, this.host.show(tr.to))
+        else if (simNow >= tr.from) this.track(tr, now)
+      }
       this.tracks = this.tracks.filter((tr) => simNow < tr.to)
     }
     for (const [a, dy] of this.lift) if (a.stance !== 'free') a.ground.y += dy
@@ -385,7 +390,9 @@ export class Ending {
     const VF = E.victoryFit
     const { mango } = this.host.cast
     this.tracks = this.tracks.filter((tr) => tr.a !== mango)
-    const tr: Track = { a: mango, from: t + VF.fromMs, to: t + VF.settleMs, skip: new Set<ContactGroup>(['pawL', 'pawR', 'armL', 'armR']), tiltDeg: 0 }
+    // the tail is spring-driven (its pose depends on the frames before): it never decides the tip
+    const skip = new Set<ContactGroup>(['pawL', 'pawR', 'armL', 'armR', 'tail'])
+    const tr: Track = { a: mango, from: t + VF.fromMs, to: t + VF.settleMs, skip, tiltDeg: 0 }
     this.tracks.push(tr)
     mango.layer = (p) => tipAboutForepaws(p, tr.tiltDeg)
     this.pendingFits.push({ a: mango, t: t + VF.settleMs, planted: ['paw_L'] })

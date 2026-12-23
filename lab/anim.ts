@@ -20,6 +20,8 @@ const plan = PLANS[q.get('plan') ?? 'attract'] ?? ATTRACT
 let seed = Number(q.get('seed') ?? 7)
 let speed = Number(q.get('speed') ?? 1)
 const forceSleeper = q.get('sleeper') === '1'
+/** How long a finished round holds before the lab starts the next one (ms; ?hold= for long ending films). */
+const holdMs = Number(q.get('hold') ?? 7500)
 
 const canvas = document.getElementById('view') as HTMLCanvasElement
 const stage = createStage(canvas)
@@ -79,7 +81,7 @@ function step(dt: number): void {
   round.advanceTo(simNow)
   fresh = round.drain()
   feed(fresh)
-  if (simNow > endAt + 7500) {
+  if (simNow > endAt + holdMs) {
     seed++
     startRound(simNow, true)
   }
