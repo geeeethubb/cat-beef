@@ -7,7 +7,8 @@
 //   window.__lab.info()                      visible HUD boxes in the 28-62 % faces band, font status
 //   window.__lab.measure()                   visible boxes in art units (1u = frame width / 941)
 import { createHud, defaultHudView } from '../src/hud/hud.ts'
-import type { FlashKind, FlashOpts, Hud, HudOptions, HudOutcome, HudView } from '../src/hud/types.ts'
+import type { FlashKind, FlashOpts, Hud, HudOptions, HudOutcome, HudV2, HudView } from '../src/hud/types.ts'
+import type { GameEvent } from '../src/sim/types.ts'
 
 type Fit = 'split' | 'cover' | 'overlay'
 
@@ -17,6 +18,8 @@ interface Preset {
   /** Views applied in order (earlier ones set up state, e.g. fight before pause). The last stays live. */
   steps: Array<(v: HudView) => void>
   flash?: Array<[FlashKind, FlashOpts?]>
+  /** V2 (beginner) round events fed to hud.event() after the steps: callouts, hint lines, the lesson's cues. */
+  events?: GameEvent[]
   options?: HudOptions
   /** Wait before set() resolves (entrance animations). */
   settleMs?: number
@@ -44,8 +47,65 @@ const result = (v: HudView, timeLeftMs: number, outcome: HudOutcome, sleeper = f
   v.result = { outcome, sleeper, canReplay: true, canRematch: true }
 }
 
+/** The V2 (beginner) duel's HUD state: pads on, nothing lit. */
+const v2 = (v: HudView, x: Partial<HudV2> = {}): void => {
+  v.controls = 'beginner'
+  v.maxNerve = 6
+  v.v2 = { pads: true, lit: null, lesson: null, waitMs: 0, reply: false, clockOut: false, help: false, keys: false, crown: false, challenge: null, portrait: false, warnPose: false, ...x }
+}
+const v2Nerve = { mango: 6, cash: 6 }
+
 const PRESETS: Record<string, Preset> = {
   title: { art: ART.title, steps: [(v) => (v.screen = 'title')], settleMs: 900 },
+  // V2 (beginner controls): the pads, the lesson's cues, the callouts and the result card
+  'v2 fight': {
+    art: ART.tell,
+    steps: [(v) => (fight(v, 22000), v2(v))],
+    events: [{ type: 'quickSlap', t: 0, ex: 0, nerve: { mango: 6, cash: 5 } }],
+  },
+  'v2 duck': {
+    art: ART.tell,
+    steps: [(v) => (fight(v, 25000), v2(v, { lit: 'duck', lesson: 'duck' }))],
+    events: [{ type: 'lessonStep', t: 0, step: 'duck', pad: 'duck' }],
+  },
+  'v2 demo': {
+    art: ART.tell,
+    steps: [(v) => (fight(v, 25000), v2(v, { lit: 'duck', lesson: 'duck', waitMs: 4200 }))],
+    events: [{ type: 'lessonStep', t: 0, step: 'duck', pad: 'duck' }],
+  },
+  'v2 reply': {
+    art: ART.dodge,
+    steps: [(v) => (fight(v, 21000), v2(v, { reply: true }))],
+    events: [{ type: 'dodge', t: 0, dodgeMs: 310, swipe: 1, reply: true }],
+  },
+  'v2 struck': {
+    art: ART.tell,
+    steps: [(v) => (fight(v, 17000), (v.mango = 4), v2(v))],
+    events: [
+      { type: 'struck', t: 0, late: false, nerve: { mango: 4, cash: 5 }, swipe: 1 },
+      { type: 'hint', t: 0, ex: 1, id: 'duck-back' },
+    ],
+  },
+  'v2 big slap': {
+    art: ART.counter,
+    steps: [(v) => (fight(v, 14000), (v.cash = 1), v2(v))],
+    events: [{ type: 'bigSlap', t: 0, ex: 3, nerve: { ...v2Nerve, cash: 1 } }],
+  },
+  'v2 help': {
+    art: ART.title,
+    steps: [(v) => (v.screen = 'paused', v2(v, { pads: false, help: true }))],
+    settleMs: 600,
+  },
+  'v2 win': {
+    art: ART.stolen,
+    steps: [(v) => (result(v, 9000, 'win', true), v2(v, { pads: false, challenge: 'offer' }))],
+    settleMs: 1200,
+  },
+  'v2 loss': {
+    art: ART.settled,
+    steps: [(v) => (result(v, 6000, 'loss'), (v.mango = 0), v2(v, { pads: false }))],
+    settleMs: 1200,
+  },
   growl: {
     art: ART.growl,
     steps: [
@@ -360,6 +420,7 @@ async function set(name: string, opts: SetOpts = {}): Promise<string> {
     hud.update(view)
   }
   for (const [kind, fo] of p.flash ?? []) hud.flash(kind, fo)
+  for (const e of p.events ?? []) hud.event(e)
   syncPanel()
   await fontsReady
   await wait(p.settleMs ?? 750)
