@@ -376,7 +376,7 @@ the new belly. `HEAD_PROXY` (`src/render/cat/headProxy.ts`) is regenerated from 
 | `coat_brownTabby/black/calico/grey.jpg` | 70,135 / 35,894 / 69,316 / 49,907 | 512² atlases on `cat_base.glb`'s UV layout |
 | `coats.json` | 1,632 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 5.23 MB (V3; V2 5.10 MB, cats2 3.69 MB). Mango holds 14,180 triangles: body 11,672, eyes 2 × 440,
+All cat files total 5.23 MB (V3; 5.17 MB before V3, cats2 3.69 MB). Mango holds 14,180 triangles: body 11,672, eyes 2 × 440,
 lids 2 × 456, mouth 524, whiskers 192; Cash 14,348; the base mesh 11,008 (body 8,500); V3 kept every budget. The bodies have 12,937 / 13,278
 / 10,117 vertices (before V3 12,692 / 13,043 / 9,736; V2 12,159 / 12,332 / 9,734, cats2 5,907 / 6,269 / 4,787): every plane border splits its vertices for the plane normals. That is 7
 triangle primitives per cat plus a hidden LINES guide on Mango, and 4 shadow-pass draws (body, lids, mouth).
