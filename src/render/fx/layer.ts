@@ -64,6 +64,8 @@ export interface FxBodyStat {
   y0: number
   y1: number
   inFrame: boolean
+  /** Each foreleg's segments as posed (world m): upper arm, forearm, wrist to pad (no rubber arms: they never grow). */
+  arm: { L: [number, number, number]; R: [number, number, number] }
 }
 export interface FxCast {
   readonly mango: FxActor
@@ -411,7 +413,11 @@ export class ImpactFx {
       }
     })
     const r = (q: number): number => Math.round(q * 10) / 10
-    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), inFrame: x0 >= 0 && x1 <= w && y0 >= 0 && y1 <= h }
+    // the forelegs' segment lengths as posed (world m): shoulder to elbow, elbow to wrist, wrist to the pad contact
+    const rig = this.cast[who].rig
+    const seg = (a: string, b: string): number => Math.round(rig.worldPos(a, this.v1).distanceTo(rig.worldPos(b, this.v4)) * 1e5) / 1e5
+    const arm = (s: 'L' | 'R'): [number, number, number] => [seg(`upperarm_${s}`, `forearm_${s}`), seg(`forearm_${s}`, `paw_${s}`), seg(`paw_${s}`, `socket_paw_${s}`)]
+    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), inFrame: x0 >= 0 && x1 <= w && y0 >= 0 && y1 <= h, arm: { L: arm('L'), R: arm('R') } }
   }
 
   /** The head proxy's screen box (CSS px) for one fighter, from its current bone matrices (stats only). */

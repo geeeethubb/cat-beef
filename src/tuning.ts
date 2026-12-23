@@ -303,7 +303,18 @@ export const acting = {
    * A lunge (at most lungeMaxM) never brings the heads closer than headGapM (head proxy points, about a
    * centimetre more than the mesh gap): the actor takes that much of the lunge back and the arm reaches on.
    */
-  reach: { smearMax: 1.1, smearMs: 50, restMax: 1.03, lungeMaxM: 0.24, headGapM: 0.033 },
+  reach: {
+    smearMax: 1.1, smearMs: 50, restMax: 1.03, lungeMaxM: 0.24, headGapM: 0.033,
+    /**
+     * V3 (no rubber arms): the actor never lengthens a foreleg bone any more; smear() and restMax/smearMax survive only
+     * as the contact's envelope on the paw targets (PawTarget.stretch), which no bone reads. What the body leaves the
+     * arm short is closed by the shoulder blade, which slides toward the goal up to scapulaM (a cat's has no collarbone),
+     * in the IK pass after the lunge; a plant whose shoulder rose away from it pulls the blade down the same way.
+     * Before and while a forepaw leaves the hood the weight shifts onto the planted one: the chest moves weightM
+     * toward it and drops weightDropM, rolls weightRollDeg over it, the pelvis follows pelvisM.
+     */
+    scapulaM: 0.034, weightM: 0.016, weightDropM: 0.005, weightRollDeg: 4, pelvisM: 0.008,
+  },
   /**
    * KO launch (art 06): the centre of mass follows one parabola from the hood over the fender into the box pile
    * (peakM of rise above the chord, ms of show time). It leaves at startSpeed × its mean speed along the arc and

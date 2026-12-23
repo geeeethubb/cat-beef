@@ -163,6 +163,22 @@ export function applyRear(p: Pose): void {
   p.rot('tail_1', -14 * r).rot('tail_2', -8 * r)
 }
 
+/**
+ * Weight onto the planted forepaw (V3: shift the weight to the planted leg before reaching): as a forepaw comes off the
+ * hood, for a strike, a guard or a slap, the chest moves over the other one, drops a little and rolls onto it, the
+ * pelvis follows. Its own ramp is the paw's lift (its target weight, or its plant letting go), so the shift leads the
+ * reach through every windup. Symmetric lifts (the rear-up, both paws up) cancel out.
+ */
+export function shiftWeight(p: Pose): void {
+  const lift = (s: Side): number => Math.max(1 - Math.min(1, s === 'L' ? p.plant.pawL : p.plant.pawR), Math.min(1, p.target[s]?.w ?? 0))
+  // + : the right paw is up, so the weight goes onto the left (+X, the model's left)
+  const k = (lift('R') - lift('L')) * (1 - Math.min(1, p.rear))
+  if (Math.abs(k) < 1e-3) return
+  const W = R
+  p.off('chest', W.weightM * k, -W.weightDropM * Math.abs(k), 0).rot('chest', 0, 0, -W.weightRollDeg * k)
+  p.off('pelvis', W.pelvisM * k, 0, 0)
+}
+
 /** Resolve this frame's lunge requests (see reachLunge). */
 /** The root's share of a lunge of length l (m): the chest and the shoulder blade take small capped shares. */
 function rootShare(l: number): number {

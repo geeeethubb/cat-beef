@@ -9,7 +9,7 @@ import { Spring, Spring2 } from './springs.ts'
 import { solveTwoBone, setWorldQuaternion } from './ik.ts'
 import { clamp01, ease, envelope, handOffStart, handOffWeight, noise1, ramp } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
-import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
+import { CLIPS, applyRear, resolveReach, shiftWeight, type ClipDef, type ClipName } from './actions.ts'
 import { HEAD_PROXY, boxGap, clearDistance, cloudGap, freeDistance, type Gap, type HeadProxy } from './headProxy.ts'
 import { acting, actingV2, ending as ENDING } from '../../tuning.ts'
 
@@ -103,6 +103,7 @@ const _s3 = new THREE.Vector3()
 const _s4 = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 const _qb = new THREE.Quaternion()
+const _m = new THREE.Matrix4()
 const _gap: Gap = { d: 0, nx: 0, ny: 0, nz: 0 }
 const PROXY_BONES = ['head', 'jaw', 'ear_L', 'ear_R'] as const
 
@@ -403,6 +404,7 @@ export class CatActor {
     // stance after clips: rear-up first, then the lunges that depend on it
     applyRear(p)
     resolveReach(p, this)
+    shiftWeight(p)
     this.layerSecondary(p, dt)
     this.layerHeadAim(p)
     this.holder.position.copy(this.home).add(this.ground)
@@ -586,7 +588,8 @@ export class CatActor {
         const sh = _v.setFromMatrixPosition(up.matrixWorld)
         const el = _v2.setFromMatrixPosition(fo.matrixWorld)
         const pad = _v3.setFromMatrixPosition(pw.matrixWorld)
-        const arm = (sh.distanceTo(el) + el.distanceTo(pad)) * R.restMax * 0.985
+        // (the foreleg's own length: V3 never lengthens it)
+        const arm = (sh.distanceTo(el) + el.distanceTo(pad)) * 0.985
         const d = _v2.subVectors(r.goal, sh)
         const fd = f.dot(d)
         const disc = fd * fd - d.lengthSq() + arm * arm
@@ -678,13 +681,14 @@ export class CatActor {
         const handOff = pl && plantW > 0 && w < 1 ? Math.min(1, plantW) : 0
         if (handOff > 0) base.lerp(this.plantedSocket(pw, eff, pl!, _v4), handOff)
         const goal = base.lerp(tgt.pos, w)
-        this.stretchArm(up, fo, pw, eff, goal, Math.max(acting.reach.restMax, tgt.stretch ?? 1))
+        // the body brought the shoulder as close as it goes; the shoulder blade slides the rest (never the arm bones)
+        this.slideScapula(up, fo, eff, goal, w)
         this.ikResidual[s] = solveTwoBone(up, fo, eff, goal, leftAxis, 1)
         if (handOff > 0) setWorldQuaternion(pw, pl!.quat, handOff * (1 - w))
       } else if (pl && plantW > 0) {
         const goal = _v2.copy(pl.pos).add(this.ground)
-        // a plant may take the foreleg up to its plausible length (a raised shoulder must not float the paw)
-        this.stretchArm(up, fo, pw, pw, goal, acting.reach.restMax)
+        // a raised shoulder must not float the paw: the blade slides down toward it (the foreleg keeps its length)
+        this.slideScapula(up, fo, pw, goal, plantW)
         solveTwoBone(up, fo, pw, goal, leftAxis, plantW)
         setWorldQuaternion(pw, pl.quat, plantW)
       }
@@ -1158,8 +1162,13 @@ export class CatActor {
     // size (scaling every torso bone compounded down the chain: 1.12 made the forelegs 1.4× and the head 1.57×)
     if (p.puff !== 1) {
       p.scl('pelvis', p.puff)
-      for (const b of ['head', 'scapula_L', 'scapula_R', 'thigh_L', 'thigh_R', 'tail_1']) p.scl(b, 1 / p.puff)
+      // (the shoulder blades are compensated below with the rest of the torso's scale)
+      for (const b of ['head', 'thigh_L', 'thigh_R', 'tail_1']) p.scl(b, 1 / p.puff)
     }
+    // no rubber arms (V3): the torso's breathing, hackles, windup swell and puff scale the spine and chest, and every
+    // joint under them inherits it; the shoulder blades take the inverse, so the forelegs keep their bone lengths
+    const torso = (p.s.get('pelvis') ?? 1) * (p.s.get('spine') ?? 1) * (p.s.get('chest') ?? 1)
+    if (torso !== 1) for (const b of ['scapula_L', 'scapula_R']) p.s.set(b, 1 / torso)
     for (const [name, k] of p.s) rig.scale(name, k)
     // bottle-brush: thicken the root segment only; the rest of the tail inherits its girth (scaling every
     // segment compounded down the chain into a club at the tip)
@@ -1207,37 +1216,33 @@ export class CatActor {
   }
 
   /**
-   * Smear-style reach: lengthen the upper arm and forearm segments (joint positions scale along their own
-   * bone axes; resetPose restores them every frame) by just enough to land on `goal`, up to `maxRatio`.
+   * V3 contact without rubber arms: when `goal` (world) lies past the foreleg's reach from where the FK pose put the
+   * shoulder, slide the shoulder blade (the upper arm's parent) toward it by what is missing, at most
+   * acting.reach.scapulaM, scaled by `w` (the target's or the plant's weight). The bones keep their lengths; the skin
+   * over the blade moves with it, as a cat's shoulder rides forward into a reach.
    */
-  private stretchArm(
-    up: THREE.Object3D,
-    fo: THREE.Object3D,
-    pw: THREE.Object3D,
-    eff: THREE.Object3D,
-    goal: THREE.Vector3,
-    maxRatio: number,
-  ): void {
+  private slideScapula(up: THREE.Object3D, fo: THREE.Object3D, eff: THREE.Object3D, goal: THREE.Vector3, w: number): void {
+    const sc = up.parent
+    if (!sc || w <= 0 || !sc.name.startsWith('scapula')) return
     up.updateWorldMatrix(true, true)
-    let total = 1
-    // the effective lower segment is forearm→pad (a bent wrist shortens it), so measure and re-measure
-    for (let i = 0; i < 3; i++) {
-      const A = up.getWorldPosition(_s1)
-      const B = fo.getWorldPosition(_s2)
-      const P = pw.getWorldPosition(_s3)
-      const C = eff.getWorldPosition(_s4)
-      const lab = A.distanceTo(B)
-      const lbp = B.distanceTo(P)
-      const reach = lab + B.distanceTo(C)
-      const short = A.distanceTo(goal) - reach * 0.99
-      if (short <= 1e-4) break
-      const k = Math.min(1 + short / (lab + lbp), maxRatio / total)
-      if (k <= 1.0001) break
-      total *= k
-      fo.position.multiplyScalar(k)
-      pw.position.multiplyScalar(k)
-      up.updateWorldMatrix(false, true)
-    }
+    const A = up.getWorldPosition(_s1)
+    const reach = A.distanceTo(fo.getWorldPosition(_s2)) + _s2.distanceTo(eff.getWorldPosition(_s3))
+    const d = _s4.subVectors(goal, A)
+    const short = d.length() - reach * 0.995
+    if (short <= 1e-4) return
+    const m = Math.min(acting.reach.scapulaM, short) * Math.min(1, w)
+    d.normalize().multiplyScalar(m)
+    // world move → the blade's parent frame (the chest's), as a change of the blade's local position
+    const par = sc.parent
+    if (par) {
+      par.updateWorldMatrix(true, false)
+      const inv = _m.copy(par.matrixWorld).invert()
+      const p0 = _s2.copy(sc.position).applyMatrix4(par.matrixWorld)
+      p0.add(d).applyMatrix4(inv)
+      sc.position.copy(p0)
+    } else sc.position.add(d)
+    sc.updateMatrix()
+    sc.updateWorldMatrix(false, true)
   }
 
   /** Where the paw socket sits when the paw is fully planted (world), from its offset in the paw's frame. */
