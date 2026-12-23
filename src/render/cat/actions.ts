@@ -682,14 +682,17 @@ const defs = {
       const sw = Math.sin(t * 0.016) * on * k
       const cw = Math.cos(t * 0.016) * on * k
       const bob = Math.sin(t * 0.032 + 0.6) * on * k
+      // cycle 2 (C2R1-10: at phone size the wobble hardly showed): a big drunken sway, the body rolling W.rollDeg and
+      // the chest and head rolling with it (10-15 degrees at the head), the lids squinting
+      const W = actingV2.wobble
       p.root.z += 0.016 * sw
       p.root.pitch += 2.5 * bob
-      p.root.roll += 3 * sw
-      p.off('chest', 0, -0.006 * Math.abs(bob), 0.008 * sw)
+      p.root.roll += W.rollDeg * sw
+      p.off('chest', 0, -0.006 * Math.abs(bob), 0.008 * sw).rot('chest', 0, 0, W.chestDeg * sw)
       // (the loop favours the lens: his face stays in view)
       const loop = a.lensSide * (0.35 * on * k + 0.65 * cw)
-      p.rot('neck', 4 * bob, 4 * loop, -4 * sw).rot('head', 6 * sw, 10 * loop, -6 * sw)
-      p.lids(0.25 * on + 0.35 * Math.max(0, bob)).morph('brow_up', 0.45 * on).ears(0.2 * on, 0.6 * on, 6 * sw)
+      p.rot('neck', 4 * bob, 4 * loop, -4 * sw).rot('head', 6 * sw, 10 * loop, -W.headDeg * sw)
+      p.lids(W.lids * on + 0.3 * Math.max(0, bob)).morph('brow_up', 0.45 * on).ears(0.2 * on, 0.6 * on, 6 * sw)
       p.jawOpen += 4 * on
       p.whisker.fan += 6 * sw
     },
