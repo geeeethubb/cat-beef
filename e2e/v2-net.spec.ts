@@ -56,7 +56,9 @@ const mid = (b: Box): { x: number; y: number } => ({ x: Math.round(b.x + b.w / 2
 /** The DUCK nudge through the warning that starts at `tell` (until its swat or duck), sampled every frame. */
 async function nudgeThroughWarning(page: Page, clock: FakeClock, tell: Ev<'tellStart'>): Promise<Set<string>> {
   const seen = new Set<string>()
-  await clock.to(tell.t + 16)
+  // waitEvent may already have stepped a frame past the tell (V3's quicker retaliation can put the warning between
+  // two of its 16 ms steps): sample from wherever the clock is, never wind it back
+  if ((await clock.now()) < tell.t + 16) await clock.to(tell.t + 16)
   for (let k = 0; k < 60; k++) {
     const after = (await gameEvents(page, { since: tell.t })).find((e) => (e.type === 'dodge' || e.type === 'struck' || e.type === 'earlyDuck') && e.t >= tell.t)
     if (after) break

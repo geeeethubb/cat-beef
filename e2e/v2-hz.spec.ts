@@ -1,9 +1,11 @@
 // V2 (beginner controls) frame-rate independence through real CDP touch on the pads: the page's requestAnimationFrame
 // runs on a 30, 60 or 120 Hz grid of the fake timeline (helpers.ts installRafCadence) and one fixed touch script plays
-// the first-minute lesson and a real round: a quick slap, a perfect duck and its double slap; a swat that lands (its
-// hint); the guard's shield and a clack; an early duck; the double swat ducked twice and the slap that ends it. Each
-// press is stamped at a fixed time after the event it answers, so the event logs relative to roundStart must be
-// identical at every rate. Runs in the hz-390 project (the sim does not depend on the viewport).
+// the first-minute lesson and a real round of V3's round-one opening (swat, double, swat, double, guard): a quick slap
+// and Cash's retaliation, ducked, a DUCK in the reply that changes nothing and the double slap; the double's first swipe
+// lands (its hint), its second is ducked and the reply left unanswered; an early duck and the swat that lands; the
+// double ducked twice, unanswered; the guard's shield and a clack, then the re-chew's warning ducked and the big slap
+// that ends it. Each press is stamped at a fixed time after the event it answers, so the event logs relative to
+// roundStart must be identical at every rate. Runs in the hz-390 project (the sim does not depend on the viewport).
 import type { Browser, Page, TestInfo } from '@playwright/test'
 import { beginner as B } from '../src/tuning.ts'
 import { test, expect, boot, startFight, gameEvents, only, trace, prepare, newPhoneContext, FakeClock, Touch, waitEvent, type Ev, type LoggedEvent } from './helpers.ts'
@@ -53,19 +55,44 @@ async function script(page: Page, clock: FakeClock, touch: Touch, hz: number): P
   const replyStep = await next('lessonStep', (e) => e.step === 'reply')
   await press('bap', replyStep.t + 350)
   await next('lessonStep', (e) => e.step === 'done')
-  // ex 0, a swat: quick slap, perfect duck, double slap
+  // ex 0, a swat: quick slap; Cash retaliates at once (no chew left to wait out), ducked; a DUCK in the reply changes
+  // nothing (no lockout, no second dodge); the BAP after it is the double slap
   let chew = await next('chewStart')
   expect(chew.attack).toBe('swat')
   await press('bap', chew.t + 300)
+  const slap = await next('quickSlap')
+  const retaliation = await next('shield', (e) => e.cause === 'slap')
   let tell = await next('tellStart')
+  expect(tell.t, "the retaliation: the warning comes when the slap's shield drops").toBe(slap.t + retaliation.ms)
   await press('duck', tell.t + 300)
   let dodge = await next('dodge')
-  await press('bap', dodge.t + 250)
-  // ex 1, a swat: no press, it lands (the hint)
+  await press('duck', dodge.t + 150)
+  await press('bap', dodge.t + 300)
+  await next('doubleSlap')
+  // ex 1, the double: no press on the first swipe, it lands (the hint); the second is ducked, its reply unanswered
+  chew = await next('chewStart')
+  expect(chew.attack).toBe('double')
+  await next('struck')
+  tell = await next('tellStart', (e) => e.nth === 2)
+  await press('duck', tell.t + 300)
+  await next('dodge', (e) => e.nth === 2)
+  await next('replyMiss')
+  // ex 2, a swat: the duck comes 150 ms too early, the swat lands
   chew = await next('chewStart')
   expect(chew.attack).toBe('swat')
+  await press('duck', chew.t + chew.durationMs - 150)
   await next('struck')
-  // ex 2, the guard: a bap into the shield (clack), then the re-chew's warning: duck and slap
+  // ex 3, the double: both swipes ducked, the wide reply left unanswered (two ducks in a row: the big slap is ready)
+  chew = await next('chewStart')
+  expect(chew.attack).toBe('double')
+  tell = await next('tellStart')
+  await press('duck', tell.t + 300)
+  await next('dodge')
+  tell = await next('tellStart', (e) => e.nth === 2)
+  await press('duck', tell.t + 300)
+  await next('dodge', (e) => e.nth === 2)
+  await next('replyMiss')
+  // ex 4, the guard: a bap into the shield (clack), then the re-chew's warning: duck, and the big slap ends it
   chew = await next('chewStart')
   expect(chew.attack).toBe('guard')
   const shield = await next('shield', (e) => e.cause === 'guard')
@@ -74,21 +101,6 @@ async function script(page: Page, clock: FakeClock, touch: Touch, hz: number): P
   await press('duck', tell.t + 300)
   dodge = await next('dodge')
   await press('bap', dodge.t + 200)
-  // ex 3, a swat: the duck comes 150 ms too early, the swat lands
-  chew = await next('chewStart')
-  expect(chew.attack).toBe('swat')
-  await press('duck', chew.t + chew.durationMs - 150)
-  await next('struck')
-  // ex 4, the double: duck both swipes, slap in the wide reply
-  chew = await next('chewStart')
-  expect(chew.attack).toBe('double')
-  tell = await next('tellStart')
-  await press('duck', tell.t + 300)
-  await next('dodge')
-  tell = await next('tellStart', (e) => e.swipe === 2)
-  await press('duck', tell.t + 300)
-  dodge = await next('dodge', (e) => e.swipe === 2)
-  await press('bap', dodge.t + 300)
   const end = await next('roundEnd')
   await clock.to(end.t + 200, chunk)
   return { rs, ev: await gameEvents(page, { since: rs.t }) }
@@ -122,17 +134,20 @@ test.describe('V2 frame-rate independence (real touch on the pads, rAF at 30/60/
       expect(only(s.ev, 'playBap').map((e) => [e.t - s.t0, e.first]), `${msg} (the title tap is the playful bap)`).toEqual([[0, true]])
       expect(only(s.ev, 'quickSlap').length, `${msg} (the quick slap)`).toBe(1)
       expect(only(s.ev, 'clack').length, `${msg} (the clack)`).toBe(1)
-      expect(only(s.ev, 'hint').map((e) => e.id), `${msg} (hints)`).toEqual(['duck-back', 'shield', 'too-early'])
+      expect(only(s.ev, 'hint').map((e) => e.id), `${msg} (hints)`).toEqual(['duck-back', 'too-early', 'shield'])
       expect(only(s.ev, 'earlyDuck').length, `${msg} (the early duck)`).toBe(1)
       expect(only(s.ev, 'struck').length, `${msg} (two swats land)`).toBe(2)
-      expect(only(s.ev, 'dodge').map((e) => [e.dodgeMs, e.reply]), `${msg} (ducks)`).toEqual([
+      expect(only(s.ev, 'dodge').map((e) => [e.dodgeMs, e.reply]), `${msg} (ducks: one per press in a warning, none from the DUCK in the reply)`).toEqual([
         [450, true],
         [300, true],
         [300, true],
         [300, false],
         [300, true],
+        [300, true],
       ])
-      expect(only(s.ev, 'doubleSlap').length + only(s.ev, 'bigSlap').length, `${msg} (lesson slap + three counters)`).toBe(4)
+      expect(only(s.ev, 'replyMiss').map((e) => e.by), `${msg} (two replies left to time out)`).toEqual(['time', 'time'])
+      expect(only(s.ev, 'doubleSlap').length, `${msg} (lesson slap + ex 0's counter)`).toBe(2)
+      expect(only(s.ev, 'bigSlap').length, `${msg} (the big slap that ends it)`).toBe(1)
       const end = only(s.ev, 'roundEnd')[0]
       expect([end?.outcome, end?.reason], msg).toEqual(['win', 'ko'])
       await testInfo.attach(`v2-events-${hz}hz.json`, { body: JSON.stringify(s.log, null, 1), contentType: 'application/json' })
