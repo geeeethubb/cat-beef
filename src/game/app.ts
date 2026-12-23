@@ -1515,6 +1515,8 @@ export async function startApp(): Promise<void> {
           frame: { w: r.width, h: r.height },
           mango: proj(cast.mango.rig.worldPos('head')),
           cash: proj(cast.cash.rig.worldPos('head')),
+          // Cash's forepaw sockets (C3-03): L is the paw he cocks back in the warning
+          cashPaws: { L: proj(cast.cash.rig.worldPos('socket_paw_L')), R: proj(cast.cash.rig.worldPos('socket_paw_R')) },
         }
       },
       THREE,

@@ -1,11 +1,12 @@
 // A regression net for the V2 HUD and input fixes of review cycles 1 to 3 (C3-03), at this phone size: the title tap
 // acting on the press, the callouts that give way (no reel callouts over the title, none left on Cash's next cue), the
 // shield hint's fade, the DUCK glow (each warning until two real perfect ducks, across rematches and reloads, reset
-// by Help > Practice), the per-hint picture cards, the lesson's BAP pad going dark after its free bap, and YOU WIN
-// shrinking to a badge under HOOD STOLEN.
+// by Help > Practice), the per-hint picture cards, the lesson's BAP pad going dark after its free bap, YOU WIN
+// shrinking to a badge under HOOD STOLEN, and Cash's cocked warning paw inside the frame for the whole warning.
 // Paths name their controls (?controls=beginner or a V2 capture plan), so boot() leaves them alone.
 import type { Page } from '@playwright/test'
 import { beginner as B } from '../src/tuning.ts'
+import { beginner as RULES } from '../combat.mjs'
 import { test, expect, boot, startFight, gameEvents, only, waitEvent, waitUntil, viewport, type Box, type Ev, type FakeClock } from './helpers.ts'
 
 const V2 = '/?controls=beginner&seed=7'
@@ -22,6 +23,7 @@ type NetWindow = {
     now(): number
     seek(ms: number): void
     events(): Array<{ type: string; t: number; [k: string]: unknown }>
+    faces(): { frame: { w: number; h: number }; cashPaws: Record<'L' | 'R', { x: number; y: number; inFront: boolean }> }
   }
 }
 
@@ -212,5 +214,40 @@ test.describe('V2 regression net (capture plans, seeded)', () => {
       expect(card.pic, `${plan}: the card follows the ${id} hint`).toBe(id)
       expect(card.shown, `${plan}: exactly the ${id} drawing`).toEqual([`cbh-v2pic__svg cbh-v2pic__svg--${id}`])
     }
+  })
+
+  test("Cash's cocked warning paw stays at least 24 px inside the frame through every warning (lesson, v2loss, v2double)", async ({ page }) => {
+    test.setTimeout(180_000)
+    const worst: string[] = []
+    for (const plan of ['lesson', 'v2loss', 'v2double']) {
+      const ev = await timeline(page, plan, 20_000)
+      const tells = ev.filter((e) => e.type === 'tellStart')
+      expect(tells.length, `${plan} has warnings`).toBeGreaterThan(0)
+      let min = Number.POSITIVE_INFINITY
+      let at = ''
+      for (const tell of tells) {
+        // the warning runs until its swat lands or Mango ducks (the lesson's holds until the duck)
+        const end = ev.find((e) => e.t > tell.t && (e.type === 'swat' || e.type === 'dodge' || e.type === 'struck'))?.t ?? tell.t + RULES.warning
+        for (let t = tell.t; t <= end; t += 1000 / 60) {
+          const f = await page.evaluate((t) => {
+            const cb = (window as unknown as NetWindow).__catbeef
+            cb.seek(t)
+            return cb.faces()
+          }, t)
+          const p = f.cashPaws.L
+          expect(p.inFront, `${plan} ${Math.round(t)} ms: the paw is in front of the lens`).toBe(true)
+          const m = Math.min(p.x, f.frame.w - p.x, p.y, f.frame.h - p.y)
+          if (m < min) {
+            min = m
+            at = `${Math.round(t - tell.t)} ms into the warning at ${Math.round(tell.t)} (x ${Math.round(p.x)}, y ${Math.round(p.y)} of ${Math.round(f.frame.w)} x ${Math.round(f.frame.h)})`
+          }
+        }
+      }
+      worst.push(`${plan}: ${min.toFixed(1)} px, ${at}`)
+      // every plan is measured and reported before the test fails (the merger reads the numbers: never loosen)
+      expect.soft(min, `${plan}: Cash's cocked paw margin (worst ${at})`).toBeGreaterThanOrEqual(24)
+    }
+    test.info().annotations.push({ type: 'cash paw margin', description: worst.join('; ') })
+    console.log(`cash paw margin ${viewport(page).width}: ${worst.join('; ')}`)
   })
 })
