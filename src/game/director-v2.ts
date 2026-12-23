@@ -362,8 +362,10 @@ export class V2Director {
       const g = cash.instance('shieldV2')
       if (g) g.data.block = Math.max(0, cash.localTime(g, d.show(c)))
       mango.jolt(-30, 40, 0.4)
-      // the hollow clack (sound track: a dedicated paw-on-paw knock; bapBlocked stands in)
-      d.cue('bapBlocked', c, { clack: true })
+      // the hollow clack: the sound track's paw-on-paw knock (and its blocked puff, fx/schedule.ts), then Mango's
+      // frustrated grumble (classic's blocked bap keeps its own thud, 'bapBlocked')
+      d.cue('clack', c)
+      d.cue('catGrumble', c + 60, { who: 'mango' })
       d.chainKick(0.6)
       d.act(cash, 'browRaise', c + 140)
     })

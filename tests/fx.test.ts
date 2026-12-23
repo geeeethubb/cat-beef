@@ -280,12 +280,13 @@ describe('fxPort', () => {
     )
   })
 
-  test('a flagged cue spawns only with its flag: the V2 clack gets the blocked puff, the classic blocked bap nothing', () => {
+  test("the V2 clack cue gets the blocked puff; classic's blocked bap gets nothing, whatever its params", () => {
     const queued: Array<[FxKind, number]> = []
     const p = fxPort(null, { cue: (k, t) => queued.push([k, t]) })
     p.play('bapBlocked', 100)
-    p.play('bapBlocked', 200, { clack: false })
-    p.play('bapBlocked', 300, { clack: true })
+    p.play('bapBlocked', 200, { clack: true })
+    p.play('clack', 300)
+    p.play('catGrumble', 360, { who: 'mango' })
     assert.deepEqual(queued, [['blocked', 300]])
   })
 
