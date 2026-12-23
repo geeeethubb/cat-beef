@@ -314,6 +314,9 @@ test.describe('V3 result banner (paused page clock)', () => {
       const end = await waitEvent(page, clock, 'roundEnd', { since: rs.t, step: 50, maxMs: 60_000 })
       expect(end.outcome).toBe(outcome)
       await waitUntil(page, clock, () => layer(page, 'res'), (r) => r === outcome, { step: 32, maxMs: 9000, what: 'the banner' })
+      // one message at a time: the banner takes over from the last callout at once (v2big's "Big slap!" runs 1.2 s and
+      // the result comes about 0.9 s after the KO), no cross-fade under the title
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('.cbh-v2call')!).opacity), 'no callout under the banner').toBe('0')
       if (outcome === 'win') {
         // the session's first win: BEEF SETTLED, then HOOD STOLEN on the same stripe once the sleeper shows
         await expect(page.locator('.cbh-v3ban__sub')).toHaveText('Beef settled')
