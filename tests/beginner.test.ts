@@ -91,6 +91,9 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
       h.duck(c + 1399)
       assert.equal(h.last('earlyDuck')?.untilT, c + 1399 + RULES.early)
       assert.equal(h.all('dodge').length, 0)
+      // he saw the flinch: his shield for the last 1 ms of the chew
+      const s = h.last('shield')!
+      assert.deepEqual([s.t, s.cause, s.ms], [c + 1399, 'flinch', 1])
     }
     for (const at of [1400, 2249]) {
       const { h, c } = firstChew()

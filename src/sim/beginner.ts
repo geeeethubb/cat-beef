@@ -587,7 +587,7 @@ export class BeginnerRound {
         // he saw the flinch: his shield comes up for the rest of this chew (no quick slap now)
         if (this.phase === 'chew' && !this.shieldUp) {
           this.shieldUp = true
-          this.emit({ type: 'shield', t, ex: this.ex, cause: 'slap', ms: clamp0(this.chewEnd - t) })
+          this.emit({ type: 'shield', t, ex: this.ex, cause: 'flinch', ms: clamp0(this.chewEnd - t) })
         }
         return
       case 'wobble': {

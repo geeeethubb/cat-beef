@@ -149,11 +149,11 @@ export type GameEvent =
   /** A BAP while Cash chews, exposed: Cash loses nerve (once per exchange). His shield follows at the same t. */
   | { type: 'quickSlap'; t: number; ex: number; nerve: Nerve }
   /**
-   * Cash's forward shield (paw forward, pad facing Mango): cause 'slap' after a quick slap, up for the rest of the
-   * chew (ms); cause 'guard' his guard choice after a chew (ms = beginner.shield; it may already be up from a slap).
-   * A BAP into it is a clack.
+   * Cash's forward shield (paw forward, pad facing Mango): cause 'slap' after a quick slap and 'flinch' after an early
+   * duck during his chew (he saw it), each up for the rest of the chew (ms); cause 'guard' his guard choice after a
+   * chew (ms = beginner.shield; it may already be up from a slap). A BAP into it is a clack.
    */
-  | { type: 'shield'; t: number; ex: number; cause: 'slap' | 'guard'; ms: number }
+  | { type: 'shield'; t: number; ex: number; cause: 'slap' | 'flinch' | 'guard'; ms: number }
   /** The shield drops (as the warning starts, or as he re-chews after the guard). */
   | { type: 'shieldDown'; t: number; ex: number }
   /** A BAP into the shield: paw meets paw (hollow clack), no damage; Mango bounces back, off balance until untilT. */
