@@ -207,15 +207,18 @@ export const CUES: Registry = {
   charged: { synth: charged, bus: 'sfx', gainDb: -5, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 600 },
   swipeWhoosh: { synth: swipeWhoosh, bus: 'sfx', gainDb: 4, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 360 },
   duckSwish: { synth: duckSwish, bus: 'sfx', gainDb: -2, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
-  slap: { synth: pawSlap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120, duck: DUCK.hit },
+  // the paws +0.8 dB with the spray gone (procedural.ts PAW.sprayHz): the limiter keeps them where they were in the band
+  slap: { synth: pawSlap, bus: 'sfx', gainDb: 1.8, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120, duck: DUCK.hit },
   collarTick: { synth: collarTick, bus: 'sfx', gainDb: -9, cooldownMs: 60, maxVoices: 2, pitchVar: 1.5, held: false, renderMs: 160 },
   cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420, needs: 'bank' },
   mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460, needs: 'bank', duck: VOICE_DUCK },
   struck: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 150, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 320 },
   finisherWindup: { synth: finisherWindup, bus: 'sfx', gainDb: -1, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 2500, renderMs: 900 },
-  // the BIG SLAP on the punch bus (mix.ts): past the limiter, so it stays the biggest hit (-2 dB: about 3 dB over the
-  // loudest counter slap in 300 Hz-4 kHz in whole rounds; peaks near -3 dBFS through the soft clip)
-  finisherSlap: { synth: finisherSlap, bus: 'punch', gainDb: -2, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
+  // the BIG SLAP on the punch bus (mix.ts): past the limiter, so it stays the biggest hit. -5 dB since its drive's spray
+  // rolls off (sfx.ts): 2.7-3.2 dB over the loudest counter slap's 50 ms in 300 Hz-4 kHz in the lesson, v2big and
+  // v2double rounds, peaks -1.6 to -2.5 dBFS, and an AAC export of those rounds stays at -1.7 dBTP or under (at -2 dB
+  // v2big's reached -0.1 dBTP after the encode)
+  finisherSlap: { synth: finisherSlap, bus: 'punch', gainDb: -5, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
   finisherWhiff: { synth: finisherWhiff, bus: 'sfx', gainDb: 1, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 780 },
   boxCrash: { synth: boxCrash, bus: 'sfx', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 2000 },
   carAlarm: { synth: carAlarm, bus: 'sfx', gainDb: -9, cooldownMs: 3000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 3700 },
@@ -245,7 +248,7 @@ export const CUES: Registry = {
   // the release: Mango's quick swing (the duck's zip, panned toward Cash)
   bapSwing: { synth: duckSwish, bus: 'sfx', gainDb: -1, cooldownMs: 100, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220, duck: DUCK.swing },
   // on Cash's cheek: the counter slap's harder variant (the director passes n: 2)
-  bapHit: { synth: pawSlap, bus: 'sfx', gainDb: 2, cooldownMs: 50, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 120, duck: DUCK.hit },
+  bapHit: { synth: pawSlap, bus: 'sfx', gainDb: 2.8, cooldownMs: 50, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 120, duck: DUCK.hit },
   // on his raised paw: a dull, quieter thud on his side, nothing like the slap's crack (at -5 dB a phone heard
   // nothing of it under the swing's tail; now 9 dB under the bap hit)
   bapBlocked: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 100, maxVoices: 1, pitchVar: 1.5, held: false, renderMs: 320 },

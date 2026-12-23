@@ -215,7 +215,13 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
     const post = g.gain(F.body / Math.tanh(F.drive))
     pre.connect(sh)
     sh.connect(post)
-    post.connect(bus)
+    // the drive's flat-topped spray above the phone band rolls off, as in the paw (procedural.ts PAW.sprayHz: an
+    // AAC encode re-rolled it over its peak)
+    const lp1 = g.filter('lowpass', PAW.sprayHz)
+    const lp2 = g.filter('lowpass', PAW.sprayHz)
+    post.connect(lp1)
+    lp1.connect(lp2)
+    lp2.connect(bus)
     body = pre
   }
   // the paws' low knock (under 300 Hz) bought the limiter's gain reduction, not phone level: the boom carries the

@@ -161,6 +161,12 @@ class Pcm {
     return this
   }
 
+  /** RBJ low-pass (Q 0.707) in place. */
+  lowpass(f: number): this {
+    biquad(this.x, this.sr, { type: 'lp', f, q: Math.SQRT1_2 })
+    return this
+  }
+
   saturate(k: number): this {
     const norm = 1 / Math.tanh(k)
     for (let i = 0; i < this.x.length; i++) this.x[i] = Math.tanh(this.x[i]! * k) * norm
@@ -181,7 +187,7 @@ class Pcm {
     const n = Math.min(this.x.length, Math.floor(seconds * this.sr))
     for (let i = 0; i < n; i++) {
       const j = this.x.length - 1 - i
-      this.x[j] = this.x[j]! * (i / n)
+      this.x[j] = i === 0 ? 0 : this.x[j]! * (i / n)
     }
     return this
   }
@@ -263,7 +269,14 @@ export function pawBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer {
     p.burst(0.0005, 0.0005, 0.007, PAW.fur, rng, { type: 'bp', f: 5500 * jit(rng, 0.1), q: 1 }, 0.002)
     p.ring(0, 300 * jit(rng, 0.05), 170, 0.012, 0.022, PAW.knock)
     p.ring(0.0002, 720 * jit(rng, 0.06), 600, 0.012, 0.012, 0.3)
-    return p.normalize(1).saturate(PAW.drive).normalize(0.95).fadeOut(0.006).toBuffer(ctx)
+    p.normalize(1).saturate(PAW.drive)
+    // The drive squares the pads off, and its harmonics ran flat to 24 kHz for the whole 50 ms: crest 4-5 dB, 420-480
+    // sample steps over 0.2 full scale per hit in a round (up to 0.79, the cycle 2 "clicks"), and an AAC encode's
+    // noise substitution re-rolled that hiss up to 6 dB over its peak (review pack round.mp4 +0.9 dBTP from a WAV at
+    // -5). The spray rolls off from `PAW.sprayHz` (4th order); a clean 1 ms snap on top keeps the hit's edge.
+    p.lowpass(PAW.sprayHz).lowpass(PAW.sprayHz)
+    p.burst(0, 0.0002, 0.0012, PAW.snap, rng, { type: 'hp', f: 3500, q: 0.7 })
+    return p.normalize(0.95).fadeOut(0.006).toBuffer(ctx)
   })
 }
 
@@ -282,6 +295,10 @@ export const PAW = {
   skin: 0.6,
   fur: 0.3,
   knock: 0.35,
+  /** The driven body's roll-off (Hz, two RBJ low-passes): the drive's spray above the phone band goes. */
+  sprayHz: 5200,
+  /** A clean 1 ms snap laid on after the roll-off (peak against the driven body's): the crack's edge, un-squared. */
+  snap: 0.35,
 } as const
 
 export function struckBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer {

@@ -552,7 +552,8 @@ export const render = {
 
 /** Audio levels. */
 export const audio = {
-  master: 0.9,
+  /** 0.9 until the paw's spray rolled off (procedural.ts PAW.sprayHz): the round had lost 0.4 LU against V1's. */
+  master: 0.95,
   music: 0.0,
   /**
    * Mango's held growl over the recorded takes (src/audio/synth/sampled.ts `sampledGrowl`; docs/CUES.md "The held
