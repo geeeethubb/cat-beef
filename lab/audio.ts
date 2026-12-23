@@ -5,6 +5,7 @@ import { CUES, CUE_NAMES, type CueName, type CueParamMap } from '../src/audio/cu
 import { scheduleChewDemo, scheduleExchangeDemo, scheduleTauntDemo, type DemoTimeline } from '../src/audio/demo.ts'
 import { bytesToBase64, encodeWav, renderCue as renderCueOffline, renderScript, type Rendered } from '../src/audio/offline.ts'
 import { loadSamples, samplesInfo, setSamplesBase, setSamplesEnabled } from '../src/audio/samples.ts'
+import { setSynthFallback } from '../src/audio/engine.ts'
 import type { AudioEngine, VoiceHandle } from '../src/audio/engine.ts'
 
 // the lab page sits in lab/: the sprite is one level up (public/assets/audio, served at /assets/audio/)
@@ -222,7 +223,11 @@ $('demoWav').addEventListener('click', async () => {
   setTimeout(() => URL.revokeObjectURL(url), 5000)
 })
 const realEl = document.getElementById('real') as HTMLInputElement | null
-realEl?.addEventListener('change', () => setSamplesEnabled(realEl.checked))
+realEl?.addEventListener('change', () => {
+  setSamplesEnabled(realEl.checked)
+  // the A/B: with the real cats off, the synthesized voices stand in (the game itself plays nothing then)
+  setSynthFallback(!realEl.checked)
+})
 muteEl.addEventListener('change', () => {
   ensure()
   engine.setMuted(muteEl.checked)

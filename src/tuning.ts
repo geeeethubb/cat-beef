@@ -161,6 +161,16 @@ export const acting = {
     chinUpDeg: 13,
     /** Eye look-at limit while the head is turned away from the rival (side-eye). */
     sideEyeDeg: 44,
+    /**
+     * V2, the jaw on a recorded phrase (actor.ts chewVoice): it closes over voiceShutMs after the phrase ends. Between
+     * phrases the mouth stays shut and the lips work the gum sideways at gumHz (a little jaw drop, gumOpenDeg, twice a
+     * cycle; the head tilts gumTiltDeg with it). An ear flicks earFlickDelayMs after each widest opening.
+     */
+    voiceShutMs: 60,
+    gumHz: 2.3,
+    gumOpenDeg: 3,
+    gumTiltDeg: 3,
+    earFlickDelayMs: 140,
   },
   /**
    * Whiskers (art 01: a flat fan off each side of the muzzle). Per degree of jaw opening they twitch forward

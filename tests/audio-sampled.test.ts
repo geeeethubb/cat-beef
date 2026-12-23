@@ -1,12 +1,12 @@
 // The recorded voices through the real engine, on a fake offline context that logs every buffer source:
 // a cue plays its clip from the right place in the sprite (manifest start + measured codec delay), a wu
 // ends on the beat, a la and its wu come from one yowl, takes never repeat back to back, the growl loops
-// its own clip, the synthesized voices take over without a bank, the layers ride on their cues and the
+// its own clip, without a bank the cats are silent (the synthesized voices only with the lab's fallback), the layers ride on their cues and the
 // combat track's names resolve (or play nothing) without throwing.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CUES, type CueName } from '../src/audio/cues.ts'
-import { createAudio, type AudioEngine } from '../src/audio/engine.ts'
+import { createAudio, setSynthFallback, type AudioEngine } from '../src/audio/engine.ts'
 import { ALIASES, LAYERS, resolveCue } from '../src/audio/layers.ts'
 import { clipRegion, groupClips, sampleBank, setSampleBankForTest, setSamplesEnabled, type SampleBank } from '../src/audio/samples.ts'
 import { BANK } from '../src/audio/samples/bank.ts'
@@ -223,8 +223,20 @@ describe('recorded voices', () => {
 
 describe('without the bank', () => {
   beforeEach(() => setSampleBankForTest(null))
+  afterEach(() => setSynthFallback(false))
 
-  test('every creature cue falls back to its synthesized voice', () => {
+  const creatures = ['lawu', 'lawuMango', 'cashReact', 'mangoHurt', 'spectatorOoh', 'catHiss', 'catSpit', 'catGrumble', 'catPurr', 'catStartle', 'mangoTaunt'] as const
+
+  test('no synthesized creature takes over: every cat cue plays nothing, the rest still sounds', () => {
+    const { e, log } = engine()
+    for (const [k, c] of creatures.entries()) assert.equal(e.play(c, 100 + k * 1000), null, c)
+    assert.equal(e.play('growl', 20000), null, 'growl')
+    assert.equal(log.length, 0, 'no source started for a cat')
+    for (const [k, c] of (['slap', 'struck', 'duckSwish', 'collarTick', 'clack', 'finisherSlap'] as const).entries()) assert.ok(e.play(c, 30000 + k * 1000), c)
+  })
+
+  test('with the synth fallback on (the lab A/B), every creature cue plays its synthesized voice', () => {
+    setSynthFallback(true)
     const { e, log } = engine()
     for (const [k, c] of (['lawu', 'lawuMango', 'cashReact', 'mangoHurt', 'spectatorOoh', 'catHiss', 'catSpit', 'catGrumble', 'catPurr', 'catStartle'] as const).entries()) {
       assert.ok(e.play(c, 100 + k * 1000), c)

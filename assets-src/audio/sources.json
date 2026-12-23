@@ -15,7 +15,8 @@
   "licencePage": "https://bigsoundbank.com/licenses.html",
   "licenceSeen": "CC0 (public domain): Free and royalty-free",
   "retrieved": "2026-12-22",
-  "notes": "Length : 00:19 UCS Category : Animals / Cat Domestic ( ANMLCat ) Type : Alone sound Channels : Monophonic Conditions : Indoor Sampling Rate : 48,000 Hz Bit Depth : 16 bits Equipment : Tascam DR-40 + Sennheiser ME66 Author : Joseph SARDIN Sound number : 903"
+  "notes": "Length : 00:19 UCS Category : Animals / Cat Domestic ( ANMLCat ) Type : Alone sound Channels : Monophonic Conditions : Indoor Sampling Rate : 48,000 Hz Bit Depth : 16 bits Equipment : Tascam DR-40 + Sennheiser ME66 Author : Joseph SARDIN Sound number : 903",
+  "usedFor": "V2: cash.phrase.0-6 in public/assets/audio/phrases.mp3 (whole yowls at native speed, assets-src/audio/phrases.py); V1: cash.la/wu in cats.mp3"
  },
  {
   "id": "bsb-0817",

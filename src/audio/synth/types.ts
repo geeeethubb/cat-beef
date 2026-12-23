@@ -1,4 +1,5 @@
 // Contract between the engine and every synth function.
+import type { VoiceNote } from '../debug.ts'
 import type { Graph, Rng } from '../dsp.ts'
 
 export interface SynthCtx {
@@ -13,6 +14,8 @@ export interface SynthCtx {
   readonly rng: Rng
   /** Random pitch variation chosen for this play (semitones). */
   readonly semis: number
+  /** Debug log (?audiodebug=1): the take a voice plays, its rate, a gum smack. Absent when the log is off. */
+  readonly note?: (n: VoiceNote) => void
 }
 
 export interface SynthOut {

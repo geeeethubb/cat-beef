@@ -12,7 +12,7 @@
 // pulsing through the yowl). The beat chopped by the tell holds its vowel up to the chop.
 import { audio as tuning } from '../../tuning.ts'
 import { clamp, dbToGain, memo, st, type Rng } from '../dsp.ts'
-import { clipRegion, groupClips, sampleBank, type SampleBank } from '../samples.ts'
+import { clip as clipInfo, clipRegion, groupClips, sampleBank, type SampleBank } from '../samples.ts'
 import type { SynthCtx, SynthOut } from './types.ts'
 
 export type Who = 'mango' | 'cash'
@@ -76,6 +76,7 @@ export function playClip(s: SynthCtx, b: SampleBank, p: ClipPlay): ClipVoice {
   const len = clamp(p.len ?? dur - from, 0, dur - from)
   const [r0, r1] = typeof p.rate === 'number' ? [p.rate, p.rate] : p.rate ? [p.rate[0], p.rate[1]] : [1, 1]
   const wall = wallTime(len, r0, r1)
+  s.note?.({ take: clipInfo(p.clip).id, rate: (r0 + r1) / 2, src: 'recorded' })
   const src = s.g.region(b.buffer, p.at, offset + from, len, r0)
   if (r1 !== r0) {
     src.playbackRate.setValueAtTime(r0, p.at)
@@ -334,6 +335,8 @@ export function sampledGrowl(s: SynthCtx, pan: number, onset: { body: number; se
   // the onset growl, rising in pitch with the charge
   const [h0, h1] = GROWL_HOLD.handoff
   const onR = clipRegion(b, on)
+  s.note?.({ take: clipInfo(on).id, rate: 0.94 * k, src: 'recorded' })
+  s.note?.({ take: clipInfo(loop).id, rate: k, src: 'recorded' })
   const a = g.region(b.buffer, t, onR.offset, onR.dur, 0.94 * k)
   a.playbackRate.setValueAtTime(0.94 * k, t)
   a.playbackRate.linearRampToValueAtTime(1.04 * k, t + 0.4)
@@ -427,6 +430,7 @@ export function sampledPurrLoop(s: SynthCtx, pan: number): SynthOut | null {
   const { g, t } = s
   const clip = pickClip(s.ctx, 'purr.loop', 'purr.loop', s.rng)
   const r = clipRegion(b, clip)
+  s.note?.({ take: clipInfo(clip).id, rate: st(s.semis), src: 'recorded' })
   const src = g.loopRegion(b.buffer, t, r.offset, r.dur, st(s.semis), r.offset + s.rng() * r.dur)
   const outG = g.gain(0)
   outG.gain.setValueAtTime(0, t)

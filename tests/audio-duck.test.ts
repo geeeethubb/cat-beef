@@ -7,7 +7,7 @@
 // clears them.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CUES, DUCK, REPLY_DUCK, type ContactDuck, type CueName } from '../src/audio/cues.ts'
+import { CUES, DUCK, REPLY_DUCK, type ContactDuck, type CueName, VOICE_DUCK } from '../src/audio/cues.ts'
 import { gainToDb } from '../src/audio/dsp.ts'
 import { createAudio, type AudioEngine } from '../src/audio/engine.ts'
 import { LAYERS, type Layer } from '../src/audio/layers.ts'
@@ -242,7 +242,14 @@ describe('contact ducks', () => {
       assert.ok(d.freshDb > d.db && d.freshMs >= 80, `${name} holds a fresh onset down further`)
     }
     for (const c of ['bapHit', 'slap', 'finisherSlap', 'bapSwing'] as const) assert.ok(CUES[c].duck, `${c} ducks`)
-    for (const c of ['lawu', 'growl', 'cheapShot', 'guardUp', 'catGrumble'] as const) assert.equal(CUES[c].duck, undefined, `${c} does not`)
+    for (const c of ['lawu', 'growl', 'cheapShot', 'guardUp'] as const) assert.equal(CUES[c].duck, undefined, `${c} does not`)
+    // the voices ease the street down a little while they sound (VOICE_DUCK), and nothing else
+    for (const c of ['cashPhrase', 'mangoTaunt', 'catGrumble', 'mangoHurt'] as const) {
+      const d = CUES[c].duck
+      assert.equal(d, VOICE_DUCK, `${c}: the street under a voice`)
+    }
+    assert.deepEqual([...VOICE_DUCK.targets].sort(), ['ambience', 'trainPass'], 'only the street and the train')
+    assert.ok(VOICE_DUCK.db <= 3 && VOICE_DUCK.attackMs >= 60 && VOICE_DUCK.releaseMs >= 200, 'subtle and slow')
   })
 
   test('a landed bap dips the held growl, holds, and gives it back', () => {

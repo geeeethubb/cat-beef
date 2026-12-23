@@ -137,6 +137,7 @@ function mangoWu(L: number, i: number, close: boolean, fv1: number, fv2: number)
 export function playSmack(s: SynthCtx, at: number, kind: SmackKind, gain: number, pan: number): number {
   const buf = smackBuffer(s.ctx, kind, Math.floor(s.rng() * SMACK_VARIANTS))
   const rate = st(s.semis * 0.5) * rand(s.rng, 0.94, 1.08)
+  s.note?.({ smack: true })
   const src = s.g.buffer(buf, at, rate)
   const gn = s.g.gain(gain)
   src.connect(gn)

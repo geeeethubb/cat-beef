@@ -2,6 +2,7 @@
 // plus analysis and WAV encoding. Used by lab/audio.ts and the render self-test.
 import { CUES, type CueName, type CueParamMap } from './cues.ts'
 import { createAudio, type AudioEngine } from './engine.ts'
+import { loadPhrases } from './phrasebank.ts'
 import { loadSamples } from './samples.ts'
 
 export interface RenderOptions {
@@ -110,7 +111,7 @@ const BANK_WAIT_MS = 10000
  * recorded voices are loaded first (the same decoded bank the live game plays), unless `samples` is false.
  */
 export async function renderScript(durationMs: number, script: (e: AudioEngine) => void, o: RenderOptions = {}): Promise<Rendered> {
-  if (o.samples !== false) await Promise.race([loadSamples(), new Promise((r) => setTimeout(r, BANK_WAIT_MS))])
+  if (o.samples !== false) await Promise.race([Promise.all([loadSamples(), loadPhrases()]), new Promise((r) => setTimeout(r, BANK_WAIT_MS))])
   const sr = o.sampleRate ?? 48000
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil((sr * durationMs) / 1000)), sr)
   const e = createAudio({ context: ctx, storageKey: null, limiter: o.limiter ?? true })

@@ -13,7 +13,8 @@ import type { CatActor } from '../render/cat/actor.ts'
 import { comWorld, type ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
-import { chewPattern, mangoTaunt, type ChewBeat } from '../audio/pattern.ts'
+import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat, type ChewPhrase } from '../audio/pattern.ts'
+import { PHRASE_LENGTHS, chewMode, jawTrack } from '../audio/chew.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
 import { rules, round as R, feel, acting, bap as BAP } from '../tuning.ts'
@@ -148,6 +149,11 @@ export class Director {
   private beats: ChewBeat[] = []
   private beatIx = 0
   private beatHandles: unknown[] = []
+  /** V2: Cash's planned phrases for the chew (whole recorded yowls), scheduled just ahead like the beats were. */
+  private phrases: ChewPhrase[] = []
+  private phraseIx = 0
+  /** The takes Cash used in his last chew this round (the next chew uses others, if they fit). */
+  private lastTakes: number[] = []
   private growlHandle: unknown = null
   private windupHandle: unknown = null
   /** The gold zone's sound under the RELEASE TO BAP bar (held: stopped at the zone's end or the growl's). */
@@ -288,20 +294,32 @@ export class Director {
       case 'chewStart': {
         this.chewStartT = e.t
         this.chewEndT = e.t + e.durationMs
-        this.beats = chewPattern(e.t, e.durationMs, this.seed * 31 + e.ex, { startIntensity: Math.min(0.6, 0.28 + 0.08 * e.ex) })
-        this.beatIx = 0
-        cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats, ex: e.ex }
         this.dodged = false
         this.strikeStartT = NaN
         this.tellT = NaN
         // concept 01: ease in on both faces for the chew (Cash favoured, Mango still whole on the left)
         if (this.closeCam && !this.outcome) this.cam.move('chew', this.show(e.t), SHOW.chewCamMs, 'inOut')
-        // Mango's la-wu taunt (head roll 24° / 320 ms, three uneven jaw beats); Cash answers slower
-        const tauntT = e.t + (e.ex === 0 ? 260 : 180 + this.rng.range(0, 260))
-        if ((e.ex === 0 || this.rng.next() < 0.55) && tauntT + 760 < this.chewEndT) {
-          this.act(mango, 'taunt', tauntT)
-          for (const b of mangoTaunt(tauntT, this.seed + e.ex)) this.cue('lawuMango', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch, durMs: b.durMs })
-          this.act(cash, 'answerTilt', tauntT + acting.rivalOffsetMs)
+        // Mango's taunt (head roll 24° / 320 ms); Cash answers slower. V2 (B, C): Mango grumbles low and short first
+        // and Cash answers with one whole yowl that ends before the tell; V1 (A): Mango's la-wu, Cash's la-wu beats.
+        const v1 = chewMode() === 'A'
+        const tauntT = e.t + (e.ex === 0 ? (v1 ? 260 : 80) : 180 + this.rng.range(0, 260))
+        const taunt = e.ex === 0 || this.rng.next() < 0.55
+        if (v1) {
+          this.beats = chewPattern(e.t, e.durationMs, this.seed * 31 + e.ex, { startIntensity: Math.min(0.6, 0.28 + 0.08 * e.ex) })
+          this.beatIx = 0
+          cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats, ex: e.ex }
+          if (taunt && tauntT + 760 < this.chewEndT) {
+            this.act(mango, 'taunt', tauntT)
+            for (const b of mangoTaunt(tauntT, this.seed + e.ex)) this.cue('lawuMango', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch, durMs: b.durMs })
+            this.act(cash, 'answerTilt', tauntT + acting.rivalOffsetMs)
+          }
+        } else {
+          const m = this.planVoice(e.t, e.durationMs, this.seed * 31 + e.ex, e.ex, taunt ? tauntT : null)
+          if (m) {
+            this.act(mango, 'taunt', m.t)
+            this.cue('mangoTaunt', m.t, { durMs: m.durMs })
+            this.act(cash, 'answerTilt', m.t + acting.rivalOffsetMs)
+          }
         }
         // one spectator unconsciously chews along
         if (e.ex >= 1 && this.cast.spectators.length) {
@@ -379,9 +397,11 @@ export class Director {
         this.chewStartT = e.t
         this.chewEndT = e.t + e.durationMs
         this.resumeK++
-        this.beats = chewPattern(e.t, e.durationMs, this.seed * 31 + e.ex + 977 * this.resumeK, { startIntensity: Math.min(0.75, 0.45 + 0.08 * e.ex) })
-        this.beatIx = 0
-        cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats, ex: e.ex }
+        if (chewMode() === 'A') {
+          this.beats = chewPattern(e.t, e.durationMs, this.seed * 31 + e.ex + 977 * this.resumeK, { startIntensity: Math.min(0.75, 0.45 + 0.08 * e.ex) })
+          this.beatIx = 0
+          cash.chew = { start: e.t, end: e.t + e.durationMs, beats: this.beats, ex: e.ex }
+        } else this.planVoice(e.t, e.durationMs, this.seed * 31 + e.ex + 977 * this.resumeK, e.ex, null)
         this.dodged = false
         this.strikeStartT = Number.NaN
         this.tellT = Number.NaN
@@ -741,11 +761,47 @@ export class Director {
   }
 
   private cancelBeats(t: number): void {
-    // drop beats that have not been scheduled yet; stop scheduled ones that start after t
+    // drop beats and phrases that have not been scheduled yet; stop scheduled ones from t (a phrase fades in 25 ms)
     this.beats = this.beats.filter((b, i) => i < this.beatIx && b.t <= t)
     this.beatIx = this.beats.length
+    this.phrases = this.phrases.filter((p, i) => i < this.phraseIx && p.t <= t)
+    this.phraseIx = this.phrases.length
     if (this.audio?.stop) for (const h of this.beatHandles) this.audio.stop(h, t)
     this.beatHandles = []
+  }
+
+  /**
+   * V2 chew voice (B, or C with ?chew=C): plan Cash's whole phrases for the chew [t, t + durationMs) (pattern.ts
+   * phrasePlan: each ends before the tell), hand the jaw their annotations and queue them for update(). Mango
+   * grumbles first from `tauntAt` if Cash still has room after him; returns his grumble (null: none).
+   */
+  private planVoice(t: number, durationMs: number, seed: number, ex: number, tauntAt: number | null): { t: number; durMs: number } | null {
+    const plan = phrasePlan(t, durationMs, seed, PHRASE_LENGTHS, { mode: chewMode() === 'C' ? 'C' : 'B', tauntAt, avoid: this.lastTakes })
+    this.beats = []
+    this.beatIx = 0
+    this.phrases = plan.phrases
+    this.phraseIx = 0
+    if (plan.phrases.length) this.lastTakes = plan.phrases.map((p) => p.take)
+    this.cast.cash.chew = { start: t, end: t + durationMs, beats: [], ex, voice: plan.phrases.map(jawTrack) }
+    return plan.mango
+  }
+
+  /**
+   * Beats someone else set for Cash's jaw (the gloat after a loss sets chewPattern beats): in V2 they get one whole
+   * phrase over their span instead of la-wu syllables, and the jaw follows it.
+   */
+  private adoptBeats(): void {
+    if (chewMode() === 'A' || this.beatIx > 0 || !this.beats.length) return
+    const b = this.beats
+    const start = b[0]!.t
+    const end = b[b.length - 1]!.t + b[b.length - 1]!.durMs
+    const cash = this.cast.cash
+    const jaw = cash.chew && cash.chew.beats === b ? cash.chew : null
+    const plan = phrasePlan(start, end - start, this.seed * 7 + 5, PHRASE_LENGTHS, { avoid: this.lastTakes })
+    this.beats = []
+    this.phrases = plan.phrases
+    this.phraseIx = 0
+    if (jaw) cash.chew = { ...jaw, beats: [], voice: plan.phrases.map(jawTrack) }
   }
 
   private chainKick(k: number): void {
@@ -1054,6 +1110,9 @@ export class Director {
     this.beats = []
     this.beatIx = 0
     this.beatHandles = []
+    this.phrases = []
+    this.phraseIx = 0
+    this.lastTakes = []
     this.slowFrom = Infinity
     this.lastContact = -Infinity
     this.koPending = false
@@ -1127,7 +1186,15 @@ export class Director {
     this.lastShow = now
     // run timed actions whose sim time has come (queue holds sim times)
     while (this.queue.length && this.queue[0]!.t <= simNow) this.queue.shift()!.fn()
-    // la-wu beats: schedule just ahead so a cancelled chew never leaves a stray syllable
+    // Cash's phrases (V2): schedule just ahead so a cancelled chew never leaves a stray yowl
+    this.adoptBeats()
+    while (this.phraseIx < this.phrases.length && this.phrases[this.phraseIx]!.t <= simNow + 90) {
+      const p = this.phrases[this.phraseIx++]!
+      const h = this.cue('cashPhrase', p.t, { take: p.take, durMs: p.durMs, fadeMs: p.fadeMs })
+      if (h) this.beatHandles.push(h)
+      if (this.beatHandles.length > 6) this.beatHandles.shift()
+    }
+    // la-wu beats (V1, ?chew=A): schedule just ahead so a cancelled chew never leaves a stray syllable
     while (this.beatIx < this.beats.length && this.beats[this.beatIx]!.t <= simNow + 90) {
       const b = this.beats[this.beatIx++]!
       const h = this.cue('lawu', b.t, { syllable: b.syllable, intensity: b.intensity, pitch: b.pitch, durMs: b.durMs, cut: b.cut })

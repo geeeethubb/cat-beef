@@ -6,6 +6,7 @@ import { CAT_VOICE, cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle
 import type { Who } from './synth/sampled.ts'
 import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
 import { loseSting, winSting } from './synth/music.ts'
+import { cashPhrase, clack, mangoTaunt, type ClackParams, type PhraseParams, type TauntParams } from './synth/phrase.ts'
 import type { CommonParams, Synth } from './synth/types.ts'
 import { ambience, carAlarm, trainPass, type AmbienceParams, type TrainParams } from './synth/world.ts'
 
@@ -49,6 +50,10 @@ export interface CueParamMap {
   bapBlocked: PanParams
   cheapShot: SlapParams
   guardUp: PanParams
+  // V2: Cash's whole-phrase chew, Mango's grumbled taunt, and the beginner mode's blocked bap (paw on paw)
+  cashPhrase: PhraseParams
+  mangoTaunt: TauntParams
+  clack: ClackParams
 }
 
 export type CueName = keyof CueParamMap
@@ -81,6 +86,12 @@ export interface CueDef<P> {
   readonly renderMs: number
   /** A contact's room in the mix: everything else dips for a moment as it lands (`ContactDuck`). */
   readonly duck?: ContactDuck
+  /**
+   * A cat's voice and the recording it needs: the voice bank ('bank', cats.mp3) or Cash's phrases ('phrases',
+   * phrases.mp3). Until that sprite is decoded, or if it failed, the cue plays nothing (no synthesized creature
+   * takes over: SOUND.md) unless the synth fallback is switched on (the lab's A/B: engine.ts setSynthFallback).
+   */
+  readonly needs?: 'bank' | 'phrases'
 }
 
 /**
@@ -101,6 +112,8 @@ export interface ContactDuck {
   readonly holdMs: number
   readonly releaseMs: number
   readonly targets?: readonly CueName[]
+  /** Hold until the voice's own natural end instead of `holdMs` (a voice's duck under a whole phrase). */
+  readonly untilEnd?: boolean
 }
 
 /**
@@ -131,6 +144,12 @@ export const DUCK = {
  */
 export const REPLY_DUCK = { db: 6, freshDb: 6, freshMs: 0, attackMs: 60, holdMs: 520, releaseMs: 200, targets: ['growl', 'catGrumble', 'spectatorOoh'] } as const satisfies ContactDuck
 
+/**
+ * The street under the cats' voices (SOUND.md step 4: "duck the street subtly"): while Cash's phrase, Mango's taunt,
+ * a grumble or Mango's hurt sounds, the ambience bed and the train ease down 3 dB (120 ms in, 300 ms out).
+ */
+export const VOICE_DUCK = { db: 3, freshDb: 3, freshMs: 0, attackMs: 120, holdMs: 400, releaseMs: 300, targets: ['ambience', 'trainPass'], untilEnd: true } as const satisfies ContactDuck
+
 /** How late (ms) a play of this cue may arrive and still sound. */
 export function lateAllowanceMs(def: Pick<CueDef<never>, 'lateMs' | 'chokeOnTell'>): number {
   return def.lateMs ?? (def.chokeOnTell ? LATE_MS.strict : LATE_MS.lenient)
@@ -146,22 +165,25 @@ export function voiceKey(cue: CueName, def: Pick<CueDef<never>, 'perCat'>, param
   return `${cue}:${who}`
 }
 
+/** Cash's phrase trim (dB): the takes are levelled to -21 dB phone (loudest 400 ms) in phrases.py. */
+export const PHRASE_GAIN_DB = 7
+
 type Registry = { readonly [C in CueName]: CueDef<CueParamMap[C]> }
 
 export const CUES: Registry = {
-  lawu: { synth: lawu, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 3, pitchVar: 0.15, held: false, chokeOnTell: true, renderMs: 260 },
-  lawuMango: { synth: lawuMango, bus: 'voice', gainDb: 1, cooldownMs: 80, maxVoices: 2, pitchVar: 0.2, held: false, chokeOnTell: true, renderMs: 300 },
+  lawu: { synth: lawu, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 3, pitchVar: 0.15, held: false, chokeOnTell: true, renderMs: 260, needs: 'bank' },
+  lawuMango: { synth: lawuMango, bus: 'voice', gainDb: 1, cooldownMs: 80, maxVoices: 2, pitchVar: 0.2, held: false, chokeOnTell: true, renderMs: 300, needs: 'bank' },
   smack: { synth: smack, bus: 'voice', gainDb: 0, cooldownMs: 40, maxVoices: 3, pitchVar: 1, held: false, chokeOnTell: true, renderMs: 80 },
   ambience: { synth: ambience, bus: 'world', gainDb: 5, cooldownMs: 0, maxVoices: 1, pitchVar: 0, held: true, renderMs: 8000 },
   trainPass: { synth: trainPass, bus: 'world', gainDb: -1, cooldownMs: 8000, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 6500 },
-  growl: { synth: growl, bus: 'voice', gainDb: -2, cooldownMs: 120, maxVoices: 1, pitchVar: 0.3, held: true, maxHoldMs: 8000, chokeOnTell: true, renderMs: 1400 },
+  growl: { synth: growl, bus: 'voice', gainDb: -2, cooldownMs: 120, maxVoices: 1, pitchVar: 0.3, held: true, maxHoldMs: 8000, chokeOnTell: true, renderMs: 1400, needs: 'bank' },
   charged: { synth: charged, bus: 'sfx', gainDb: -5, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 600 },
   swipeWhoosh: { synth: swipeWhoosh, bus: 'sfx', gainDb: 4, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 360 },
   duckSwish: { synth: duckSwish, bus: 'sfx', gainDb: -2, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
   slap: { synth: pawSlap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120, duck: DUCK.hit },
   collarTick: { synth: collarTick, bus: 'sfx', gainDb: -9, cooldownMs: 60, maxVoices: 2, pitchVar: 1.5, held: false, renderMs: 160 },
-  cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420 },
-  mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460 },
+  cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420, needs: 'bank' },
+  mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460, needs: 'bank', duck: VOICE_DUCK },
   struck: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 150, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 320 },
   finisherWindup: { synth: finisherWindup, bus: 'sfx', gainDb: -1, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 2500, renderMs: 900 },
   finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: -2.5, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
@@ -170,9 +192,9 @@ export const CUES: Registry = {
   carAlarm: { synth: carAlarm, bus: 'sfx', gainDb: -9, cooldownMs: 3000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 3700 },
   winSting: { synth: winSting, bus: 'music', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 1800 },
   loseSting: { synth: loseSting, bus: 'music', gainDb: -2, cooldownMs: 1000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 2600 },
-  sleeperSnore: { synth: sleeperSnore, bus: 'voice', gainDb: 0, cooldownMs: 500, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 60000, renderMs: 7000 },
+  sleeperSnore: { synth: sleeperSnore, bus: 'voice', gainDb: 0, cooldownMs: 500, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 60000, renderMs: 7000, needs: 'bank' },
   // fired from the director's queue 80 ms after a counter or the finisher, long before the next tell (which still chokes it)
-  spectatorOoh: { synth: spectatorOoh, bus: 'sfx', gainDb: 2, cooldownMs: 800, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 1100 },
+  spectatorOoh: { synth: spectatorOoh, bus: 'sfx', gainDb: 2, cooldownMs: 800, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 1100, needs: 'bank' },
   uiTap: { synth: uiTap, bus: 'ui', gainDb: -10, cooldownMs: 30, maxVoices: 2, pitchVar: 0.5, held: false, renderMs: 100 },
   rematchWhoosh: { synth: rematchWhoosh, bus: 'ui', gainDb: 0, cooldownMs: 400, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 580 },
   ringOpen: { synth: ringOpen, bus: 'sfx', gainDb: -6, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 520 },
@@ -181,11 +203,11 @@ export const CUES: Registry = {
   // finisher and grumbles when the bap is blocked, Cash grumbles behind his guard, both startle at the
   // car alarm, Mango purrs over the win.
   // Each counts its cooldown and voices per cat (`perCat`).
-  catHiss: { synth: catHiss, bus: 'voice', gainDb: 0, cooldownMs: 250, maxVoices: 1, perCat: CAT_VOICE.catHiss, pitchVar: 0.6, held: false, renderMs: 900 },
-  catSpit: { synth: catSpit, bus: 'voice', gainDb: 0, cooldownMs: 120, maxVoices: 2, perCat: CAT_VOICE.catSpit, pitchVar: 0.8, held: false, renderMs: 260 },
-  catGrumble: { synth: catGrumble, bus: 'voice', gainDb: 0, cooldownMs: 400, maxVoices: 1, perCat: CAT_VOICE.catGrumble, pitchVar: 0.4, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 700 },
-  catPurr: { synth: catPurr, bus: 'voice', gainDb: 0, cooldownMs: 1000, maxVoices: 1, perCat: CAT_VOICE.catPurr, pitchVar: 0.3, held: false, renderMs: 1700 },
-  catStartle: { synth: catStartle, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 2, perCat: CAT_VOICE.catStartle, pitchVar: 0.6, held: false, renderMs: 450 },
+  catHiss: { synth: catHiss, bus: 'voice', gainDb: 0, cooldownMs: 250, maxVoices: 1, perCat: CAT_VOICE.catHiss, pitchVar: 0.6, held: false, renderMs: 900, needs: 'bank' },
+  catSpit: { synth: catSpit, bus: 'voice', gainDb: 0, cooldownMs: 120, maxVoices: 2, perCat: CAT_VOICE.catSpit, pitchVar: 0.8, held: false, renderMs: 260, needs: 'bank' },
+  catGrumble: { synth: catGrumble, bus: 'voice', gainDb: 0, cooldownMs: 400, maxVoices: 1, perCat: CAT_VOICE.catGrumble, pitchVar: 0.4, held: false, chokeOnTell: true, lateMs: LATE_MS.lenient, renderMs: 700, needs: 'bank', duck: VOICE_DUCK },
+  catPurr: { synth: catPurr, bus: 'voice', gainDb: 0, cooldownMs: 1000, maxVoices: 1, perCat: CAT_VOICE.catPurr, pitchVar: 0.3, held: false, renderMs: 1700, needs: 'bank' },
+  catStartle: { synth: catStartle, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 2, perCat: CAT_VOICE.catStartle, pitchVar: 0.6, held: false, renderMs: 450, needs: 'bank' },
   // The bap. growlHold is the windup's rise, ping and shimmer under the open RELEASE TO BAP bar: the ping lands
   // 300 ms after the bar opens, inside the gold zone (280-460 ms), and the director stops it at the zone's end, so
   // silence means too late. The tell chokes it with the growl. Levels measured in seed 7's rounds (docs/CUES.md,
@@ -202,6 +224,13 @@ export const CUES: Registry = {
   cheapShot: { synth: slap, bus: 'sfx', gainDb: 0, cooldownMs: 100, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 120 },
   // his paw coming up: a soft swish on his side (at -9 dB it vanished under the cheap shot it follows)
   guardUp: { synth: duckSwish, bus: 'sfx', gainDb: -6, cooldownMs: 200, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 220 },
+  // V2. Cash's chew: one whole recorded yowl per breath at its native speed and pitch (synth/phrase.ts), planned by
+  // pattern.ts phrasePlan to end before the tell. Its level sits where the V1 chew's did (docs/CUES.md).
+  cashPhrase: { synth: cashPhrase, bus: 'voice', gainDb: PHRASE_GAIN_DB, cooldownMs: 120, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 1800, needs: 'phrases', duck: VOICE_DUCK },
+  // Mango's taunt: a short low grumble that leaves Cash room (no meow la-wu any more)
+  mangoTaunt: { synth: mangoTaunt, bus: 'voice', gainDb: 0, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 420, needs: 'bank', duck: VOICE_DUCK },
+  // beginner mode: the blocked bap, paw meeting paw (a hollow woody knock), not a slap
+  clack: { synth: clack, bus: 'sfx', gainDb: -3, cooldownMs: 60, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 200 },
 }
 
 export const CUE_NAMES = Object.keys(CUES) as CueName[]

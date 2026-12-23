@@ -12,7 +12,9 @@ import { CUES, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type Cu
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { resolveCue, type Layer } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
-import { loadSamples, samplesInfo, type SamplesInfo } from './samples.ts'
+import { audioDebug, recordVoice, type VoiceLog, type VoiceNote, type VoiceSource } from './debug.ts'
+import { loadPhrases, phraseBank, phrasesInfo, type PhrasesInfo } from './phrasebank.ts'
+import { loadSamples, sampleBank, samplesInfo, type SamplesInfo } from './samples.ts'
 import { warmTasks, type WarmTask } from './synth/procedural.ts'
 import type { CommonParams, SynthOut } from './synth/types.ts'
 
@@ -48,6 +50,24 @@ export interface AudioInfo {
   prewarmed: number
   /** The recorded voices: loading state and timings (samples.ts). */
   samples: SamplesInfo
+  /** Cash's recorded chew phrases (phrasebank.ts). */
+  phrases: PhrasesInfo
+}
+
+let synthFallback = false
+
+/**
+ * Let the synthesized creature voices stand in while a recording is missing (the lab's real-cats A/B). Off by
+ * default: a cat's cue whose recording is not decoded plays nothing (SOUND.md: no synthetic creature takes over).
+ */
+export function setSynthFallback(on: boolean): void {
+  synthFallback = on
+}
+
+/** Whether a cue's recording (cues.ts `needs`) is decoded and on. */
+export function recordingReady(needs: 'bank' | 'phrases' | undefined): boolean {
+  if (!needs) return true
+  return needs === 'bank' ? sampleBank() !== null : phraseBank() !== null
 }
 
 export interface AudioEngine {
@@ -189,6 +209,29 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     return simMs / 1000 + offset
   }
 
+  /** A debug log entry (debug.ts) for a voice of `cue` asked for at sim `atSimMs`, starting at ctx `when`. */
+  function logEntry(cue: CueName, atSimMs: number, when: number, end: number, src: VoiceSource, n: VoiceNote | null, skipped?: string): VoiceLog {
+    const sim = (x: number): number => (Number.isFinite(x) ? (x - offset) * 1000 : x)
+    const t = ctx?.currentTime ?? 0
+    const sounding = voices.filter((o) => CUES[o.cue].bus === 'voice' && !o.stopped && o.start <= when + 1e-6 && o.end > when && o.end > t).length
+    return {
+      ctx: offline ? 'offline' : 'live',
+      cue,
+      at: atSimMs,
+      start: sim(when),
+      end: sim(end),
+      src,
+      bank: samplesInfo().state,
+      phrases: phrasesInfo().state,
+      take: n?.take ?? null,
+      takes: [],
+      rate: n?.rate ?? null,
+      voices: CUES[cue].bus === 'voice' ? sounding : 0,
+      smacks: 0,
+      ...(skipped ? { skipped } : {}),
+    }
+  }
+
   // ── warm-up of the procedural buffers (synth/procedural.ts warmTasks) ────────
   let warmLeft = 0
   let prewarmed = 0
@@ -325,7 +368,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     const d: DuckEvent = {
       play: v.play,
       at: v.start,
-      end: v.start + spec.holdMs / 1000,
+      end: spec.untilEnd && Number.isFinite(v.end) ? Math.max(v.start + 0.05, v.end - spec.releaseMs / 2000) : v.start + spec.holdMs / 1000,
       gain: dbToGain(-Math.abs(spec.db)),
       freshGain: dbToGain(-Math.abs(spec.freshDb)),
       freshFrom: v.start - spec.freshMs / 1000,
@@ -358,12 +401,20 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     const def = CUES[cue] as CueDef<CueParamMap[C]>
     const t = c.currentTime
     let when = toCtx(atSimMs)
+    const dbg = audioDebug()
+    const skip = (why: string, src: VoiceSource = 'none'): null => {
+      if (dbg) recordVoice(logEntry(cue, atSimMs, when, when, src, null, why))
+      return null
+    }
     // a late play sounds now, within its cue's allowance (strict for the chew, lenient for contacts)
-    if (when < t - lateAllowanceMs(def) / 1000) return null
+    if (when < t - lateAllowanceMs(def) / 1000) return skip('late')
     if (when < t) when = t
+    // a cat's voice without its recording plays nothing (the visual cue stays): no synthesized creature
+    const ready = recordingReady(def.needs)
+    if (!ready && !synthFallback) return skip(def.needs ?? 'bank', 'silent')
     const key = voiceKey(cue, def, params)
     const last = lastStart.get(key)
-    if (last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return null
+    if (last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return skip('cooldown')
     const overlapping = voices.filter((v) => v.key === key && !v.stopped && v.start <= when + 1e-4 && v.end > when)
     if (overlapping.length >= def.maxVoices) {
       const oldest = overlapping.reduce((a, b) => (a.start <= b.start ? a : b))
@@ -381,8 +432,10 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     duck.connect(m.bus[def.bus])
     const g = new Graph(c)
     let res: SynthOut
+    const notes: VoiceNote[] = []
+    const note = dbg ? (n: VoiceNote): void => void notes.push(n) : undefined
     try {
-      res = def.synth({ g, ctx: c, out, t: when, rng, semis }, p)
+      res = def.synth({ g, ctx: c, out, t: when, rng, semis, ...(note ? { note } : {}) }, p)
     } catch (e) {
       out.disconnect()
       duck.disconnect()
@@ -404,6 +457,14 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       held: def.held,
       maxHoldEnd: def.held && def.maxHoldMs ? when + def.maxHoldMs / 1000 : Infinity,
       stopped: false,
+    }
+    if (dbg) {
+      const rec = notes.filter((n) => n.take !== undefined)
+      const src: VoiceSource = def.needs ? (ready ? 'recorded' : 'synth') : notes.some((n) => n.src === 'recorded') ? 'recorded' : 'synth'
+      const e = logEntry(cue, atSimMs, when, res.end, src, rec[rec.length - 1] ?? null)
+      e.takes = rec.map((n) => n.take!)
+      e.smacks = notes.filter((n) => n.smack).length
+      recordVoice(e)
     }
     voices.push(v)
     lastStart.set(key, when)
@@ -430,7 +491,10 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
   const engine: AudioEngine = {
     prewarm() {
-      if (!offline && !unsupported) void loadSamples()
+      if (!offline && !unsupported) {
+        void loadSamples()
+        void loadPhrases()
+      }
       if (offline || live || pre || unsupported) return
       const w = globalThis as unknown as WindowAudio
       const Off = w.OfflineAudioContext ?? w.webkitOfflineAudioContext
@@ -469,6 +533,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         live.onstatechange = onState
         warm(live)
         void loadSamples(live)
+        void loadPhrases(live)
       }
       if (live.state !== 'running') live.resume().catch(() => undefined)
       try {
@@ -614,6 +679,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       const at = Math.max(ctx.currentTime, toCtx(atSimMs))
       for (const v of voices) {
         if (v.cue === 'lawu' || v.cue === 'smack') stopVoice(v, at, 0.008)
+        // a phrase is planned to end before the tell; one still sounding (a late frame) fades in 20 ms, click-free
+        else if (v.cue === 'cashPhrase') stopVoice(v, at, 0.02)
         else if (CUES[v.cue].chokeOnTell) stopVoice(v, at, 0.06)
       }
       engine.duckAmbience(atSimMs, depthDb, holdMs)
@@ -660,6 +727,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         warmLeft,
         prewarmed,
         samples: samplesInfo(),
+        phrases: phrasesInfo(),
       }
     },
   }
