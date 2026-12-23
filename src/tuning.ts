@@ -306,29 +306,35 @@ export const actingV2 = {
   warn: { drawMs: 150, loadMs: 850, pawUp: 0.105, pawBack: 0.05, pawOut: 0.045 },
   /**
    * Cash's forward shield: the near paw straight out at Mango's face, pad first (raiseMs up, lowerMs down). After a
-   * quick slap it comes up afterSlapMs after the contact (his hit reaction first). reachFwd / reachUp from the shoulder
-   * blade (m). A clack knocks it back blockM and it springs back.
+   * quick slap it comes up afterSlapMs after the contact (his hit reaction first). reachFwd / reachUp / outM (toward the
+   * lens) from the shoulder blade (m), the wrist bent back wristDeg so the pad leads, the head pulled back headBackM
+   * behind it. A clack knocks it back blockM and it springs back.
    */
-  shield: { raiseMs: 110, lowerMs: 170, afterSlapMs: 190, reachFwd: 0.2, reachUp: 0.02, blockM: 0.022 },
-  /** A double swat's shoulder pulse: one pump of the near shoulder, up liftM, over ms. */
-  pulse: { ms: 260, liftM: 0.026 },
+  shield: { raiseMs: 110, lowerMs: 170, afterSlapMs: 190, reachFwd: 0.19, reachUp: 0.07, outM: 0.02, wristDeg: 45, headBackM: 0.022, blockM: 0.022 },
+  /** A double swat's shoulder pulse: one pump over ms, the near shoulder up liftM, the chest heaving heaveM. */
+  pulse: { ms: 260, liftM: 0.034, heaveM: 0.022 },
   /**
    * Mango's V2 paw (BAP fires on press: the paw moves on the input's frame). anticipationMs of shoulder draw, contact
    * at contactMs, holdMs on the cheek (the pose pause is the light preset), retract by retractMs, settled by resumeMs.
    * Clack: the pad meets the shield and bounces back over bounceMs, the body staggers. Whiff: the paw reaches
-   * reachMs, holds (the whiff event's holdMs) and drops.
+   * reachMs, holds (the whiff event's holdMs) and drops. A hitting swat draws up drawUpM and arcs over arcUpM (m) so it
+   * comes down onto the cheek, and the front of the body rises into it (riseK of the rear-up).
    */
-  bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95 },
+  bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.035, arcUpM: 0.08, riseK: 0.35 },
   /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; the chest drops dropM. */
   pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.094 },
   /** Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m). */
   stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03 },
+  /** The double slap: part way up on the hind legs for the pair (rearK of the full rear-up; the lens keeps his head). */
+  double: { rearK: 0.7 },
   /**
-   * Big slap (the signature): a half rear and a windup of windupMs (the paw goes up and back), then the haymaker:
+   * Big slap (the signature): up on the hind legs (rearK of the full rear-up, so the windup stays in the duel frame)
+   * for rearMs and a windup of windupMs (the paw goes up and back), then the haymaker:
    * contact swingMs after it leaves. Cash's head snap is the big hit reaction; without a KO the lens cuts in on his
-   * face punchInMs after the contact and back to the duel punchHoldMs later (never in reduced motion or the replay).
+   * face punchInMs after the contact (once the head snap has peaked: his face is in the shot) and back to the duel
+   * punchHoldMs later (never in reduced motion or the replay).
    */
-  big: { windupMs: 130, swingMs: 85, rearMs: 560, punchInMs: 70, punchHoldMs: 560 },
+  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.75, punchInMs: 180, punchHoldMs: 620 },
   /** Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. */
   lesson: { lickMs: 520, contactMs: 110 },
 } as const

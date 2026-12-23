@@ -199,6 +199,8 @@ export class Director {
   readonly ending: Ending
   /** This round runs the V2 beginner duel (roundStart.controls): its events are acted by `v2a` (director-v2.ts). */
   private v2 = false
+  /** A V2 round that opens with the first-minute lesson: its first step plays during the intro, so no crane. */
+  private v2Lesson = false
   private readonly v2a: V2Director
 
   constructor(cast: Cast, cam: CameraRig, opts: DirectorOptions = {}) {
@@ -376,7 +378,10 @@ export class Director {
   // ── events ─────────────────────────────────────────────────────────────
   handle(e: GameEvent): void {
     const { mango, cash } = this.cast
-    if (e.type === 'roundStart') this.v2 = e.controls === 'beginner'
+    if (e.type === 'roundStart') {
+      this.v2 = e.controls === 'beginner'
+      this.v2Lesson = this.v2 && Boolean(e.lesson)
+    }
     // V2 rounds: the beginner duel's own acting first (director-v2.ts); what it leaves (the chew, the ending) runs below
     if (this.v2 && this.v2a.handle(e)) return
     this.handleShared(e, mango, cash)
@@ -1234,7 +1239,7 @@ export class Director {
     this.trainAt = t + introMs + 5200 + this.rng.range(0, 2600)
     // camera: wide establishing → low combat angle (art 02 → 04), or the title lens behind the title;
     // rematches are a quick whoosh back
-    if (introMs >= 1000 && !this.reducedMotion) {
+    if (introMs >= 1000 && !this.reducedMotion && !this.v2Lesson) {
       this.cam.cut(this.replay ? 'overShoulder' : 'intro', t)
       const hold = this.attract && !this.replay ? SHOW.titleHoldMs : 120
       // in fights the aim swings onto the cats early so both faces stay whole through the crane move

@@ -166,6 +166,11 @@ export class ImpactFx {
   private clock: FxClock | null = null
   /** V2: the warning this frame (drawn as the swipe trail), or null. */
   private warnNow: FxWarn | null = null
+  /** The warning stroke's ends at its last live frame (it fades in place). */
+  private readonly warnP0 = new THREE.Vector3()
+  private readonly warnGoal = new THREE.Vector3()
+  private warnLatched = false
+  private warnFrom = Number.NaN
   private showNow = 0
   private reduced = false
   private spawned = 0
@@ -1201,11 +1206,24 @@ export class ImpactFx {
     const fade = now <= w.until ? 1 : Math.max(0, 1 - (now - w.until) / W.fadeMs)
     if (fade <= 0) return
     const { mango, cash } = this.cast
-    const p0 = cash.rig.worldPos('socket_paw_L', this.v1)
-    const cheek = mango.rig.worldPos('socket_cheek_R', this.v2)
-    const out = this.v3.copy(cheek).sub(mango.rig.worldPos('socket_mouth', this.v4))
-    if (out.lengthSq() > 1e-10) out.normalize().multiplyScalar(0.012)
-    const goal = this.v2.add(out)
+    const p0 = this.v1
+    const goal = this.v2
+    if (now <= w.until || !this.warnLatched || this.warnFrom !== w.from) {
+      // live: from his cocked paw to Mango's near cheek; once it ends (the swipe leaves, or Mango ducks under it)
+      // the stroke stays where the paw was going while it fades, instead of following the pancaked head down
+      cash.rig.worldPos('socket_paw_L', p0)
+      mango.rig.worldPos('socket_cheek_R', goal)
+      const out = this.v3.copy(goal).sub(mango.rig.worldPos('socket_mouth', this.v4))
+      if (out.lengthSq() > 1e-10) out.normalize().multiplyScalar(0.012)
+      goal.add(out)
+      this.warnP0.copy(p0)
+      this.warnGoal.copy(goal)
+      this.warnLatched = now <= w.until
+      this.warnFrom = w.from
+    } else {
+      p0.copy(this.warnP0)
+      goal.copy(this.warnGoal)
+    }
     const ctrl = this.v3.copy(p0).lerp(goal, 0.5)
     ctrl.y += W.liftM
     const grow = smooth(0, 1, age / W.drawMs)

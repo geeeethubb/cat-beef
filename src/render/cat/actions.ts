@@ -456,23 +456,24 @@ const defs = {
       const blk = d.block as number | undefined
       const jolt = blk === undefined ? 0 : envelope(t - blk, 10, 30, 190)
       const bob = Math.sin(t * 0.009)
-      // straight out from the shoulder at Mango's face height, knocked back and up by a clack
-      const pt = localPoint(a, `scapula_${s}`, 0.018, SH.reachUp + 0.003 * bob + 0.01 * jolt, SH.reachFwd - SH.blockM * jolt)
-      p.target[s] = { pos: p0.clone().lerp(pt, rise), w: up }
+      // straight out from the shoulder into the gap between the faces, above his white muzzle (the white boot reads
+      // against Mango's coat and the street, not his own chest), knocked back and up by a clack
+      const pt = localPoint(a, `scapula_${s}`, SH.outM, SH.reachUp + 0.003 * bob + 0.01 * jolt, SH.reachFwd - SH.blockM * jolt)
+      p.target[s] = { pos: p0.clone().lerp(pt, rise), w: up, stretch: acting.reach.restMax }
       p.plant.pawL = 1 - up
-      // pad first: the wrist bends back so the pad faces Mango; the elbow straight (arm out, not up)
-      arm(p, s, -78 * up, 8 * up, -64 * up, 1, 6 * up)
-      p.rot(`paw_${s}`, -30 * up + 22 * jolt)
-      p.off(`scapula_${s}`, 0, 0.008 * up, 0.012 * up)
-      // he leans back behind it; a clack rocks him
-      p.rot('chest', 0, 3 * up, 4 * up).off('chest', 0, 0.004 * up, -0.012 * up - 0.008 * jolt)
+      // pad first: the wrist bends back so the pad faces Mango ("talk to the paw")
+      p.rot(`paw_${s}`, SH.wristDeg * up - 22 * jolt)
+      p.off(`scapula_${s}`, 0, 0.01 * up, 0.012 * up)
+      // the shoulder leans into the paw while the head pulls back behind it, chin up; a clack rocks him
+      p.rot('chest', 0, 3 * up, 4 * up).off('chest', 0, 0.006 * up, 0.008 * up - 0.01 * jolt)
+      p.off('head', 0, 0.004 * up, -SH.headBackM * up)
       const chewing = Boolean(d.chewing)
       if (chewing) {
         // smug behind the paw: chin up, lids low, a brow up
-        p.rot('neck', -4 * up).rot('head', -4 * up + 5 * jolt, 0, 4 * up)
+        p.rot('neck', -9 * up).rot('head', -6 * up + 5 * jolt, 0, 4 * up)
         p.lids(0.2 * up).morph('smug', 0.6 * up).morph('brow_up', 0.35 * up)
       } else {
-        p.rot('neck', -6 * up).rot('head', -5 * up + 6 * jolt, 0, -3 * jolt)
+        p.rot('neck', -9 * up).rot('head', -6 * up + 6 * jolt, 0, -3 * jolt)
         p.lids(0.18 * up).morph('brow_angry', 0.6 * up).morph('snarl', 0.65 * up).ears(0.55 * up, 0.35 * up)
         p.jawOpen += 15 * up
         p.whisker.fan += -8 * up
@@ -490,9 +491,13 @@ const defs = {
       // rolls with it and the head bobs; the second pump is bigger. Readable with the sound off.
       const P = actingV2.pulse
       const k = curve(t, [[0, 0], [P.ms * 0.3, 1, 'snap'], [P.ms * 0.55, 0.85, 'out'], [P.ms, 0, 'inOut']]) * (d.n === 2 ? 1.25 : 1)
-      p.off('scapula_L', 0.004 * k, P.liftM * k, -0.006 * k).off('chest', 0, 0.01 * k, -0.006 * k)
-      p.rot('chest', 0, 3 * k, 7 * k).rot('upperarm_L', 0, 0, 8 * k)
-      p.rot('neck', 3 * k).rot('head', -4 * k, 0, 3 * k)
+      // the whole front pumps (it reads behind a raised shield too): shoulders up and the chest heaves, the head
+      // nods into it
+      p.off('scapula_L', 0.004 * k, P.liftM * k, -0.006 * k).off('scapula_R', -0.002 * k, 0.6 * P.liftM * k, -0.004 * k)
+      p.off('chest', 0, P.heaveM * k, -0.006 * k)
+      p.root.y += 0.5 * P.heaveM * k
+      p.rot('chest', -4 * k, 3 * k, 7 * k).rot('upperarm_L', 0, 0, 8 * k)
+      p.rot('neck', 6 * k).rot('head', -9 * k, 0, 3 * k)
       p.ears(0.2 * k, 0.1 * k, 8 * k).morph('brow_angry', 0.3 * k)
       p.rot('tail_5', 0, 0, 20 * k).rot('tail_6', 0, 0, 26 * k)
     },
@@ -659,9 +664,11 @@ const defs = {
       }
       const antic = ramp(t, 0, A, 'out')
       const strikeU = ramp(t, A, C, mode === 'short' ? 'out' : 'in')
-      // a short draw back and up (shoulder first), then the arc
-      const draw = c0.clone().add(c0.clone().sub(goal).multiplyScalar(0.14)).add(new THREE.Vector3(0, 0.014, 0))
-      const ctrl = draw.clone().lerp(goal, 0.55).add(new THREE.Vector3(0, 0.045, 0))
+      // a short draw back and UP (shoulder first), then the arc comes down and across onto the cheek: a swat from
+      // above, pad first, not a jab along the forearm
+      const hits0 = mode === 'slap' || mode === 'play' || mode === 'clack'
+      const draw = c0.clone().add(c0.clone().sub(goal).multiplyScalar(0.14)).add(new THREE.Vector3(0, hits0 ? Bp.drawUpM : 0.014, 0))
+      const ctrl = draw.clone().lerp(goal, 0.55).add(new THREE.Vector3(0, hits0 ? Bp.arcUpM : 0.045, 0))
       let pos: THREE.Vector3
       let back: number
       let end: number
@@ -703,6 +710,9 @@ const defs = {
       p.rot('chest', 0, -9 * antic * (1 - strikeU) + 8 * into, 0)
       const lunge = mode === 'play' ? 0.75 : mode === 'short' ? 0.45 : mode === 'whiff' ? 0.85 : 1
       reachLunge(p, a, s, goal, into * lunge, mode === 'slap' ? 0.012 : 0, true, hits ? 1 : 0)
+      // the front of the body rises into the swat (the shoulder above his cheek, the hind legs drive): weight, not a
+      // longer foreleg
+      if (hits) p.rear = Math.max(p.rear, Bp.riseK * (mode === 'play' ? 0.7 : 1) * Math.max(antic * 0.5, into))
       p.rot('spine', 0, 6 * into, 0)
       if (mode === 'play') p.morph('smug', 0.6 * into).lids(0.25 * into).ears(-0.2 * into, 0, 6 * into)
       else p.morph('snarl', 0.8 * into).lids(0.15 * into).ears(0.5 * into, 0.2 * into)
@@ -745,9 +755,9 @@ const defs = {
     exclusive: true,
     snap: true,
     fn(p, t, _a, d) {
-      // Art 05: up on the hind legs for the counters; d.until (local ms) brings him back down
+      // Art 05: up on the hind legs for the counters; d.until (local ms) brings him back down; d.k (V2) part way up
       const until = (d.until as number | undefined) ?? 460
-      const up = ramp(t, 0, 85, 'out') * (1 - ramp(t, until, until + 300, 'inOut'))
+      const up = ramp(t, 0, 85, 'out') * (1 - ramp(t, until, until + 300, 'inOut')) * ((d.k as number | undefined) ?? 1)
       p.rear = Math.max(p.rear, up)
       // landing: a small settle into the hood as the front paws come down
       const land = envelope(t - until - 230, 30, 20, 160)

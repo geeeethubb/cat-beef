@@ -396,6 +396,8 @@ export class V2Director {
     const d = this.d
     const { mango, cash } = d.cast
     this.popUp(t)
+    // up on the hind legs for the pair (art 05), down again after the second; the chest turns into each swat
+    d.act(mango, 'rear', t, { until: hitGap + SLAP_CONTACT + 160, k: AV.double.rearK })
     d.act(mango, 'slap', t, { side: 'R', n: 1 })
     d.cue('bapSwing', t)
     const c1 = t + SLAP_CONTACT
@@ -448,7 +450,7 @@ export class V2Director {
     const c = go + G.swingMs
     this.popUp(t)
     d.lastContact = c
-    d.act(mango, 'rear', t, { until: G.rearMs })
+    d.act(mango, 'rear', t, { until: G.rearMs, k: G.rearK })
     d.act(mango, 'finisherWindup', t)
     d.chainKick(0.7)
     const h = d.cue('finisherWindup', t)
