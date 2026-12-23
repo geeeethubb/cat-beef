@@ -22,9 +22,9 @@
     "dent": { "center": [0.05, 0.6], "radius": 0.28, "depth": 0.045 }
   },
   "fighters": {
-    "_doc": "Marks on the hood. yawDeg faces them across it (classic and the ending); duelYawDeg turns V2's duel 3/4 toward the lens, as concept 02 stands them, so both faces read and the bodies foreshorten into the frame.",
-    "mango": { "pos": [-0.33, 0.985, 0.32], "yawDeg": 70, "duelYawDeg": 46 },
-    "cash": { "pos": [0.33, 0.985, 0.32], "yawDeg": -70, "duelYawDeg": -46 }
+    "_doc": "Marks on the hood. pos and yawDeg face them across it (classic and the ending); duelPos and duelYawDeg stand V2's duel 3/4 toward the lens, as concept 02 does, so both faces read and the bodies foreshorten into the frame, the marks closer so the heads keep the classic stance's distance (the reaches stay as long).",
+    "mango": { "pos": [-0.33, 0.985, 0.32], "yawDeg": 70, "duelPos": [-0.275, 0.985, 0.32], "duelYawDeg": 46 },
+    "cash": { "pos": [0.33, 0.985, 0.32], "yawDeg": -70, "duelPos": [0.275, 0.985, 0.32], "duelYawDeg": -46 }
   },
   "sleeper": { "pos": [0.03, 0.975, 0.36], "yawDeg": -56 },
   "ending": {

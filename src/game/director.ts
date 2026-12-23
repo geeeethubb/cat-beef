@@ -1309,8 +1309,8 @@ export class Director {
       a.holder.rotation.y = (yaw * Math.PI) / 180
       a.plant()
     }
-    place(mango, F.mango.pos, this.v2 ? F.mango.duelYawDeg : F.mango.yawDeg)
-    place(cash, F.cash.pos, this.v2 ? F.cash.duelYawDeg : F.cash.yawDeg)
+    place(mango, this.v2 ? F.mango.duelPos : F.mango.pos, this.v2 ? F.mango.duelYawDeg : F.mango.yawDeg)
+    place(cash, this.v2 ? F.cash.duelPos : F.cash.pos, this.v2 ? F.cash.duelYawDeg : F.cash.yawDeg)
     this.fitDuel()
     sleeper.holder.visible = false
     sleeper.clearClips()
