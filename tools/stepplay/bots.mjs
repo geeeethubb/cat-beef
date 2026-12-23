@@ -208,7 +208,10 @@ function latencyProbe() {
         lat.samples.push({ kind: p.kind, rafMs: t - p.ts, cbMs: now - p.ts, frames: p.frames })
         lat.pending.splice(i, 1)
       } else if (p.frames > 30) {
-        lat.misses.push({ kind: p.kind, ts: p.ts, why: !own ? 'no answer of its own (no new squash) in 30 frames' : !visible ? 'pad body not visible' : 'no pressed look in 30 frames' })
+        // visibility first: a pad that is not drawn (the vanishing pad) is reported as that. Measured on the base build:
+        // in that state the body's computed visibility is hidden and its getAnimations() lists no new squash either
+        // (own and visible both false), so own-first would call it a refused press. Both flags are kept.
+        lat.misses.push({ kind: p.kind, ts: p.ts, own, visible, why: !visible ? 'pad body not visible' : !own ? 'no answer of its own (no new squash) in 30 frames' : 'no pressed look in 30 frames' })
         lat.pending.splice(i, 1)
       }
     }

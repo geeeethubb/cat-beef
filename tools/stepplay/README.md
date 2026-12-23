@@ -48,7 +48,7 @@ A fresh browser profile is a fresh device, so the first fight runs the lesson (`
 
 | Command | What it does |
 |---|---|
-| `/step?ms=400&strip=4&crop=duel` | Advance game time by `ms` (1-6000) in 1/30 s slices, recording a frame at each 1/30 s. Writes `view/<n>.jpg`: `strip` frames (1-8) spaced evenly across the step, the last at its end, each labelled with its ms into the step. Answers `{ step, gameMs, fromMs, view, frames, size }`. |
+| `/step?ms=400&strip=4&crop=duel` | Advance game time by `ms` (1-6000) in 1/30 s slices, recording a frame at each 1/30 s. Writes `view/<n>.jpg`: `strip` frames (1-8) spaced evenly across the step, the last at its end (or up to one 1/30 s frame before it, when the step does not end on a frame), each labelled with its ms into the step. Answers `{ step, gameMs, fromMs, view, frames, size }`. |
 | `/press?pad=duck\|bap\|arena&hold=60` | One real touch: touchStart at the centre of the pad's box (arena: a spot on the scene off every HUD control), `hold` ms of game time (recorded), touchEnd. Answers the game ms of the press, `x`, `y` and the hold. Where the finger landed is the referee's (see below). |
 | `/tap?x=195&y=420&hold=40` | One real touch at CSS px. |
 | `/tapText?text=Rematch` | Tap the centre of a whole visible text, case and spacing aside (`Tap to fight` on the title, `Rematch` on the result card). It finds the text's box in the page, so it is a convenience for a button the picture shows; `/tap` with coordinates read off a look is the picture-only way. |
