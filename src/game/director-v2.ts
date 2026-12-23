@@ -140,16 +140,20 @@ export class V2Director {
         d.cue('duckSwish', e.t)
         d.chainKick(1)
         this.offBalance(e.t + 260, e.untilT, 1)
+        d.cue('dizzy', e.t + 260)
         // he saw that
         if (!this.warn) d.act(cash, 'browRaise', e.t + 140)
         return true
       }
       case 'wobble':
-        // DUCK while off balance: not accepted, the wobble grows and lasts
+        // DUCK while off balance: not accepted, the wobble grows and lasts (and he sounds dizzy)
         this.offBalance(e.t, e.untilT, 1.3)
+        d.cue('dizzy', e.t)
         return true
       case 'pulse':
+        // the double swat's shoulder pumps: one soft "hup" each, so the two count out loud
         d.act(cash, 'pulse', e.t, { n: e.n })
+        d.cue('pulseThump', e.t, { n: e.n })
         return true
       case 'doubleSlap':
         this.doubleSlap(e.t, e.hitGapMs, e.nerve.cash, Boolean(e.lesson))

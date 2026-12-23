@@ -404,3 +404,54 @@ export const rematchWhoosh: Synth<CommonParams> = (s) => {
   pg.connect(s.out)
   return { end: t + 0.58 }
 }
+
+/**
+ * V2: Cash's shoulder pump before a double swat (the pulse event, n = 1 then 2): a soft padded "hup" (a 340→200 Hz
+ * body, where a phone speaker carries it, and a 110 Hz under it, both gone by 0.1 s) with a breath of fur, so the two
+ * pumps count out loud. The second is a touch higher. It sits under Cash's phrase, never a hit.
+ */
+export const pulseThump: Synth<SlapParams> = (s, p) => {
+  const k = st(s.semis + (p.n === 2 ? 2 : 0))
+  const d = 0.14
+  const out = s.g.gain(1)
+  toOut(s, out, p.pan ?? 0.25)
+  const body = s.g.osc('sine', 340 * k, s.t, s.t + d)
+  automate(body.frequency, s.t, [[0, 340 * k], [0.06, 200 * k]], 'exp')
+  const bg = s.g.gain(0)
+  perc(bg.gain, s.t, 0.6, 0.006, 0.03)
+  body.connect(bg)
+  bg.connect(out)
+  const sub = s.g.osc('sine', 110 * k, s.t, s.t + d)
+  const sg = s.g.gain(0)
+  perc(sg.gain, s.t, 0.3, 0.008, 0.04)
+  sub.connect(sg)
+  sg.connect(out)
+  band(s, out, 'pink', 'bandpass', 0.8, [[0, 1000 * k], [0.06, 700 * k]], [[0, 0], [0.012, 0.3], [0.05, 0.08], [0.08, 0]])
+  return { end: s.t + d + 0.04 }
+}
+
+/**
+ * V2: Mango dizzy (the wobble event: a DUCK while off balance, and the early duck's wobble): a short slide-whistle
+ * "wheeoo" whose pitch wobbles at 8 Hz as it sinks (820→560 Hz), quiet and on Mango's side.
+ */
+export const dizzy: Synth<PanParams> = (s, p) => {
+  const k = st(s.semis)
+  const d = 0.42
+  const out = s.g.gain(1)
+  toOut(s, out, p.pan ?? -0.3)
+  const o = s.g.osc('triangle', 820 * k, s.t, s.t + d + 0.02)
+  const pts: Array<[number, number]> = []
+  for (let i = 0; i <= 42; i++) {
+    const u = i / 42
+    const base = 820 * Math.pow(560 / 820, u)
+    pts.push([u * d, k * base * (1 + 0.06 * Math.sin(2 * Math.PI * 8 * u * d))])
+  }
+  automate(o.frequency, s.t, pts)
+  const lp = s.g.filter('lowpass', 2400, 0.7)
+  const g = s.g.gain(0)
+  automate(g.gain, s.t, [[0, 0], [0.03, 0.3], [d - 0.12, 0.22], [d, 0]])
+  o.connect(lp)
+  lp.connect(g)
+  g.connect(out)
+  return { end: s.t + d + 0.03 }
+}
