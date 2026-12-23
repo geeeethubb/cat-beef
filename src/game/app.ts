@@ -535,7 +535,6 @@ export async function startApp(): Promise<void> {
             bapShown.event(e)
           }
           director.handle(e)
-          if (v2) syncNerve(e)
         }
       },
       () => {
@@ -624,7 +623,6 @@ export async function startApp(): Promise<void> {
       }
       director.handle(e)
       if (v2) {
-        syncNerve(e)
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
         if (mode === 'fight') challengeEvent(e)
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
@@ -645,21 +643,6 @@ export async function startApp(): Promise<void> {
         dodges++
         localStorage.setItem(LS.dodges, String(dodges))
       }
-    }
-  }
-
-  /**
-   * V2 (until the director reads the beginner events): the nerve bars follow every V2 event that carries nerve, from
-   * 6 each at the round start (the director's reset() puts back the classic 4).
-   */
-  function syncNerve(e: GameEvent): void {
-    const n = director.nerveShown
-    if (e.type === 'roundStart') {
-      n.mango = beginnerRules.nerve
-      n.cash = beginnerRules.nerve
-    } else if ('nerve' in e && e.nerve) {
-      n.mango = e.nerve.mango
-      n.cash = e.nerve.cash
     }
   }
 
