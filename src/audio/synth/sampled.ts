@@ -10,6 +10,7 @@
 // so each la-wu pair is one real yowl squeezed onto the chew.
 // Intensity raises level, pitch and brightness, and from HOT on swaps to the rough takes (the throat
 // pulsing through the yowl). The beat chopped by the tell holds its vowel up to the chop.
+import { audio as tuning } from '../../tuning.ts'
 import { clamp, dbToGain, memo, st, type Rng } from '../dsp.ts'
 import { clipRegion, groupClips, sampleBank, type SampleBank } from '../samples.ts'
 import type { SynthCtx, SynthOut } from './types.ts'
@@ -273,11 +274,11 @@ function groupOf(index: number, base: string): string {
 
 // ── growl, reactions, hurt, crowd, purr ──────────────────────────────────────
 
-/** The growl's level (it sits about 7 dB under the chew, as the synthesized growl did), and its rasp's. */
-export const GROWL_GAIN = dbToGain(1)
-const RASP_GAIN = dbToGain(7)
+/** The growl's level (it sits about 7 dB under the chew, as the synthesized growl did), and its rasp's (tuning.ts). */
+export const GROWL_GAIN = dbToGain(tuning.growl.gainDb)
+const RASP_GAIN = dbToGain(tuning.growl.raspDb)
 /** A recorded growl swells more slowly than the synth: its first instant gets a bigger bite (× GROWL_ONSET). */
-export const BITE = 1.5
+export const BITE = tuning.growl.bite
 
 /**
  * The held growl's shape over the recorded takes. build.py levels the onset takes (on their body after the
@@ -286,7 +287,7 @@ export const BITE = 1.5
  * s and swells on to `swell` by `swellAt` s, where it stays until the release: a growl that swells, never one
  * that sags under its own bite. The onset take hands over to the loop over `handoff` (s, equal power).
  */
-export const GROWL_HOLD = { full: 0.4, swell: dbToGain(1.4), swellAt: 1.0, handoff: [0.26, 0.36] } as const
+export const GROWL_HOLD = { full: tuning.growl.full, swell: dbToGain(tuning.growl.swellDb), swellAt: tuning.growl.swellAt, handoff: tuning.growl.handoff } as const
 
 /** Equal-power fade curves (cos out, sin in) for a handoff between two uncorrelated takes. */
 const HANDOFF_STEPS = 17

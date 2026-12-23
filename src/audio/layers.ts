@@ -9,6 +9,7 @@
 // track's proactive attack: growlHold, bapSwing, bapHit, bapBlocked, cheapShot, guardUp). An alias is
 // only used while the name has no entry in CUES, so a cue added there later takes over and keeps its
 // layers. `cue: null` plays the layers alone. A name with neither plays nothing (never throws).
+import { audio as tuning } from '../tuning.ts'
 import { CUES, REPLY_DUCK, type ContactDuck, type CueName } from './cues.ts'
 
 export interface Layer {
@@ -35,10 +36,10 @@ export interface Alias {
 export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   // Cash's strike: a spit as the paw lands on Mango, or as it swishes past his ducked head
   struck: [{ cue: 'catSpit', dt: 0, params: { who: 'cash' } }],
-  swipeWhoosh: [{ cue: 'catSpit', dt: 0, params: { who: 'cash', gainDb: -3 } }],
+  swipeWhoosh: [{ cue: 'catSpit', dt: 0, params: { who: 'cash', gainDb: tuning.layerDb.swipeSpit } }],
   // Mango's finisher: his own spit inside the big slap, 30 ms after the paw (on it, the limiter took the spit's
   // peak off the slap)
-  finisherSlap: [{ cue: 'catSpit', dt: 30, params: { who: 'mango', gainDb: -2 } }],
+  finisherSlap: [{ cue: 'catSpit', dt: 30, params: { who: 'mango', gainDb: tuning.layerDb.finisherSpit } }],
   // the win: Mango's smug purr as the fanfare's chord fades (under the brass it was masked; the chord's tail
   // holds the phone band to 1.3 s), heard over the result card
   winSting: [{ cue: 'catPurr', dt: 1100, params: { who: 'mango' } }],
@@ -53,13 +54,13 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   // (Mango's spit 30 ms after the paw lands: on the contact its peak stacked on the paw's, and the master limiter
   // took 1 dB off the hit for it)
   bapHit: [{ cue: 'catSpit', dt: 30, params: { who: 'mango' } }],
-  bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango', gainDb: 4 } }],
+  bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango', gainDb: tuning.layerDb.blockedGrumble } }],
   cheapShot: [{ cue: 'catHiss', dt: 0, params: { who: 'cash' } }],
   // Cash's grumble as his guard comes up: after a landed bap Mango's growl is still held under it, and after the
   // cheap shot Mango's hurt; so the grumble waits for the hurt to end and Mango's voice and the crowd ease down
   // while it speaks (REPLY_DUCK). It was 0.5 dB under the rest at its peak after the bap, 3-4 dB under after the
   // cheap shot (docs/CUES.md, "Cash's grumbles").
-  guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash', gainDb: 6 }, after: { cues: ['mangoHurt'], gapMs: 0, maxMs: 500 }, duck: REPLY_DUCK }],
+  guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash', gainDb: tuning.layerDb.guardGrumble }, after: { cues: ['mangoHurt'], gapMs: 0, maxMs: 500 }, duck: REPLY_DUCK }],
 }
 
 export const ALIASES: Readonly<Record<string, Alias>> = {

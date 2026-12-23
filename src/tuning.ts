@@ -237,6 +237,18 @@ export const render = {
 export const audio = {
   master: 0.9,
   music: 0.0,
+  /**
+   * Mango's held growl over the recorded takes (src/audio/synth/sampled.ts `sampledGrowl`; docs/CUES.md "The held
+   * growl"): its level and its press's rasp (dB), the bite (x the onset's body at 12 ms), full voice by `full` s, the
+   * swell (dB) reached at `swellAt` s, and the onset take's equal-power handoff to the loop (s).
+   */
+  growl: { gainDb: 1, raspDb: 7, bite: 1.5, full: 0.4, swellDb: 1.4, swellAt: 1.0, handoff: [0.26, 0.36] },
+  /**
+   * Levels (dB) of the cat voices that ride on a called cue (src/audio/layers.ts LAYERS; docs/CUES.md "Layers"):
+   * Cash's spit on his whiffed swipe, Mango's spit in the BIG SLAP, Mango's grumble when his bap is blocked, Cash's
+   * grumble as his guard comes back up.
+   */
+  layerDb: { swipeSpit: -3, finisherSpit: -2, blockedGrumble: 4, guardGrumble: 6 },
   /** Rate the title screen pre-builds the procedural buffers at (phones run 48 kHz); another live rate builds its own. */
   prewarmRate: 48000,
   /**
