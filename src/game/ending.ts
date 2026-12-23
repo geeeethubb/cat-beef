@@ -8,8 +8,10 @@
 //    `ending.clearanceM` above the hood heightfield baked from the real hood_surface mesh, in the car body's frame
 //    (the suspension moves the hood and the cats' ground together, once). Planted soles are put on the metal one by
 //    one. Gag: the double take and the glare, then both rivals slowly turn to look at each other.
-//  * Victory: an insert of a spectator lifting a scorecard with a fish on it, then back on the smug winner.
-//  * Loss: Mango slides off the hood into a paper deli bag on the sidewalk, his ears pop out, the bag angrily chews.
+//  * Victory: an insert of the judge (the calico at the deli door, turned to the lens) deadpan raising a score paddle,
+//    a 10 with a fish on it, then back on the smug winner.
+//  * Loss: Mango slides off the hood and the lens finds him falling into a paper deli bag on the sidewalk; his ears pop
+//    out, the bag chews him the way Cash chews his gum, then the cut back to Cash, chewing on the hood, smug.
 import * as THREE from 'three'
 import type { Cast } from '../render/cat/cast.ts'
 import type { CatActor } from '../render/cat/actor.ts'
@@ -152,6 +154,9 @@ export class Ending {
   private readonly bag: DeliBag
   private readonly card: Scorecard
   private judge: CatActor | null = null
+  /** The judge's own yaw (deg) on the sidewalk, restored after the insert turned it to the lens. */
+  private judgeYawDeg = 0
+  private judgeTurned = false
   private readonly v = new THREE.Vector3()
   private readonly v2 = new THREE.Vector3()
 
@@ -160,6 +165,7 @@ export class Ending {
     const id = layout.ending.judge
     const i = layout.spectators.findIndex((s) => s.id === id)
     this.judge = host.cast.spectators[i] ?? host.cast.spectators[0] ?? null
+    this.judgeYawDeg = layout.spectators[i]?.yawDeg ?? 0
     // built with the scene (hidden), drawing with a program the set already compiled: nothing builds on the cut
     const kit = createPropKit(this.scene, blobShadow)
     this.bag = createDeliBag(kit)
@@ -319,6 +325,11 @@ export class Ending {
     this.lossAt = Number.NaN
     this.bag.root.visible = false
     this.card.root.visible = false
+    if (this.judge && this.judgeTurned) {
+      this.judge.holder.rotation.y = this.judgeYawDeg * DEG
+      this.judge.plant()
+      this.judgeTurned = false
+    }
   }
 
   /** Per frame, after the director set every grounded cat's suspension offset and before the cats pose. */
@@ -442,8 +453,8 @@ export class Ending {
     this.tracks.push(tr)
     mango.layer = (p) => tipAboutForepaws(p, tr.tiltDeg)
     this.pendingFits.push({ a: mango, t: t + VF.settleMs, planted: ['paw_L'] })
-    // the title reel moves on 1.5 s after a plain win: the insert would flash and cut away (HOOD STOLEN demos keep it)
-    if (this.host.replay() || !this.judge || (this.host.attract() && !sleeperNext)) return
+    // the title reel holds a plain win through the insert (attract.holdMs.win)
+    if (this.host.replay() || !this.judge) return
     const G = E.victoryGag
     const st = this.host.show(t)
     this.victoryAt = st
@@ -452,10 +463,16 @@ export class Ending {
     this.host.at(t + G.cutAtMs, () => {
       if (!Number.isNaN(this.sleeperAt)) return
       this.host.cam.cut('scorecard', this.host.show(t + G.cutAtMs))
-      // a calm judge: whatever it was doing (the crash's ooh) is over by the cut; it looks down the lens
+      // a calm judge: whatever it was doing (the crash's ooh) is over by the cut; on the cut it sits square to the lens
+      // (a cut hides the turn), face front, and looks straight down it
       judge.clearClips()
       judge.stance = 'sit'
-      judge.lookAt = new THREE.Vector3(...(layout.cameras.scorecard.pos as [number, number, number]))
+      const cam = layout.cameras.scorecard.pos as [number, number, number]
+      const jp = judge.holder.position
+      judge.holder.rotation.y = Math.atan2(cam[0] - jp.x, cam[2] - jp.z) + G.judgeYawDeg * DEG
+      judge.plant()
+      this.judgeTurned = true
+      judge.lookAt = new THREE.Vector3(...cam)
       // clearClips dropped the judge's hit-pause freezes, so its anim time is show time again
       judge.layer = (p, n) => this.judgeLayer(p, n - st)
     })
@@ -469,7 +486,7 @@ export class Ending {
       })
   }
 
-  /** The judge's lift, ms after the victory: a glance down for the card, then the paw comes up high with it. */
+  /** The judge's lift, ms after the victory: a glance down for the paddle, then up high with it, deadpan. */
   private judgeLayer(p: Pose, ms: number): void {
     const G = E.victoryGag
     const lift = curve(ms, [
@@ -484,10 +501,12 @@ export class Ending {
     p.plant.pawR = 1 - Math.min(1, k * 1.6 + dip)
     // the paw goes up high beside the head (out to the side), so the card rises above the face, never over it
     p.rot('scapula_R', 0, 0, -10 * k).rot('upperarm_R', -150 * k, 0, -28 * k).rot('forearm_R', -12 * k + 20 * dip).rot('paw_R', 30 * k)
-    p.rot('chest', -6 * k).rot('head', 14 * dip - 4 * k, 0, 10 * k)
-    p.lids(0.35 * k)
-    p.morph('smug', 0.5 * k)
-    p.headAim = 0.5
+    // deadpan: chin down, heavy lids, no smile, looking straight down the lens over the paddle (a judge, not a fan;
+    // the sit holds the spectator's head up, nose to the sky, without the chin tuck)
+    p.rot('chest', -6 * k).rot('neck', 10).rot('head', 14 * dip + 20, 0, 6 * k)
+    p.lids(0.5)
+    p.morph('smug', 0.12 * k)
+    p.headAim = 0.4
   }
 
   private updateVictoryGag(ms: number): void {
@@ -510,7 +529,8 @@ export class Ending {
   // ── loss ───────────────────────────────────────────────────────────────
   /**
    * The knock-off lands at sim time `hitT`: Mango slides off the hood (the director's knockedOff clip), the lens cuts
-   * to the deli bag on the sidewalk as he lands in it, his ears pop out, then the bag angrily chews.
+   * to the deli bag on the sidewalk with him dropping into it, his ears pop out, the bag angrily chews, and the lens
+   * cuts back to Cash chewing on the hood (his la-wu starts again just before: the director's smug chew).
    */
   loss(hitT: number): void {
     const G = E.lossGag
@@ -552,6 +572,7 @@ export class Ending {
       mango.layer = (p, n) => this.bagLayer(p, n - st)
       if (!this.host.replay()) this.host.cam.cut('lossBag', this.host.show(hitT + G.cutAtMs))
       this.host.cue('duckSwish', hitT + G.cutAtMs, { pan: -0.4 })
+      this.host.cue('catStartle', hitT + G.cutAtMs + 30, { who: 'mango' })
     })
     this.host.at(hitT + G.landAtMs, () => {
       this.host.cue('struck', hitT + G.landAtMs, { pan: -0.4 })
@@ -560,8 +581,14 @@ export class Ending {
     for (let i = 0; i < G.chews; i++) {
       const ct = hitT + G.chewAtMs + i * G.chewBeatMs
       this.host.at(ct, () => this.host.cue('smack', ct + 60, { intensity: 0.9, pan: -0.4 }))
+      // Mango's muffled protest under every other bite
+      if (i % 2 === 1) this.host.at(ct + 120, () => this.host.cue('catGrumble', ct + 120, { who: 'mango' }))
     }
     this.host.at(hitT + G.chewAtMs - 80, () => this.host.cue('catGrumble', hitT + G.chewAtMs - 80, { who: 'mango' }))
+    // the button: back on the hood, Cash chewing, smug (the bag goes on off screen)
+    this.host.at(hitT + G.gloatAtMs, () => {
+      if (!this.host.replay()) this.host.cam.cut('lossGloat', this.host.show(hitT + G.gloatAtMs))
+    })
   }
 
   /** Chew closure (0 open .. 1 shut) of the bag, ms after the knock-off. */
@@ -577,6 +604,22 @@ export class Ending {
 
   private bagLayer(p: Pose, ms: number): void {
     const G = E.lossGag
+    // the drop: from dropM above his seat at the cut, falling faster and faster into the bag; arms up, legs dangling,
+    // mouth open, nothing planted (the stance's planted paws would pin him to the bag's floor)
+    const fall = 1 - ramp(ms, G.cutAtMs, G.landAtMs, 'in')
+    if (fall > 0) {
+      p.root.y += G.dropM * fall
+      p.plant.pawL = 0
+      p.plant.pawR = 0
+      p.plant.footL = 0
+      p.plant.footR = 0
+      p.rot('upperarm_L', -140, 0, 30).rot('forearm_L', -25)
+      p.rot('upperarm_R', -140, 0, -30).rot('forearm_R', -25)
+      p.rot('thigh_L', 25, 0, 10).rot('thigh_R', 25, 0, -10).rot('shin_L', -30).rot('shin_R', -30)
+      p.jawOpen += 22
+      p.ears(-0.3, 0, 0)
+      p.lids(0)
+    }
     // inside the bag: ears pop up over the rim (overshoot), then duck under each chew
     const pop = curve(ms, [
       [G.earsAtMs, 0],
@@ -589,10 +632,12 @@ export class Ending {
     const mad = ramp(ms, G.chewAtMs - 200, G.chewAtMs + 200, 'inOut')
     p.ears(0.1 + 0.5 * mad, 0.15 + 0.5 * mad, 0)
     p.morph('brow_angry', 0.8 * mad)
-    p.lids(0.3)
+    // squeezed by every bite: eyes screwed shut on it, open again in a glare
+    if (fall <= 0) p.lids(0.3 + 0.6 * chew)
     // the tail stays in the bag: a tuck still swept it out through the back wall (a cat's tail is longer than the bag is
-    // deep), so it folds away to its root, inside the bag below the rim
-    p.scl('tail_1', 0.02)
+    // deep), so it folds away to its root once his hips are inside, below the rim (it streams up behind him as he falls)
+    if (ms >= G.landAtMs - 70) p.scl('tail_1', 0.02)
+    else p.rot('tail_1', -60).rot('tail_2', -10)
   }
 
   private updateLossGag(ms: number): void {
@@ -604,8 +649,10 @@ export class Ending {
     const chew = this.chewK(ms)
     const squash = (rm ? 0.4 : 1) * (0.6 * land + 0.35 * chew)
     const i = Math.floor((ms - G.chewAtMs) / G.chewBeatMs)
-    const lean = rm ? 0 : chew * 0.06 * (i % 2 === 0 ? 1 : -1) + land * 0.03
-    bag.pose(chew, squash, lean)
+    const side = i % 2 === 0 ? 1 : -1
+    const lean = rm ? 0 : chew * 0.06 * side + land * 0.03
+    // the grind: the mouth's top slides to the bite side and that side's cheek bulges, alternating like Cash's chew
+    bag.pose(chew, squash, lean, (rm ? 0.5 : 1) * chew * side)
   }
 
   /**

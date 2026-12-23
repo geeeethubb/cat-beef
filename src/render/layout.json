@@ -35,8 +35,8 @@
   "boxes": { "pos": [1.75, 0.0, 0.55], "yawDeg": -12 },
   "spectators": [
     { "id": "crate", "pos": [-2.2, 0.47, -2.6], "yawDeg": 120, "coat": "brownTabby" },
-    { "id": "door", "pos": [-3.15, 0.15, -1.2], "yawDeg": 105, "coat": "black" },
-    { "id": "fence", "pos": [2.5, 0.0, -1.6], "yawDeg": -110, "coat": "calico" },
+    { "id": "door", "pos": [-3.15, 0.15, -1.2], "yawDeg": 105, "coat": "calico" },
+    { "id": "fence", "pos": [2.5, 0.0, -1.6], "yawDeg": -110, "coat": "black" },
     { "id": "curb", "pos": [-1.6, 0.15, -4.6], "yawDeg": 150, "coat": "grey" }
   ],
   "el": {
@@ -86,7 +86,6 @@
     "sleeper": { "pos": [0.0, 1.4, 2.12], "target": [0.0, 1.1, 0.05], "fovDeg": 50 },
     "lossKnock": { "pos": [-0.4, 1.15, 2.0], "target": [-0.2, 1.28, 0.38], "fovDeg": 55 },
     "lossGloat": { "pos": [-0.55, 1.25, 1.45], "target": [0.1, 1.26, 0.38], "fovDeg": 40 },
-    "lossClose": { "pos": [-0.45, 1.27, 1.25], "target": [0.1, 1.27, 0.4], "fovDeg": 38 },
     "tie": { "pos": [-0.12, 1.25, 1.95], "target": [-0.04, 1.42, 0.35], "fovDeg": 52 },
     "lossBag": { "pos": [-0.92, 0.86, 2.36], "target": [-1.45, 0.37, 1.1], "fovDeg": 44 },
     "scorecard": { "pos": [-2.12, 0.6, 0.08], "target": [-3.1, 0.55, -1.12], "fovDeg": 40 }

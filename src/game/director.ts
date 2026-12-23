@@ -17,7 +17,7 @@ import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat } from '../audio/pat
 import { PHRASE_LENGTHS, PhraseQueue, chewMode, jawTrack } from '../audio/chew.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
-import { rules, round as R, feel, acting, bap as BAP, flow } from '../tuning.ts'
+import { rules, round as R, feel, acting, bap as BAP, flow, ending as ENDING } from '../tuning.ts'
 import layout from '../render/layout.json'
 import { Ending } from './ending.ts'
 
@@ -83,9 +83,8 @@ export const SHOW = {
   koBoxesAimMs: 0,
   /** Reduced motion: the last still (the box pile) cuts in this long after the launch (show time). */
   koStillCMs: 520,
-  /** Loss: the knock-off framing (both cats, Mango's slide), then the gloat on Cash and its slow push. */
+  /** Loss: the knock-off framing (both cats, Mango's slide); the deli bag and the cut back to Cash are the ending's. */
   lossKnockMs: 300,
-  lossGloatPushMs: 1800,
   /** Tie: the ease back at the car alarm (both startled cats whole, headroom for the jump). */
   tieCamMs: 320,
   /** The El train is rescheduled to run through the sleeper or car-alarm shot (both look up the street at the El)
@@ -878,12 +877,15 @@ export class Director {
         // Cash goes straight back to chewing, smug
         this.act(cash, 'smug', hitT + 900)
         cash.setFaceOff(0.15, this.show(hitT + 900), 600)
-        const start = hitT + 1100
-        const beats = chewPattern(start, 2600, this.seed + 99, { startIntensity: 0.3 }).map((b) => ({ ...b, intensity: b.intensity * 0.7, cut: false }))
-        cash.chew = { start, end: start + 2600, beats, ex: 0 }
+      })
+      // the result plays on the deli bag (src/game/ending.ts), whose own chew is the only one heard; Cash's smug la-wu
+      // starts 200 ms before the lens cuts back to him (a sound bridge into the shot)
+      const chewAt = hitT + ENDING.lossGag.gloatAtMs - 200
+      this.at(chewAt, () => {
+        const beats = chewPattern(chewAt, 2600, this.seed + 99, { startIntensity: 0.3 }).map((b) => ({ ...b, intensity: b.intensity * 0.7, cut: false }))
+        cash.chew = { start: chewAt, end: chewAt + 2600, beats, ex: 0 }
         this.beats = beats
         this.beatIx = 0
-        // the result plays on the bag (src/game/ending.ts); Cash's smug la-wu goes on off screen
       })
     } else {
       // tie: the car alarm goes off under them

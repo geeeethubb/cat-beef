@@ -1,7 +1,9 @@
 // Ending props, authored here as original geometry (no textures from anywhere else, no text, no logos):
-//  * a plain brown paper deli bag (the loss gag): flat-bottomed, side gussets, a zigzag-cut mouth, flat facets like the
-//    street props. Its walls deform on the CPU (about 300 vertices) so the bag can swallow, puff and chew.
-//  * a scorecard with a fish drawn on it (the victory gag): a thin card whose face is a canvas drawing made here.
+//  * a brown paper deli bag (the loss gag): flat-bottomed, side gussets, a zigzag-torn mouth, flat facets like the street
+//    props, two fold creases across it and a soft crumple, grease spots, grime at the foot and the deli's red fish
+//    stamp on the front. Its walls deform on the CPU (about 300 vertices) so the bag can swallow, puff and chew.
+//  * a judge's score paddle with a fish on it (the victory gag): a thin card on a stick, its face a canvas drawing made
+//    here (a hand-lettered 10 over a fish, the deli's green border).
 // Both draw with one material cloned from the set's own baked, vertex-coloured unlit material, so they reuse a shader
 // program the boot precompile already built (a program of their own compiled on the first loss: a 235 ms frame), with
 // the light baked into their vertex colours like the set's. They share one small canvas texture: the fish card on top,
@@ -12,14 +14,19 @@ import * as THREE from 'three'
 const KRAFT = new THREE.Color('#9a7752')
 const KRAFT_DARK = new THREE.Color('#4f341c')
 const CARD_BACK = new THREE.Color('#6f5d42')
+const STICK = new THREE.Color('#8a6a43')
 /** The baked key light the facets are shaded from (bag frame: up, toward the street, a little from the left). */
 const KEY = new THREE.Vector3(-0.35, 0.8, 0.5).normalize()
 
 /** Canvas size (px, square) and the rows the fish card fills; the rows below it are plain white. */
 const TEX = 256
 const FISH_ROWS = 188
-/** UV of the middle of the white strip (the texture is not flipped: canvas row 0 is v = 0). */
-const WHITE_UV: [number, number] = [0.5, (FISH_ROWS + (TEX - FISH_ROWS) / 2) / TEX]
+/** UV of a plain white spot in the strip (the texture is not flipped: canvas row 0 is v = 0), left of the stamp. */
+const WHITE_UV: [number, number] = [0.15, (FISH_ROWS + (TEX - FISH_ROWS) / 2) / TEX]
+/** The bag's stamp in the strip (canvas px): x0, y0, x1, y1, a white margin all round it. */
+const STAMP = [108, 192, 243, 252] as const
+/** Where the stamp sits on the bag's front wall (m, rest: x across from the centre, y up), on the wall's grid lines. */
+const STAMP_ON_BAG = { x0: -0.15, x1: 0.15, y0: (2 / 9) * 0.4, y1: (5 / 9) * 0.4 } as const
 
 export interface PropKit {
   readonly material: THREE.Material
@@ -63,6 +70,7 @@ export function createPropKit(scene: THREE.Object3D | null, shadow: (() => THREE
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, TEX, TEX)
     drawFishCard(ctx, TEX, FISH_ROWS)
+    drawBagStamp(ctx, STAMP[0], STAMP[1], STAMP[2] - STAMP[0], STAMP[3] - STAMP[1])
     const img = ctx.getImageData(0, 0, TEX, TEX)
     const tex = new THREE.DataTexture(new Uint8Array(img.data.buffer), TEX, TEX, THREE.RGBAFormat)
     tex.colorSpace = THREE.SRGBColorSpace
@@ -95,9 +103,10 @@ export interface DeliBag {
   root: THREE.Group
   /**
    * Pose the bag: `chew` 0 (mouth open) .. 1 (crumpled shut), `squash` (+ = squashed down and bulging, - = stretched
-   * up), `lean` (rad, sideways wobble about the bottom edge).
+   * up), `lean` (rad, sideways wobble about the bottom edge), `grind` (-1..1: the mouth's top slides that way, +x, and
+   * that side's cheek bulges, like a jaw grinding gum).
    */
-  pose(chew: number, squash: number, lean: number): void
+  pose(chew: number, squash: number, lean: number, grind?: number): void
   dispose(): void
 }
 
@@ -125,8 +134,8 @@ export function createDeliBag(kit: PropKit): DeliBag {
       else [x, z, g] = [-W, -D + 2 * D * u, Math.sin(Math.PI * u)]
       ring.push([x, z, g])
     }
-  // zigzag mouth: every other rim vertex a little lower
-  const rimDrop = (c: number): number => (c % 2 === 0 ? 0 : 0.022)
+  // zigzag mouth, torn into teeth: every other rim vertex well lower
+  const rimDrop = (c: number): number => (c % 2 === 0 ? 0 : 0.04)
   const nWall = (ROWS + 1) * cols
   const nBottom = cols + 1
   const pos = new Float32Array((nWall + nBottom) * 3)
@@ -140,6 +149,16 @@ export function createDeliBag(kit: PropKit): DeliBag {
       rest[o] = x
       rest[o + 1] = v * BAG.h - (r === ROWS ? rimDrop(c) : 0)
       rest[o + 2] = z
+    }
+  // paper, not a box: two fold creases across the walls (it was folded flat) and a soft crumple per vertex, inward only
+  // (Mango keeps his 15 mm inside the walls less these few millimetres)
+  for (let r = 1; r < ROWS; r++)
+    for (let c = 0; c < cols; c++) {
+      const o = (r * cols + c) * 3
+      const n = Math.sin((r * 31 + c * 17) * 12.9898) * 43758.5453
+      const k = (r === 3 || r === 6 ? 0.004 : 0) + (n - Math.floor(n)) * 0.0025
+      rest[o] = rest[o]! * (1 - k / W)
+      rest[o + 2] = rest[o + 2]! * (1 - k / D)
     }
   for (let r = 0; r < ROWS; r++)
     for (let c = 0; c < cols; c++) {
@@ -172,6 +191,21 @@ export function createDeliBag(kit: PropKit): DeliBag {
   geo.setAttribute('position', new THREE.BufferAttribute(flat, 3))
   const uv = new Float32Array(map.length * 2)
   for (let i = 0; i < map.length; i++) uv.set(WHITE_UV, i * 2)
+  // the stamp: the front wall's outer facets inside the stamp's rectangle (on grid lines, so no facet straddles it)
+  const S = STAMP_ON_BAG
+  for (let f = 0; f < outerIdx.length / 3; f++) {
+    const vs = [0, 1, 2].map((q) => map[f * 3 + q]!)
+    if (!vs.every((a) => a < nWall && Math.abs(rest[a * 3 + 2]! - D) < 0.01)) continue
+    if (!vs.every((a) => rest[a * 3]! >= S.x0 - 1e-6 && rest[a * 3]! <= S.x1 + 1e-6)) continue
+    const ys = vs.map((a) => Math.floor(a / cols) * (BAG.h / ROWS))
+    if (!ys.every((y) => y >= S.y0 - 1e-6 && y <= S.y1 + 1e-6)) continue
+    vs.forEach((a, q) => {
+      const ux = (rest[a * 3]! - S.x0) / (S.x1 - S.x0)
+      const vy = (S.y1 - ys[q]!) / (S.y1 - S.y0)
+      uv[(f * 3 + q) * 2] = (STAMP[0] + ux * (STAMP[2] - STAMP[0])) / TEX
+      uv[(f * 3 + q) * 2 + 1] = (STAMP[1] + vy * (STAMP[3] - STAMP[1])) / TEX
+    })
+  }
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   const cs = kit.colorSize
   const col = new Float32Array(map.length * cs)
@@ -194,6 +228,20 @@ export function createDeliBag(kit: PropKit): DeliBag {
     const n = Math.sin((f % nOuter) * 12.9898) * 43758.5453
     const jitter = (n - Math.floor(n)) * 0.08 - 0.04
     tone[f] = f < nOuter ? 0.9 + jitter + 0.04 * (r / ROWS) - 0.12 * g : 0.55 + 0.45 * (r / ROWS) + jitter
+    if (f >= nOuter) continue
+    // grime at the foot (it stood in the gutter), two grease spots soaked through (front, right side)
+    if (r === 0) tone[f] = tone[f]! * 0.8
+    let cx = 0, cy = 0, cz = 0
+    for (let q = 0; q < 3; q++) {
+      const v = map[f * 3 + q]!
+      cx += rest[v * 3]! / 3
+      cy += (v < nWall ? Math.floor(v / cols) * (BAG.h / ROWS) : 0) / 3
+      cz += rest[v * 3 + 2]! / 3
+    }
+    for (const [sx, sy, sz, rad] of [[0.11, 0.3, D, 0.05], [W, 0.12, 0.06, 0.04]] as const) {
+      const d = Math.hypot(cx - sx, cy - sy, cz - sz) / rad
+      if (d < 1) tone[f] = tone[f]! * (1 - 0.3 * (1 - d * d))
+    }
   }
   const mesh = new THREE.Mesh(geo, kit.material)
   mesh.name = 'deli_bag_paper'
@@ -217,7 +265,7 @@ export function createDeliBag(kit: PropKit): DeliBag {
   const e2 = new THREE.Vector3()
   const nrm = new THREE.Vector3()
   const tmp = new THREE.Color()
-  function pose(chew: number, squash: number, lean: number): void {
+  function pose(chew: number, squash: number, lean: number, grind = 0): void {
     const k = Math.max(0, Math.min(1, chew))
     for (let r = 0; r <= ROWS; r++) {
       const v = r / ROWS
@@ -237,6 +285,9 @@ export function createDeliBag(kit: PropKit): DeliBag {
         y -= pinch * 0.035 * (0.6 + 0.4 * Math.sin(c * 2.3 + r))
         // wobble: a sideways shear about the bottom (the bottom stays on the sidewalk)
         x += y * Math.sin(lean)
+        // the grind: the shut mouth slides toward the bite side, and that side's wall puffs out like a full cheek
+        x += grind * 0.035 * pinch
+        if (grind * rest[o]! > 0) x += Math.sign(rest[o]!) * Math.abs(grind) * 0.045 * Math.sin(Math.PI * Math.min(1, v * 1.15))
         pos[o] = x
         pos[o + 1] = y
         pos[o + 2] = z
@@ -284,22 +335,52 @@ export function createDeliBag(kit: PropKit): DeliBag {
   }
 }
 
-/** Card size (m). */
-export const CARD = { w: 0.15, h: 0.11 } as const
+/** Paddle size (m): the card, and the stick it stands on (the paw holds the stick's foot). */
+export const CARD = { w: 0.19, h: 0.14, stick: 0.1 } as const
 
-/** The fish, drawn on a w x h canvas region: an off-white card, a thick ink outline, a happy fish. */
+/**
+ * The paddle's face, drawn on a w x h canvas region like the deli's hand-painted window cards: a warm off-white card in
+ * the awning's green border, a big brush-lettered 10 (the score), and under it the fish (what the score is for).
+ */
 export function drawFishCard(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = '#f4efe2'
+  ctx.fillStyle = '#efe5cc'
   ctx.fillRect(0, 0, w, h)
-  // worn card edge
-  ctx.strokeStyle = '#c9bda3'
-  ctx.lineWidth = 6
-  ctx.strokeRect(3, 3, w - 6, h - 6)
+  // painted border, a little uneven, in the awning's faded green; grime toward the corners
+  ctx.strokeStyle = '#3d6b47'
+  ctx.lineWidth = 12
+  ctx.lineJoin = 'round'
+  ctx.strokeRect(8, 7, w - 15, h - 15)
+  const grime = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, w * 0.7)
+  grime.addColorStop(0, 'rgba(90, 70, 40, 0)')
+  grime.addColorStop(1, 'rgba(90, 70, 40, 0.28)')
+  ctx.fillStyle = grime
+  ctx.fillRect(0, 0, w, h)
+  // the score, brush-lettered in ink
+  ctx.save()
+  ctx.translate(w * 0.5, h * 0.47)
+  ctx.rotate(-0.05)
+  ctx.font = `italic 900 ${Math.round(h * 0.58)}px "Arial Black", Impact, "Helvetica Neue", sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillStyle = '#1d1a17'
+  ctx.fillText('10', 0, 0)
+  ctx.restore()
+  // the fish under it, smaller
+  ctx.save()
+  ctx.translate(w * 0.5, h * 0.74)
+  ctx.scale(0.42, 0.36)
+  ctx.translate(-w * 0.46, -h * 0.52)
+  drawFish(ctx, w, h)
+  ctx.restore()
+}
+
+/** A happy fish in thick ink outline, centred at (0.46 w, 0.52 h) of a w x h region. */
+function drawFish(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   const cx = w * 0.46
   const cy = h * 0.52
   ctx.lineJoin = 'round'
   ctx.lineCap = 'round'
-  ctx.lineWidth = 9
+  ctx.lineWidth = 16
   ctx.strokeStyle = '#1d1a17'
   // tail
   ctx.fillStyle = '#ff9f1c'
@@ -318,7 +399,7 @@ export function drawFishCard(ctx: CanvasRenderingContext2D, w: number, h: number
   ctx.fill()
   ctx.stroke()
   // fin and gill
-  ctx.lineWidth = 6
+  ctx.lineWidth = 12
   ctx.beginPath()
   ctx.moveTo(cx - w * 0.02, cy - h * 0.26)
   ctx.quadraticCurveTo(cx + w * 0.06, cy - h * 0.42, cx + w * 0.13, cy - h * 0.23)
@@ -332,10 +413,40 @@ export function drawFishCard(ctx: CanvasRenderingContext2D, w: number, h: number
   ctx.arc(cx - w * 0.17, cy - h * 0.06, h * 0.045, 0, Math.PI * 2)
   ctx.fill()
   // smile
-  ctx.lineWidth = 5
+  ctx.lineWidth = 10
   ctx.beginPath()
   ctx.arc(cx - w * 0.2, cy + h * 0.05, h * 0.06, 0.2, 1.4)
   ctx.stroke()
+}
+
+/** The deli's stamp on the bag, in red ink on white (the vertex colour tints the white to kraft): a fish in a ring. */
+function drawBagStamp(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
+  ctx.save()
+  ctx.translate(x + w / 2, y + h / 2)
+  ctx.rotate(-0.06)
+  ctx.strokeStyle = 'rgba(150, 30, 24, 0.85)'
+  ctx.fillStyle = 'rgba(150, 30, 24, 0.85)'
+  ctx.lineWidth = 3
+  // the ring, a little uneven like a rubber stamp
+  ctx.beginPath()
+  ctx.ellipse(0, 0, w * 0.44, h * 0.4, 0, 0, Math.PI * 2)
+  ctx.stroke()
+  // the fish: a body, a tail, an eye left white
+  ctx.beginPath()
+  ctx.ellipse(-w * 0.05, 0, w * 0.2, h * 0.2, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(w * 0.12, 0)
+  ctx.lineTo(w * 0.27, -h * 0.2)
+  ctx.lineTo(w * 0.24, 0)
+  ctx.lineTo(w * 0.27, h * 0.2)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = '#ffffff'
+  ctx.beginPath()
+  ctx.arc(-w * 0.16, -h * 0.04, h * 0.05, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
 }
 
 export interface Scorecard {
@@ -343,22 +454,30 @@ export interface Scorecard {
   dispose(): void
 }
 
-/** The card: its face shows the fish region of the kit's canvas, its thin back and edges a flat card-stock brown. */
+/**
+ * The paddle: the card's face shows the drawn region of the kit's canvas, its thin back and edges a flat card-stock
+ * brown, on a wooden stick. The group origin is the stick's foot (it sits in the paw).
+ */
 export function createScorecard(kit: PropKit): Scorecard {
   const root = new THREE.Group()
   root.name = 'scorecard'
-  // the face, a hair in front of the back block; the group origin is the card's bottom edge (it sits in the paw)
-  const face = new THREE.PlaneGeometry(CARD.w, CARD.h).translate(0, CARD.h / 2, 0.0001)
+  const y0 = CARD.stick
+  // the face, a hair in front of the back block
+  const face = new THREE.PlaneGeometry(CARD.w, CARD.h).translate(0, y0 + CARD.h / 2, 0.0001)
   const fuv = face.getAttribute('uv') as THREE.BufferAttribute
   // canvas rows run down from v = 0: the card's top edge shows row 0
   for (let i = 0; i < fuv.count; i++) fuv.setY(i, (1 - fuv.getY(i)) * (FISH_ROWS / TEX))
-  const back = new THREE.BoxGeometry(CARD.w + 0.006, CARD.h + 0.006, 0.004).translate(0, CARD.h / 2, -0.0025)
-  const buv = back.getAttribute('uv') as THREE.BufferAttribute
-  for (let i = 0; i < buv.count; i++) buv.setXY(i, WHITE_UV[0], WHITE_UV[1])
-  const parts = [face.toNonIndexed(), back.toNonIndexed()]
+  const back = new THREE.BoxGeometry(CARD.w + 0.006, CARD.h + 0.006, 0.004).translate(0, y0 + CARD.h / 2, -0.0025)
+  const stick = new THREE.BoxGeometry(0.012, CARD.stick + 0.03, 0.008).translate(0, (CARD.stick + 0.03) / 2, -0.009)
+  for (const g of [back, stick]) {
+    const buv = g.getAttribute('uv') as THREE.BufferAttribute
+    for (let i = 0; i < buv.count; i++) buv.setXY(i, WHITE_UV[0], WHITE_UV[1])
+  }
+  const parts = [face.toNonIndexed(), back.toNonIndexed(), stick.toNonIndexed()]
   face.dispose()
   back.dispose()
-  const n = parts[0]!.getAttribute('position').count + parts[1]!.getAttribute('position').count
+  stick.dispose()
+  const n = parts.reduce((k, g) => k + g.getAttribute('position').count, 0)
   const cs = kit.colorSize
   const P = new Float32Array(n * 3)
   const N = new Float32Array(n * 3)
@@ -373,9 +492,10 @@ export function createScorecard(kit: PropKit): Scorecard {
       P.set([p.getX(i), p.getY(i), p.getZ(i)], at * 3)
       N.set([nm.getX(i), nm.getY(i), nm.getZ(i)], at * 3)
       U.set([u.getX(i), u.getY(i)], at * 2)
-      // the face shows the drawing as is; the back block is card stock, its edges a shade darker
+      // the face shows the drawing as is; the back block is card stock, its edges a shade darker; the stick is wood
       const k = gi === 0 ? 1 : Math.abs(nm.getZ(i)) > 0.5 ? 1 : 0.75
-      const c = gi === 0 ? [1, 1, 1] : [CARD_BACK.r * k, CARD_BACK.g * k, CARD_BACK.b * k]
+      const base = gi === 2 ? STICK : CARD_BACK
+      const c = gi === 0 ? [1, 1, 1] : [base.r * k, base.g * k, base.b * k]
       C.set(cs === 4 ? [...c, 1] : c, at * cs)
     }
     g.dispose()

@@ -81,9 +81,11 @@ export const flow = {
 export const attract = {
   /**
    * After the payoff, hold this long (show ms) before the next demo: win = the victory pose, loss =
-   * CHEWED OUT with Cash back to chewing, tie = the car alarm, sleeper = HOOD STOLEN.
+   * CHEWED OUT with Cash back to chewing, tie = the car alarm, sleeper = HOOD STOLEN. The win holds through the
+   * judge's scorecard insert (cut 1350, card up by 1800, back on the winner at 2300); HOOD STOLEN through the rivals'
+   * look (locked at about 2390) and their slow blink (2650 to 3070), so neither gag is cut off in the title reel.
    */
-  holdMs: { win: 1500, loss: 1700, tie: 2300, sleeper: 2100 },
+  holdMs: { win: 2600, loss: 1700, tie: 2300, sleeper: 3200 },
   /** The draw and the loss skip ahead silently to the first chew after this (sim ms from the round start). */
   tieSkipMs: 14600,
   lossSkipMs: 5400,
@@ -593,12 +595,15 @@ export const ending = {
   sitShoulderDropM: 0.03,
   /**
    * Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other, then share one
-   * slow blink (ms after the cut). They have locked eyes 2.4 s after the cut, so the title reel's 2.1 s hold shows most
-   * of the turn.
+   * slow blink (ms after the cut). They have locked eyes 2.4 s after the cut; the title reel holds HOOD STOLEN 3.2 s,
+   * through the blink.
    */
   sleeperGag: { turnAtMs: 1500, turnMs: 800, cashLagMs: 90, blinkAtMs: 2650, blinkMs: 420, earsAtMs: 2450 },
-  /** Victory gag: a spectator lifts a scorecard with a fish on it (insert shot), then back on the winner. */
-  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, backAtMs: 2300 },
+  /**
+   * Victory gag: the judge (a spectator) lifts a score paddle, a 10 with a fish on it (insert shot), then back on the
+   * winner. judgeYawDeg: the judge's turn off square to the insert lens on the cut (+ left).
+   */
+  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, backAtMs: 2300, judgeYawDeg: -12 },
   /**
    * The winner's sit on the hood (ms after the victory starts): tracked from the sit's start until it has settled with
    * the fist up (the haunches and folding hind feet went 17 mm under the metal mid-sit), then fitted once. The body
@@ -607,8 +612,12 @@ export const ending = {
   victoryFit: { fromMs: 200, settleMs: 1340, reachM: 0.26, tipGain: 1.1 },
   /**
    * Loss gag: Mango slides off into a paper deli bag on the sidewalk, his ears pop out, then the bag angrily chews.
-   * Times from the knock-off contact (sim ms). doneAtMs: the gag is over (the last chew has let go and Mango glares over
-   * the rim until the rematch).
+   * Times from the knock-off contact (sim ms). The lens cuts to the bag with Mango still falling into it from dropM
+   * above his seat (arms up, tail up, mouth open), so the bag is never shown empty; he lands and pops straight up to
+   * glare (the landing's rebound), and the bag chews him like Cash chews his gum (a bite, a sideways grind, a cheek
+   * bulging on the bite side). Cash's la-wu
+   * stays quiet under the bag (one chewing mouth at a time) and starts again 200 ms before gloatAtMs, the cut back to
+   * him chewing on the hood, smug. doneAtMs: the bag gag is over (the last chew has let go).
    */
-  lossGag: { cutAtMs: 760, landAtMs: 900, earsAtMs: 1450, chewAtMs: 1950, chewBeatMs: 330, chews: 6, doneAtMs: 4300 },
+  lossGag: { cutAtMs: 680, dropM: 0.3, landAtMs: 900, earsAtMs: 960, chewAtMs: 1450, chewBeatMs: 330, chews: 6, doneAtMs: 3700, gloatAtMs: 3850 },
 } as const
