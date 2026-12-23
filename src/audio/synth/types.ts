@@ -35,6 +35,8 @@ export interface CommonParams {
   gainDb?: number
   /** Override the variation seed (default: hash of cue and sim time, so replays sound identical). */
   seed?: number
+  /** Extra pitch for this play (semitones), added on top of the cue's random variation. */
+  pitch?: number
 }
 
 export type Synth<P> = (s: SynthCtx, p: Readonly<P>) => SynthOut

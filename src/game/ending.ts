@@ -433,6 +433,18 @@ export class Ending {
     // the kitten: cat_base at the kitten's size, its proportions by bone scale (kittenLayer), before plant() reads its
     // rest soles
     sleeper.holder.scale.setScalar(E.kitten.scale)
+    sleeper.rig.root.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      const mats = Array.isArray(m.material) ? m.material : [m.material]
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial
+        if (!std?.isMeshStandardMaterial) continue
+        std.color.set('#f4efe6')
+        std.emissive.set('#cfc6b8')
+        std.emissiveIntensity = 0.22
+      }
+    })
     sleeper.layer = (p, n) => this.kittenLayer(p, n - st)
     this.lift.delete(sleeper)
     sleeper.holder.position.set(sl.pos[0]!, this.hoodY(sl.pos[0]!, sl.pos[2]!), sl.pos[2]!)

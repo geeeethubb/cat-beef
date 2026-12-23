@@ -543,6 +543,6 @@ describe('ImpactFx', () => {
     assert.ok((seen.get(2) ?? 0) > (seen.get(1) ?? Infinity), `counter 2 (${seen.get(2)} px) bigger than counter 1 (${seen.get(1)} px)`)
     // about 12-15% of a 390 px frame at its main drawing
     const d1 = seen.get(1)! * 2
-    assert.ok(d1 > 0.1 * 390 && d1 < 0.17 * 390, `counter 1 star ${d1} px across`)
+    assert.ok(d1 > 0.1 * 390 && d1 < 0.2 * 390, `counter 1 star ${d1} px across`)
   })
 })

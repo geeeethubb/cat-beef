@@ -70,6 +70,8 @@ export interface V2Port {
   /** The gold glint along Mango's chain (from sim time t). */
   glint(t: number): void
   rand(): number
+  /** Brief comic slow-mo (big slap). Optional for test ports. */
+  beatSlow?(t: number, ms: number, rate: number): void
 }
 
 /** The swipe's reach (ms from leaving to the cheek): the strike clip's contact. */
@@ -108,6 +110,8 @@ export class V2Director {
   private lastDuck = Number.NaN
   /** When the chew in hand ends, as a quick slap's shield gives it (sim ms; NaN: not known): Cash's voice ends before it. */
   private chewEndAt = Number.NaN
+  /** Perfect ducks in a row this round (resets on a landed swat). */
+  private perfectStreak = 0
 
   constructor(port: V2Port) {
     this.d = port
@@ -262,6 +266,7 @@ export class V2Director {
         this.away = false
         this.bigAt = Number.NaN
         this.chewEndAt = Number.NaN
+        this.perfectStreak = 0
         break
       case 'chewStart':
       case 'chewResume':
@@ -328,14 +333,28 @@ export class V2Director {
   /** A perfect duck at t: Mango pancakes, Cash commits at once and the paw sails over (stuck when reply). */
   private duck(t: number, reply: boolean): void {
     const d = this.d
-    const { cash } = d.cast
+    const { mango, cash } = d.cast
     this.dodged = true
     if (this.warn) this.warn.until = Math.min(this.warn.until, t)
     // flat until the reply's counter pops him out (a double's first swipe: up again for the second warning); a fresh
     // duck while he is still down renews the press instead of restarting the clip from standing
     this.duckDown(t, reply ? AV.pancake.holdMs : 200, false)
-    d.cue('duckSwish', t, { pad: true })
+    this.perfectStreak += 1
+    d.cue('duckSwish', t, { pad: true, pitch: Math.min(5, (this.perfectStreak - 1) * 1.4) })
     d.chainKick(1.5)
+    const S = AV.spectacle
+    // hold the spectacle once Mango is flat and the paw is overhead, never at the start of the drop
+    const holdAt = t + AV.pancake.squashMs
+    d.at(holdAt, () => {
+      mango.freeze?.(d.show(holdAt), S.perfectDuckMs)
+      cash.freeze?.(d.show(holdAt), S.perfectDuckMs)
+    })
+    if (!d.reducedMotion && !d.replay && !d.attract && typeof d.cam.setPush === 'function') {
+      d.cam.setPush(S.duckPush)
+      d.at(t + S.duckPushMs, () => {
+        if (!this.away) d.cam.setPush(0)
+      })
+    }
     const stuck = reply ? { stuck: true, hangMs: 1000 } : {}
     if (Number.isNaN(this.strikeT)) this.startStrike(t, true, stuck)
     else {
@@ -387,6 +406,7 @@ export class V2Director {
     const pk = this.d.cast.mango.instance('pancake')
     if (!pk) return null
     this.duckDown(t, 120, false)
+    this.d.cue('duckSwish', t, { pad: true })
     return 'pancake'
   }
 
@@ -410,6 +430,7 @@ export class V2Director {
     if (this.warn) this.warn.until = Math.min(this.warn.until, t - REACH)
     // the struck reaction in ART.md's order (contact, pose pause, shoulder, then head), its recoil scaled to keep his
     // face inside the closer duel lens
+    this.perfectStreak = 0
     d.contact(t, cash, mango, 'struck', { v2: true, body: AV.struckBodyK }, -1, true)
     d.at(t, () => (this.nerve.mango = Math.min(this.nerve.mango, mangoNerve)))
     d.cue('struck', t)
@@ -452,11 +473,11 @@ export class V2Director {
    */
   private react(r: number, params?: Record<string, unknown>): void {
     // the tell is silence: a yelp that would run into the end of the chew (V3: the swat comes right back after a quick
-    // slap) is the short "mek!" from just after the contact if that ends before it, else none
+    // slap) is the short "mek!" from just after the contact, faded if it would otherwise miss the tell
     const end = this.chewEndAt - TELL_END_MS
     if (end > r - 80 && r + REACT_MS > end) {
-      const m = r - 80
-      if (m + MEK_MS <= end && !this.d.voiceBusy(m - 30, m + MEK_MS)) this.d.cue('cashReact', m, { ...params, variant: 'mek' })
+      const m = Math.min(r - 40, Math.max(r - 80, end - MEK_MS))
+      if (m >= r - 90 && !this.d.voiceBusy(m - 30, Math.min(end, m + MEK_MS))) this.d.cue('cashReact', m, { ...params, variant: 'mek' })
       return
     }
     if (!this.d.voiceBusy(r - 30, r + REACT_MS) || this.d.reactRoom(r, REACT_MS)) this.d.cue('cashReact', r, params)
@@ -565,8 +586,16 @@ export class V2Director {
       this.unstick(c1, 170)
       if (d.koPending && !lesson) return
       d.contact(c1, mango, cash, 'hitReact', { side: 'L', n: 1 }, 1, false)
+      mango.freeze?.(d.show(c1), AV.spectacle.counterMs)
+      cash.freeze?.(d.show(c1), AV.spectacle.counterMs)
+      if (!d.reducedMotion && !d.replay && !d.attract && typeof d.cam.setPush === 'function') {
+        d.cam.setPush(AV.spectacle.counterPush)
+        d.at(c1 + AV.spectacle.counterPushMs, () => {
+          if (!this.away) d.cam.setPush(0)
+        })
+      }
       if (!lesson) this.nerve.cash = Math.max(cashNerve, this.nerve.cash - 1)
-      d.cue('slap', c1, { n: 1 })
+      d.cue('slap', c1, { n: 1, gainDb: 1.4 })
       d.cue('collarTick', c1 + 90)
       this.react(c1 + 110)
       d.bounceKick(0.18)
@@ -580,8 +609,10 @@ export class V2Director {
         return
       }
       d.contact(c2, mango, cash, 'hitReact', { side: 'L', n: 2 }, 1, false)
+      mango.freeze?.(d.show(c2), AV.spectacle.counterMs)
+      cash.freeze?.(d.show(c2), AV.spectacle.counterMs)
       if (!lesson) this.nerve.cash = Math.min(this.nerve.cash, cashNerve)
-      d.cue('slap', c2, { n: 2 })
+      d.cue('slap', c2, { n: 2, gainDb: 2 })
       this.react(c2 + 110)
       d.act(cash, 'earTwitch', c2 + 90, { side: 'L' })
       d.bounceKick(0.25)
@@ -623,8 +654,9 @@ export class V2Director {
       // the hit-stop (presentation only): both hold on the contact for hitStopMs before the reaction or the KO launch
       mango.freeze(d.show(c), G.hitStopMs)
       cash.freeze(d.show(c), G.hitStopMs)
+      d.beatSlow?.(c, AV.spectacle.slowMoMs, AV.spectacle.slowMo)
       this.nerve.cash = Math.min(this.nerve.cash, cashNerve)
-      d.cue('finisherSlap', c)
+      d.cue('finisherSlap', c, { gainDb: 1.2 })
       d.cue('collarTick', c + 100)
       d.bounceKick(0.7)
       d.chainKick(1.2)

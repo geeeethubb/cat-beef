@@ -250,7 +250,7 @@ export const CUES: Registry = {
   swipeWhoosh: { synth: swipeWhoosh, bus: 'sfx', gainDb: 4, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 360 },
   duckSwish: { synth: duckSwish, bus: 'sfx', gainDb: -2, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
   // the paws +0.8 dB with the spray gone (procedural.ts PAW.sprayHz): the limiter keeps them where they were in the band
-  slap: { synth: pawSlap, bus: 'sfx', gainDb: 1.8, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120, duck: DUCK.hit },
+  slap: { synth: pawSlap, bus: 'sfx', gainDb: 2.6, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120, duck: DUCK.hit },
   collarTick: { synth: collarTick, bus: 'sfx', gainDb: -9, cooldownMs: 60, maxVoices: 2, pitchVar: 1.5, held: false, renderMs: 160 },
   cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420, needs: 'bank' },
   mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460, needs: 'bank', duck: VOICE_DUCK },

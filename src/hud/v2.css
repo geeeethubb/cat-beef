@@ -114,9 +114,9 @@
   pointer-events: none !important;
 }
 .cbh-pad--duck {
-  --pc: var(--cash);
-  --pc-hi: #b8fbff;
-  --pc-lo: #0a8fa3;
+  --pc: #1fd0de;
+  --pc-hi: #7aeff8;
+  --pc-lo: #149aaa;
   left: var(--padx);
 }
 .cbh-pad--bap {
@@ -132,10 +132,11 @@
   left: var(--padx);
 }
 .cbh-v2[data-pads='1'] .cbh-pad {
-  opacity: 1;
-  visibility: visible;
+  opacity: 1 !important;
+  visibility: visible !important;
   pointer-events: auto;
   transition: opacity 0.12s ease-out, visibility 0s;
+  z-index: 4;
 }
 .cbh-pad__body {
   position: absolute;
@@ -161,7 +162,7 @@
   box-shadow: inset 0 calc(var(--u) * 3) 0 rgba(255, 255, 255, 0.14), inset 0 calc(var(--u) * -6) calc(var(--u) * 10) rgba(0, 0, 0, 0.5);
 }
 .cbh-pad--duck .cbh-pad__face {
-  background: linear-gradient(180deg, rgba(26, 42, 44, 0.95) 0%, rgba(11, 17, 18, 0.95) 58%, rgba(5, 8, 9, 0.96) 100%);
+  background: linear-gradient(180deg, #22d3e6 0%, #1ec8d8 52%, #17b4c4 100%);
 }
 /* the slant, decoration only: one diagonal band of light across the face */
 .cbh-pad__sheen {
@@ -226,8 +227,8 @@
   color: #fbfaf6;
 }
 .cbh-pad--duck .cbh-pad__t {
-  color: #c6fbff;
-  text-shadow: 0 calc(var(--u) * 4) 0 #00313a, 0 0 calc(var(--u) * 14) rgba(30, 230, 255, 0.55);
+  color: #06202a;
+  text-shadow: 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.35);
 }
 .cbh-pad--bap .cbh-pad__t {
   color: #ffe9a8;
@@ -267,7 +268,7 @@
 }
 /* the lesson (and the reply) light a pad: its face warms and its glow breathes */
 .cbh-v2[data-lit='duck'] .cbh-pad--duck .cbh-pad__face {
-  background: linear-gradient(180deg, #1d7684 0%, #0d4049 58%, #072429 100%);
+  background: linear-gradient(180deg, #5ae8f4 0%, #22d3e6 58%, #1ec8d8 100%);
 }
 .cbh-v2[data-lit='bap'] .cbh-pad--bap .cbh-pad__face {
   background: linear-gradient(180deg, #8a650e 0%, #523807 58%, #2c1d04 100%);
@@ -285,7 +286,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, #1d7684 0%, #0d4049 58%, #072429 100%);
+  background: linear-gradient(180deg, #5ae8f4 0%, #22d3e6 58%, #1ec8d8 100%);
   opacity: 0;
   transition: opacity 0.3s ease-out;
 }
@@ -555,6 +556,7 @@
 .cbh-v2call[data-kind='cyan'] .cbh-v2call__t {
   --cb: #1ee6ff;
   --ct: #ffe3a0;
+  font-size: calc(var(--u) * 92);
 }
 .cbh-v2call[data-kind='steel'] .cbh-v2call__t {
   --cb: #c9d3dd;
@@ -1073,6 +1075,12 @@
   opacity: 1;
   visibility: visible;
   transition: opacity 0.14s ease-out, visibility 0s;
+}
+/* rematch: the banner leaves at once so it never sits over the pads while they already take taps */
+.cbh-v2[data-pads='1'] .cbh-v3ban {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: none !important;
 }
 .cbh-v3ban__title {
   position: absolute;

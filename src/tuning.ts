@@ -402,7 +402,7 @@ export const actingV2 = {
    * lifts the tail so it stays over the hood.
    */
   pancake: {
-    squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.05, pelvisDropM: 0.08, splayDeg: 30, rearTailDeg: 22,
+    squashMs: 72, holdMs: 360, riseMs: 190, dropM: 0.05, pelvisDropM: 0.08, splayDeg: 30, rearTailDeg: 22,
     /**
      * V3: a fresh DUCK while already down: the renewed press (in, hold, out ms), the extra chest drop and the shoulder
      * blades' squash (m). Pass 3: the glance up at the hanging paw in the reply (from glanceDelayMs after the reply
@@ -436,7 +436,18 @@ export const actingV2 = {
    * the rear-up's lean back keeps his head inside the tighter duel lens through the windup. hitStopMs: both cats hold
    * on the contact (presentation only), and a KO's launch waits it out (the heavy preset's 55 ms elsewhere).
    */
-  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.15, hitStopMs: 80 },
+  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.15, hitStopMs: 220 },
+  /** Presentation hit-stops and camera pushes for timed play (masher taps keep the light preset). */
+  spectacle: {
+    perfectDuckMs: 120,
+    counterMs: 150,
+    duckPush: 0.42,
+    counterPush: 0.38,
+    duckPushMs: 220,
+    counterPushMs: 260,
+    slowMo: 0.38,
+    slowMoMs: 220,
+  },
   /**
    * Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. The first laugh: the
    * lens cuts in on his face punchInMs after the contact for punchHoldMs (shorter if the lesson's warning would come
@@ -469,7 +480,7 @@ export const actingV2 = {
    * elbowDeg: the forelegs bend over the planted paws; tail: per-joint pitch added (the plume up).
    */
   crouch: {
-    easeMs: 45,
+    easeMs: 72,
     mango: { rootBack: 0.004, chestDropDeg: 9, archM: 0.024, neckDeg: 24, headDeg: -18, elbowDeg: 12, tail: [-8, 4, 8, 10, 12, 14] },
     cash: { rootBack: 0.004, chestDropDeg: 12, archM: 0.03, neckDeg: 28, headDeg: -22, elbowDeg: 16, tail: [10, 2, -2, -2, 8, 16] },
   },
@@ -690,7 +701,7 @@ export const fx = {
      * Sprite width as a share of the frame width (the drawn burst fills about 87% of it). The second counter bursts
      * bigger than the first (art 05's 2x COUNTER); the timeout swat is the biggest.
      */
-    size: { counter1: 0.14, counter2: 0.17, struck: 0.155, swat: 0.175 },
+    size: { counter1: 0.16, counter2: 0.2, struck: 0.155, swat: 0.175 },
     /** Per drawing: the burst pops in, opens out, breaks up. */
     scale: [0.9, 1, 1.07, 1.12],
     opacity: [1, 1, 0.94, 0.78],
@@ -910,7 +921,7 @@ export const ending = {
    * any rebuild of the base mesh: the whole body at `scale`, then by bone scale a bigger head (head, ears and eyes with
    * it), shorter legs (`legs` on the upper limb bones, the lower ones with them) and a shorter tail (`tail` on its root).
    */
-  kitten: { scale: 0.48, head: 1.34, legs: 0.82, tail: 0.72 },
+  kitten: { scale: 0.64, head: 1.38, legs: 0.84, tail: 0.74 },
   /**
    * V3 (art 03): one soft contact shadow under each resting contact on the hood (each rival's two forepaws and its
    * haunch, the kitten's belly), laid on the hood heightfield along the hood's slope: width across the cat, length
