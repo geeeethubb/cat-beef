@@ -90,7 +90,8 @@ export interface CueDef<P> {
  * most `freshMs` before the contact dips `freshDb` instead: its onset is still at its loudest (Mango re-pressing
  * the growl 50 ms before his paw lands: the bite covered the hit). A voice that starts inside the hold starts
  * dipped; one that starts after it is untouched. The cue's own play (its layers: Mango's spit on the bap) never
- * dips. Scheduled at the cue's own time, so live play and an offline render duck alike.
+ * dips. Scheduled at the cue's own time, so live play and an offline render duck alike. With `targets`, only the
+ * voices of those cues dip (a voice's reply: layers.ts `duck`).
  */
 export interface ContactDuck {
   readonly db: number
@@ -99,6 +100,7 @@ export interface ContactDuck {
   readonly attackMs: number
   readonly holdMs: number
   readonly releaseMs: number
+  readonly targets?: readonly CueName[]
 }
 
 /**
@@ -120,6 +122,14 @@ export const DUCK = {
   finisher: { db: 6, freshDb: 12, freshMs: 90, attackMs: 4, holdMs: 60, releaseMs: 200 },
   swing: { db: 6, freshDb: 12, freshMs: 90, attackMs: 6, holdMs: 70, releaseMs: 150 },
 } as const satisfies Record<string, ContactDuck>
+
+/**
+ * A reply's duck (layers.ts `duck`): while Cash grumbles back, Mango's growl (held through the guard's re-raise
+ * after a landed bap), his own grumble and the crowd ease down, so the grumble is heard on a phone (docs/CUES.md,
+ * "Cash's grumbles": without the crowd it led the round by 2.4 dB in one seed). Not Mango's hurt (the grumble
+ * waits for it: layers.ts `after`) nor the windup's ping.
+ */
+export const REPLY_DUCK = { db: 6, freshDb: 6, freshMs: 0, attackMs: 60, holdMs: 520, releaseMs: 200, targets: ['growl', 'catGrumble', 'spectatorOoh'] } as const satisfies ContactDuck
 
 /** How late (ms) a play of this cue may arrive and still sound. */
 export function lateAllowanceMs(def: Pick<CueDef<never>, 'lateMs' | 'chokeOnTell'>): number {

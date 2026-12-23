@@ -9,13 +9,20 @@
 // track's proactive attack: growlHold, bapSwing, bapHit, bapBlocked, cheapShot, guardUp). An alias is
 // only used while the name has no entry in CUES, so a cue added there later takes over and keeps its
 // layers. `cue: null` plays the layers alone. A name with neither plays nothing (never throws).
-import { CUES, type CueName } from './cues.ts'
+import { CUES, REPLY_DUCK, type ContactDuck, type CueName } from './cues.ts'
 
 export interface Layer {
   readonly cue: CueName
   /** Delay after the called cue's time (ms, ≥ 0). */
   readonly dt: number
   readonly params?: Readonly<Record<string, unknown>>
+  /**
+   * Waits its turn: starts `gapMs` after the last of these cues' voices sounding at its time ends, at most `maxMs`
+   * after the called cue (the engine knows every scheduled voice's end, so live play and a render wait alike).
+   */
+  readonly after?: { readonly cues: readonly CueName[]; readonly gapMs: number; readonly maxMs: number }
+  /** While it sounds, other plays' voices (its `targets`) dip (cues.ts ContactDuck, from the layer's own start). */
+  readonly duck?: ContactDuck
 }
 
 export interface Alias {
@@ -48,7 +55,11 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   bapHit: [{ cue: 'catSpit', dt: 30, params: { who: 'mango' } }],
   bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango', gainDb: 4 } }],
   cheapShot: [{ cue: 'catHiss', dt: 0, params: { who: 'cash' } }],
-  guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash', gainDb: 2 } }],
+  // Cash's grumble as his guard comes up: after a landed bap Mango's growl is still held under it, and after the
+  // cheap shot Mango's hurt; so the grumble waits for the hurt to end and Mango's voice and the crowd ease down
+  // while it speaks (REPLY_DUCK). It was 0.5 dB under the rest at its peak after the bap, 3-4 dB under after the
+  // cheap shot (docs/CUES.md, "Cash's grumbles").
+  guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash', gainDb: 6 }, after: { cues: ['mangoHurt'], gapMs: 0, maxMs: 500 }, duck: REPLY_DUCK }],
 }
 
 export const ALIASES: Readonly<Record<string, Alias>> = {

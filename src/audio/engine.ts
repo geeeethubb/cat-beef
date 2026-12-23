@@ -10,7 +10,7 @@
 import { audio as tuning } from '../tuning.ts'
 import { CUES, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
-import { resolveCue } from './layers.ts'
+import { resolveCue, type Layer } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
 import { loadSamples, samplesInfo, type SamplesInfo } from './samples.ts'
 import { warmTasks, type WarmTask } from './synth/procedural.ts'
@@ -135,7 +135,12 @@ interface DuckEvent {
   /** setTargetAtTime time constants (s): 95 % of the way in `attackMs` / `releaseMs`. */
   readonly attack: number
   readonly release: number
+  /** Only these cues' voices dip (a reply's duck); null: every other play's. */
+  readonly targets: ReadonlySet<string> | null
 }
+
+/** Whether duck `d` dips voice `v`: never its own play's, and only its targets' if it has them. */
+const dips = (d: DuckEvent, v: { readonly play: number; readonly cue: string }): boolean => d.play !== v.play && (d.targets === null || d.targets.has(v.cue))
 
 /** Clock offset error that forces a re-snap. */
 const SNAP_S = 0.075
@@ -286,7 +291,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
    */
   function applyDucks(v: Voice, from: number): void {
     const t0 = Math.max(from, v.start)
-    const list = ducks.filter((d) => d.play !== v.play && d.end > t0 && d.at < v.end)
+    const list = ducks.filter((d) => dips(d, v) && d.end > t0 && d.at < v.end)
     if (!list.length) return
     const depth = (d: DuckEvent): number => (v.start >= d.freshFrom - 1e-9 && v.start <= d.at + 1e-9 ? d.freshGain : d.gain)
     // the target just before (`before`) or from `t` on
@@ -326,9 +331,24 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       freshFrom: v.start - spec.freshMs / 1000,
       attack: spec.attackMs / 3000,
       release: spec.releaseMs / 3000,
+      targets: spec.targets ? new Set(spec.targets) : null,
     }
     ducks.push(d)
-    for (const o of voices) if (o.play !== d.play && o.end > d.at && o.start < d.end) applyDucks(o, d.at)
+    for (const o of voices) if (dips(d, o) && o.end > d.at && o.start < d.end) applyDucks(o, d.at)
+  }
+
+  /** A layer's start (sim ms): its delay, then (layers.ts `after`) its turn after the voices it waits for. */
+  function layerTime(l: Layer, atSimMs: number): number {
+    const at = atSimMs + Math.max(0, l.dt)
+    if (!l.after || !ctx) return at
+    const when = toCtx(at)
+    let end = -Infinity
+    for (const v of voices) {
+      if (l.after.cues.includes(v.cue) && !v.stopped && v.start <= when + 1e-6 && v.end > when && Number.isFinite(v.end)) end = Math.max(end, v.end)
+    }
+    if (end === -Infinity) return at
+    const turn = (end - toCtx(0)) * 1000 + l.after.gapMs
+    return Math.max(at, Math.min(atSimMs + l.after.maxMs, turn))
   }
 
   function start<C extends CueName>(cue: C, atSimMs: number, params: CueParamMap[C] | undefined, play: number): Voice | null {
@@ -543,7 +563,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       let first: Voice | null = null
       for (const l of r.layers) {
         if (muted && !CUES[l.cue].held) continue
-        const lv = start(l.cue, atSimMs + Math.max(0, l.dt), l.params as never, pid)
+        const lv = start(l.cue, layerTime(l, atSimMs), l.params as never, pid)
+        if (lv && l.duck) addDuck(lv, l.duck)
         first ??= lv
       }
       const h = v ?? first

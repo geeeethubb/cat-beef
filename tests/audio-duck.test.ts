@@ -7,9 +7,10 @@
 // clears them.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CUES, DUCK, type ContactDuck, type CueName } from '../src/audio/cues.ts'
+import { CUES, DUCK, REPLY_DUCK, type ContactDuck, type CueName } from '../src/audio/cues.ts'
 import { gainToDb } from '../src/audio/dsp.ts'
 import { createAudio, type AudioEngine } from '../src/audio/engine.ts'
+import { LAYERS, type Layer } from '../src/audio/layers.ts'
 import { setSampleBankForTest, type SampleBank } from '../src/audio/samples.ts'
 import { BANK } from '../src/audio/samples/bank.ts'
 
@@ -202,6 +203,19 @@ function twice(script: Script, cues: CueName[] = ['bapHit', 'slap', 'finisherSla
   }
 }
 
+/** Play a script twice: with guardUp's layers as registered, and with its grumble's reply duck taken off. */
+function twiceReply(script: Script): { on: FakeNode[]; off: FakeNode[] } {
+  const L = LAYERS as Record<string, readonly Layer[]>
+  const saved = L.guardUp!
+  const on = twice(script, []).on
+  try {
+    L.guardUp = saved.map(({ duck: _d, ...l }) => l)
+    return { on, off: twice(script, []).on }
+  } finally {
+    L.guardUp = saved
+  }
+}
+
 /** The duck's effect (dB) on the k-th source matching `pick` at time T (ms). */
 function duckDb(r: { on: FakeNode[]; off: FakeNode[] }, pick: (s: FakeNode) => boolean, Tms: number, k = 0): number {
   const a = r.on.filter(pick)[k]
@@ -312,6 +326,49 @@ describe('contact ducks', () => {
       e.play('bapSwing', 1000)
     })
     near(duckDb(r, loopSrc, 1000 + DUCK.swing.attackMs * 2), -DUCK.swing.db, 0.5, 'the releasing growl')
+  })
+
+  test("Cash's grumble back (guardUp) dips Mango's growl and the crowd while it speaks, and nothing else", () => {
+    const d = REPLY_DUCK
+    assert.ok(LAYERS.guardUp?.some((l) => l.cue === 'catGrumble' && l.duck === d), "guardUp's grumble carries the reply duck")
+    const react = (s: FakeNode): boolean => /^cash\.(mrrp|mek|mrr|squall)/.test(clipOf(s))
+    const grumble = (s: FakeNode): boolean => clipOf(s).startsWith('cash.grumble')
+    const r = twiceReply((e) => {
+      e.play('growl', 100)
+      e.play('cashReact', 990)
+      e.play('guardUp', 1000)
+    })
+    near(duckDb(r, loopSrc, 995), 0, 0.01, 'the growl before the grumble')
+    near(duckDb(r, loopSrc, 1000 + 2 * d.attackMs), -d.db, 0.1, 'the growl as Cash grumbles')
+    near(duckDb(r, loopSrc, 1000 + d.holdMs), -d.db, 0.05, 'the growl at the end of the hold')
+    near(duckDb(r, loopSrc, 1000 + d.holdMs + 2 * d.releaseMs), 0, 0.05, 'the growl whole again')
+    near(duckDb(r, react, 1050), 0, 1e-6, "Cash's reaction (not a target)")
+    near(duckDb(r, grumble, 1200), 0, 1e-6, 'the grumble itself (its own play)')
+  })
+
+  test("Cash's grumble waits for Mango's hurt to end, at most its maxMs; without a hurt it starts on the guard", () => {
+    const after = LAYERS.guardUp!.find((l) => l.cue === 'catGrumble')!.after!
+    assert.ok(after.cues.includes('mangoHurt') && after.maxMs <= 600)
+    const starts = (script: Script): { grumble: number; hurt: number | undefined } => {
+      const src = twice(script, []).on
+      const g = src.find((s) => clipOf(s).startsWith('cash.grumble'))
+      const h = src.find((s) => clipOf(s).startsWith('mango.hurt'))
+      assert.ok(g?.started !== undefined, 'the grumble plays')
+      return { grumble: g.started, hurt: h?.started }
+    }
+    // an offline context: sim ms 0 is ctx 0 s
+    const alone = starts((e) => {
+      e.play('collarTick', 900)
+      e.play('guardUp', 930)
+    })
+    near(alone.grumble * 1000, 930, 0.01, 'without a hurt: on the guard (ms)')
+    const hurt = starts((e) => {
+      e.play('mangoHurt', 900)
+      e.play('guardUp', 930)
+    })
+    assert.ok(hurt.hurt !== undefined)
+    const wait = (hurt.grumble - hurt.hurt) * 1000
+    assert.ok(wait >= 300 && wait <= 30 + after.maxMs + 1e-6, `the grumble starts ${wait.toFixed(0)} ms after the hurt`)
   })
 
   test('a rematch (stopAll) clears the ducks', () => {
