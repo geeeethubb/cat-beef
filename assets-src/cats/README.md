@@ -255,7 +255,12 @@ frames or on the shipped meshes; "by eye" marks a judgement from the images.
   and jowls 0.88 (within 30 mm of `socket_cheek_*`, fading out by 62 mm), the brow over each eye 0.08 and the ears 0
   (they keep their chipped, notched planes). Positions, weights, morphs and UVs are the export's, so silhouettes,
   contacts, `HEAD_PROXY` and the rig contract do not move; the geometry is shared, so clones are softened once.
-  `cbFacet` (0.2) still adds the deformed triangle's own normal on top.
+  `cbFacet` (0.2) still adds the deformed triangle's own normal on top. Measured on the shipped bodies (node, desktop
+  CPU, not a phone): 11,004 of Mango's 12,692 body vertices turn by more than 1° (4,347 by more than 10°, mean 8.4°),
+  Cash 11,455 of 13,043, `cat_base` 8,651 of 9,736; once per geometry at load, 56 / 15 / 12 ms (Mango's figure
+  includes the first call's warm-up). In the clay turntable (one key light, inside the silhouette less 3 px) the
+  pixels with a luminance step over 0.04 to a neighbour (the plane edges) fall from 18,972 to 13,555 on Mango (-29%)
+  and from 19,493 to 14,614 on Cash (-25%).
 - **Painted fur instead of flat bands** (`catlib/paint.py`, hero keys `stripe_flame`, `band_break`, `locks`,
   `white_flame`; Blender build of `--only base,mango,cash --dump_maps`, geometry, UVs, weights and morphs
   byte-identical to the shipped cats4 GLBs, only the coats change). Mango: every band edge (torso bands, leg rings,

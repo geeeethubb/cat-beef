@@ -128,7 +128,8 @@ export function softness(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = SOFTEN): 
   const sk = g.attributes.skinIndex as THREE.BufferAttribute
   const sw = g.attributes.skinWeight as THREE.BufferAttribute
   const bones = mesh.skeleton.bones
-  const zone = bones.map((b) => cfg[zoneOf(b.name)])
+  const zones = bones.map((b) => zoneOf(b.name))
+  const zone = zones.map((z) => cfg[z])
   const bindPos = (name: string): THREE.Vector3 | null => {
     const i = bones.findIndex((b) => b.name === name)
     return i < 0 ? null : new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[i]!.clone().invert())
@@ -150,8 +151,7 @@ export function softness(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = SOFTEN): 
       const j = sk.getComponent(v, k)
       s += w * (zone[j] ?? cfg.torso)
       wsum += w
-      const z = bones[j] ? zoneOf(bones[j]!.name) : 'torso'
-      if (z === 'head') head += w
+      if (zones[j] === 'head') head += w
     }
     s = wsum > 0 ? s / wsum : cfg.torso
     head = wsum > 0 ? head / wsum : 0
@@ -188,12 +188,13 @@ export function softenBodyNormals(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = 
   if (!pos || !nor || !g.attributes.skinIndex || !g.attributes.skinWeight || !mesh.skeleton) return 0
   g.userData.cbSoftened = true
   const n = pos.count
-  // weld: one id per distinct position
-  const key = new Map<string, number>()
+  // weld: one id per distinct position (0.01 mm grid; 17 bits an axis covers +-1.3 m, exact in a double)
+  const key = new Map<number, number>()
   const weld = new Int32Array(n)
   let groups = 0
+  const q = (x: number): number => Math.round(x * 1e5) + 65536
   for (let v = 0; v < n; v++) {
-    const k = `${Math.round(pos.getX(v) * 1e5)},${Math.round(pos.getY(v) * 1e5)},${Math.round(pos.getZ(v) * 1e5)}`
+    const k = (q(pos.getX(v)) * 131072 + q(pos.getY(v))) * 131072 + q(pos.getZ(v))
     let id = key.get(k)
     if (id === undefined) key.set(k, (id = groups++))
     weld[v] = id
@@ -243,9 +244,9 @@ export function softenBodyNormals(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = 
     }
     if (sm.lengthSq() <= 0) continue
     sm.normalize()
-    const out = own.clone().lerp(sm, s).normalize()
-    if (out.dot(own) < cos1) moved++
-    nor.setXYZ(v, out.x, out.y, out.z)
+    f3.copy(own).lerp(sm, s).normalize()
+    if (f3.dot(own) < cos1) moved++
+    nor.setXYZ(v, f3.x, f3.y, f3.z)
   }
   nor.needsUpdate = true
   return moved
