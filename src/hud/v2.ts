@@ -34,7 +34,8 @@ export interface V2Part {
   /** The crown on Mango's nerve plate (createHud places it in the top bar). */
   readonly crown: HTMLElement
   update(v: HudView, t: number): void
-  event(e: GameEvent): void
+  /** A round event; `attract`: the title reel's (no callouts over the title, C3-01). */
+  event(e: GameEvent, attract?: boolean): void
   pad(kind: HudPad): void
   portrait(who: 'mango' | 'cash'): HTMLCanvasElement
 }
@@ -58,9 +59,11 @@ export const LESSON_TEXT: Readonly<Record<LessonStep, string>> = {
 }
 
 type CallKind = 'gold' | 'big' | 'cyan' | 'steel' | 'red' | 'white'
+/** Cash's cues that open a new beat to watch (his shoulder pulse, the guard's shield, the warning). */
+type CashCue = 'pulse' | 'guard' | 'tell'
 
-/** Callout text and look per event (null: no callout). */
-function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number } | null {
+/** Callout text and look per event (null: no callout). `lead`: the one cue it announces, which never clears it. */
+function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number; lead?: CashCue } | null {
   switch (e.type) {
     case 'playBap':
       return e.first ? { text: 'Bap!', kind: 'gold', ms: 700 } : null
@@ -75,7 +78,7 @@ function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number } | n
     case 'wobble':
       return { text: 'Wobbly!', kind: 'white', ms: 600 }
     case 'dodge':
-      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700 } : { text: 'Perfect duck!', kind: 'cyan', ms: 800 }
+      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700, lead: 'tell' } : { text: 'Perfect duck!', kind: 'cyan', ms: 800 }
     case 'struck':
       return { text: 'Ouch!', kind: 'red', ms: 800 }
     case 'doubleSlap':
@@ -191,12 +194,14 @@ export function createV2(ctx: V2Ctx): V2Part {
   }
   let picId: HintId | null = null
 
-  // The callout lane: one message at a time.
+  // The callout lane: one message at a time. It starts with a stand-in line (never shown: the lane is transparent
+  // until a callout plays) so the title's prewarm paints the gold callout text, now that the reel shows none (C3-01).
   const call = div('cbh-v2call')
   const callIn = div('cbh-v2call__in')
-  const callTxt = txt('cbh-v2call__t', '')
+  const callTxt = txt('cbh-v2call__t', 'Quick slap!')
   callIn.append(callTxt)
   call.append(callIn)
+  call.dataset.kind = 'gold'
   call.setAttribute('aria-hidden', 'true')
   box.append(hint, picCard, call, ghostPaw, ghostThumb)
 
@@ -412,11 +417,41 @@ export function createV2(ctx: V2Ctx): V2Part {
     callTxt.style.fontSize = w > 881 ? `calc(var(--u) * ${Math.floor((base * 881) / w)})` : ''
   }
 
-  function callout(text: string, kind: CallKind, ms: number): void {
+  /** The callout on screen: when it started (HUD clock), for how long, and the cue it announces (it stays for that). */
+  let callT = -Infinity
+  let callMs = 1
+  let callLead: CashCue | null = null
+
+  /**
+   * Cash opens a new beat (a shoulder pulse, the guard's shield, the warning): the last callout reports something
+   * already over and must not sit on the beat where the player has to watch him (C3-01: a fading "Quick slap!" stayed
+   * up through the double's first pulse). It fades in 90 ms from where it is, worked out on the HUD clock from its
+   * keyframes. A callout that announces this very cue ("One more!" before the second swipe) stays.
+   */
+  function yieldCall(t: number, cue: CashCue): void {
+    if (callLead === cue || !Number.isFinite(callT)) return
+    const k = (t - callT) / callMs
+    callT = -Infinity
+    callLead = null
+    if (!(k >= 0 && k < 1)) return
+    const down = ctx.rm() ? 0.7 : 0.78
+    const o = k < down ? 1 : 1 - (k - down) / (1 - down)
+    if (!(o > 0.02)) {
+      ctx.stop(callIn)
+      callIn.style.opacity = '0'
+      return
+    }
+    play(callIn, [{ opacity: o }, { opacity: 0 }], { duration: 90, easing: 'ease-out', fill: 'forwards' })
+  }
+
+  function callout(text: string, kind: CallKind, ms: number, lead: CashCue | null = null): void {
     const s = callTxt.firstElementChild as HTMLElement
     s.textContent = text
     call.dataset.kind = kind
     fitCall(s, text, kind)
+    callT = ctx.now()
+    callMs = ms
+    callLead = lead
     const rm = ctx.rm()
     play(
       callIn,
@@ -436,17 +471,27 @@ export function createV2(ctx: V2Ctx): V2Part {
   function clearFight(): void {
     ctx.stop(callIn)
     callIn.style.opacity = '0'
+    callT = -Infinity
+    callLead = null
     setHint('', -Infinity)
     lessonLine = ''
   }
 
-  function event(e: GameEvent): void {
+  function event(e: GameEvent, attract = false): void {
     const t = ctx.now()
     switch (e.type) {
       case 'roundStart':
+        // a fight, a reel demo or the instant replay (app.ts sends the replay's own): nothing carries over, so the live
+        // round's last "Ouch!" never comes back when the replay cuts in
         lessonStep = null
         clearFight()
         return
+      case 'pulse':
+        yieldCall(t, 'pulse')
+        break
+      case 'shield':
+        if (e.cause === 'guard') yieldCall(t, 'guard')
+        break
       case 'lessonStep':
         lessonStep = e.step
         lessonLine = LESSON_TEXT[e.step]
@@ -467,6 +512,7 @@ export function createV2(ctx: V2Ctx): V2Part {
         // "Paw up front: wait, then duck" is stale once the shield drops or the paw pulls back: the line fades
         // (the lost-point hints keep their time)
         if (hintId === 'shield') setHint(lessonStep ? lessonLine : '', Infinity)
+        if (e.type === 'tellStart') yieldCall(t, 'tell')
         break
       case 'playBap':
         // the lesson's free bap landed (the title tap is one): its "Bap him!" line has done its job and would read as
@@ -486,8 +532,9 @@ export function createV2(ctx: V2Ctx): V2Part {
         return
     }
     const c = callFor(e)
-    if (c) {
-      callout(c.text, c.kind, c.ms)
+    // the title reel plays its fight under the title text: no callouts there, nor announcements of them (C3-01)
+    if (c && !attract) {
+      callout(c.text, c.kind, c.ms, c.lead ?? null)
       announce(c.text)
     }
   }

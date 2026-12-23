@@ -1343,8 +1343,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   }
 
   /** V2 round events (classic events pass through untouched). */
-  function event(e: GameEvent): void {
-    if (ds.controls === 'beginner') v2.event(e)
+  function event(e: GameEvent, attract = false): void {
+    if (ds.controls === 'beginner') v2.event(e, attract)
   }
 
   return {

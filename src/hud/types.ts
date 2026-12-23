@@ -211,8 +211,11 @@ export interface Hud {
   warm(ms?: number): void
   /** Work is under way with the last frame held (a catch-up): a small ring shows if it lasts past about 150 ms. */
   busy(on: boolean): void
-  /** V2: a round event (callouts, the hint line, the lesson's cues, the live status). Classic events are ignored. */
-  event(e: GameEvent): void
+  /**
+   * V2: a round event (callouts, the hint line, the lesson's cues, the live status). Classic events are ignored.
+   * `attract`: an event of the title reel, which plays under the title text and earns no callouts there.
+   */
+  event(e: GameEvent, attract?: boolean): void
   /** V2: a press was accepted: its pad squashes on this frame (pointer, arena tap or key). */
   pad(kind: HudPad): void
   /** V2 result card: the canvas a portrait is drawn into (Mango's face, Cash's warning pose). */

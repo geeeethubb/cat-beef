@@ -671,8 +671,9 @@ export async function startApp(): Promise<void> {
         if (mode === 'fight') challengeEvent(e)
         if (mode === 'fight') prompts.event(e)
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
-        // the instant replay shows its callouts too, but not in bursts while a skip runs silently to the end
-        if (mode !== 'replay' || job === null) hud.event(e)
+        // the instant replay shows its callouts too, but not in bursts while a skip runs silently to the end; the
+        // title reel's go to the HUD as the reel's (no callouts over the title)
+        if (mode !== 'replay' || job === null) hud.event(e, mode === 'title')
         if (mode === 'fight') planGrab(e)
       }
       if (e.type === 'roundEnd') {
