@@ -1648,14 +1648,22 @@ const defs = {
 
   // ── spectators ────────────────────────────────────────────────────────
   ooh: {
-    dur: 1000,
+    dur: 1300,
     group: 'face',
     exclusive: true,
     fn(p, t) {
-      const k = envelope(t, 120, 320, 520)
-      p.off('chest', 0, 0.01 * k, -0.02 * k).rot('head', -8 * k).lids(-0.4 * k).ears(0.4 * k, 0.4 * k)
+      // a spectator's "ooh" at a big hit (the double's second slap, the big slap, the KO crash): a startle the whole
+      // body reads at phone size, not a face alone. A flinch back and up off the seat on the hit (chest and head
+      // snap back, fur and tail puff, eyes and ears wide), the mouth round on the ooh, then a slow lean back in
+      const jump = curve(t, [[0, 0], [70, 1, 'out'], [260, 0.8, 'inOut'], [1100, 0, 'inOut']])
+      const k = envelope(t, 120, 420, 600)
+      p.off('chest', 0, 0.01 * k + 0.012 * jump, -0.02 * k - 0.03 * jump).rot('chest', -10 * jump).rot('neck', -6 * jump)
+      p.rot('head', -8 * k - 10 * jump).lids(-0.4 * k - 0.3 * jump).ears(0.4 * k - 0.3 * jump, 0.4 * k)
       p.jawOpen += 10 * k
-      p.morph('mouth_wu', k).morph('brow_up', 0.8 * k)
+      p.morph('mouth_wu', k).morph('brow_up', Math.min(1, 0.8 * k + 0.5 * jump))
+      p.puff = Math.max(p.puff, 1 + 0.06 * jump)
+      p.tailPuff = Math.max(p.tailPuff, 1 + 0.5 * jump)
+      p.whisker.fan += 14 * jump
     },
   },
   chewAlong: {
