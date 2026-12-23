@@ -416,12 +416,13 @@ const defs = {
       p.plant.pawL = 1 - draw
       // elbow forward and up, the forearm folded back so the paw curls over (the IK keeps this bend plane)
       arm(p, s, -100 * draw, 104 * draw, 46 * draw + 1.2 * trem, 1, 16 * draw)
-      // the shoulder hunches up, the chest coils away from Mango onto the far legs; it keeps loading
-      p.off(`scapula_${s}`, 0.004 * draw, 0.016 * draw + 0.008 * L, -0.01 * draw)
-      p.off('chest', 0.006 * draw, 0.008 * draw, -0.022 * draw - 0.014 * L).rot('chest', -3 * draw, 8 * draw, 8 * draw + 3 * L)
-      p.rot('spine', 0, 5 * draw, 3 * draw).off('pelvis', 0, 0, -0.006 * L)
-      // the head drops into a glare from under the brows and turns a touch with the shoulder (loading), jaw frozen
-      p.rot('neck', -3 * snap + 2 * L, -5 * draw, 0).rot('head', 12 * snap + 5 * L + 1.5 * sway, 4 * draw, -3 * draw)
+      // art 01's load: the front sinks into a crouch (rump up), the shoulder hunches up, the chest coils away from
+      // Mango onto the far legs; it keeps loading
+      p.off(`scapula_${s}`, 0.004 * draw, 0.02 * draw + 0.008 * L, -0.01 * draw)
+      p.off('chest', 0.006 * draw, -W.crouchM * draw - 0.5 * W.crouchM * L, -0.022 * draw - 0.014 * L).rot('chest', -3 * draw, 8 * draw, 8 * draw + 3 * L)
+      p.rot('spine', 0, 5 * draw, 3 * draw).off('pelvis', 0, 0.006 * draw, -0.006 * L)
+      // the head drops low into a glare from under the brows and turns a touch with the shoulder (loading), jaw frozen
+      p.rot('neck', 5 * draw + 3 * L - 3 * snap, -5 * draw, 0).rot('head', 12 * snap + 5 * L + 1.5 * sway, 4 * draw, -3 * draw)
       p.lids(0.26 * snap + 0.08 * L).morph('brow_angry', 0.45 * snap + 0.35 * L).morph('snarl', 0.25 * L)
       p.ears(0.6 * snap + 0.2 * L, 0.3 * snap + 0.2 * L)
       p.lidTilt += 6 * snap
@@ -586,8 +587,8 @@ const defs = {
       const down = ramp(t, 0, P.squashMs, 'snap') * (1 - ramp(t, until, until + P.riseMs, 'out'))
       // a squash overshoot on landing, and a little bounce as he settles
       const land = envelope(t - P.squashMs * 0.6, 20, 10, 90)
-      p.off('chest', 0, -P.dropM * down - 0.008 * land, 0.012 * down).off('pelvis', 0, -0.05 * down, -0.012 * down)
-      p.rot('pelvis', -4 * down).rot('chest', 10 * down).rot('neck', 26 * down).rot('head', -14 * down, 0, -3 * down)
+      p.off('chest', 0, -P.dropM * down - 0.008 * land, 0.012 * down).off('pelvis', 0, -P.pelvisDropM * down, -0.012 * down)
+      p.rot('pelvis', -4 * down).rot('chest', 10 * down).rot('neck', 30 * down).rot('head', -16 * down, 0, -3 * down)
       p.scl('head', 1 - 0.03 * land)
       // elbows out to the sides (planted paws hold: the forelegs fold flat)
       p.rot('upperarm_L', 0, 0, 14 * down).rot('upperarm_R', 0, 0, -14 * down)

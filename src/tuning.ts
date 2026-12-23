@@ -301,9 +301,9 @@ export const actingV2 = {
   /**
    * Cash's warning: the near paw goes up and BACK over his shoulder in drawMs (away from Mango, the white boot behind
    * his head), the jaw freezes, and the head and shoulders keep loading to the swat over loadMs. pawUp / pawBack /
-   * pawOut: the cocked paw from his shoulder blade (m, model frame).
+   * pawOut: the cocked paw from his shoulder blade (m, model frame); the front sinks crouchM into the crouch (art 01).
    */
-  warn: { drawMs: 150, loadMs: 850, pawUp: 0.105, pawBack: 0.05, pawOut: 0.045 },
+  warn: { drawMs: 150, loadMs: 850, pawUp: 0.105, pawBack: 0.05, pawOut: 0.045, crouchM: 0.022 },
   /**
    * Cash's forward shield: the near paw straight out at Mango's face, pad first (raiseMs up, lowerMs down). After a
    * quick slap it comes up afterSlapMs after the contact (his hit reaction first). reachFwd / reachUp / outM (toward the
@@ -321,8 +321,8 @@ export const actingV2 = {
    * comes down onto the cheek, and the front of the body rises into it (riseK of the rear-up).
    */
   bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.035, arcUpM: 0.08, riseK: 0.35 },
-  /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; the chest drops dropM. */
-  pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.094 },
+  /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; chest and haunches drop (m). */
+  pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.112, pelvisDropM: 0.08 },
   /** Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m). */
   stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03 },
   /** The double slap: part way up on the hind legs for the pair (rearK of the full rear-up; the lens keeps his head). */
