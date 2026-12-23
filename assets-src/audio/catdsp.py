@@ -232,6 +232,155 @@ def yin(x: np.ndarray, sr: int, fmin: float = 90.0, fmax: float = 1400.0, win: f
     return ts, f0, ap
 
 
+def track_pitch(x: np.ndarray, sr: int, fmin: float = 150.0, fmax: float = 1400.0, win: float = 0.03, hop: float = 0.004,
+                voiced_ap: float = 0.3, floor_db: float = 35.0, jump_cost: float = 0.08, smooth: int = 5,
+                thresh: float = 0.15, other: float = 0.3, unwrap: float = 9.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """A cat's pitch, frame by frame (the yowl survey, docs/CUES.md "Natural yowl contours"). YIN's cumulative mean
+    normalised difference, every dip under 0.5 a candidate period (parabolic interpolation), then the path through
+    the candidates that costs least: each frame its dip's depth (`other` more for any dip but YIN's own pick, the
+    shortest period under `thresh`), each step `jump_cost` per semitone (an octave jump costs 0.96, so the tracker
+    changes octave only where the voice does for several frames). A frame is voiced when its dip is under
+    `voiced_ap` and its RMS within `floor_db` of the loudest frame. Steps over `unwrap` semitones are unwrapped by
+    whole octaves and voiced runs median-smoothed over `smooth` frames. Returns times (frame centres), f0 (Hz, NaN
+    unvoiced) and aperiodicity. `check_track_pitch()` measures it on voices of known pitch."""
+    x = np.asarray(x, dtype=np.float64)
+    w, h = int(sr * win), int(sr * hop)
+    tmin, tmax = max(2, int(sr / fmax)), min(w - 2, int(np.ceil(sr / fmin)))
+    frames = max(0, 1 + (len(x) - 2 * w) // h)
+    if frames == 0:
+        return np.zeros(0), np.zeros(0), np.zeros(0)
+    nfft = 1 << int(np.ceil(np.log2(2 * w)))
+    ts = (np.arange(frames) * h + w / 2) / sr  # the difference function compares [i h, i h + w) with itself a period on
+    rms = np.zeros(frames)
+    cands: list[list[tuple[float, float]]] = []
+    lag = np.arange(1, w)
+    for i in range(frames):
+        a = x[i * h:i * h + 2 * w]
+        seg = a[:w]
+        rms[i] = np.sqrt(np.mean(seg ** 2) + 1e-20)
+        corr = np.fft.irfft(np.fft.rfft(a, nfft) * np.fft.rfft(seg[::-1], nfft), nfft)[w - 1:2 * w - 1]
+        cs = np.concatenate([[0.0], np.cumsum(a ** 2)])
+        d = np.sum(seg ** 2) + (cs[np.arange(w) + w] - cs[np.arange(w)]) - 2 * corr
+        d[0] = 0.0
+        dn = np.ones(w)
+        dn[1:] = d[1:] * lag / np.maximum(np.cumsum(d[1:]), 1e-12)
+        c: list[tuple[float, float, float]] = []
+        for k in range(tmin, tmax):
+            if dn[k] < 0.5 and dn[k] <= dn[k - 1] and dn[k] <= dn[k + 1]:
+                y0, y1, y2 = dn[k - 1], dn[k], dn[k + 1]
+                den = y0 - 2 * y1 + y2
+                frac = 0.5 * (y0 - y2) / den if den > 1e-12 else 0.0
+                c.append((sr / (k + frac), float(max(0.0, y1 - 0.25 * (y0 - y2) * frac)), 0.0))
+        # YIN's own pick (the shortest period whose dip is under `thresh`, else the deepest) costs its depth; any
+        # other dip (a multiple or a fraction of the period) costs `other` more, so only the path turns to it
+        under = [q for q, v in enumerate(c) if v[1] < thresh]
+        pick = under[0] if under else (int(np.argmin([v[1] for v in c])) if c else -1)
+        c = [(f, dep, dep + (0.0 if q == pick else other)) for q, (f, dep, _) in enumerate(c)]
+        cands.append(sorted(c, key=lambda v: v[2])[:8])
+    f0 = np.full(frames, np.nan)
+    ap = np.ones(frames)
+    loud = 20 * np.log10(rms + 1e-12)
+    ok = np.array([bool(c) and min(v[1] for v in c) < voiced_ap for c in cands]) & (loud > loud.max() - floor_db)
+    # the least-cost path through each voiced run's candidates
+    i = 0
+    while i < frames:
+        if not ok[i]:
+            i += 1
+            continue
+        j = i
+        while j < frames and ok[j]:
+            j += 1
+        cost = [np.array([v[2] for v in cands[i]])]
+        back: list[np.ndarray] = []
+        for k in range(i + 1, j):
+            fp = np.array([v[0] for v in cands[k - 1]])
+            fc = np.array([v[0] for v in cands[k]])
+            step = jump_cost * np.abs(12 * np.log2(fc[:, None] / fp[None, :])) + cost[-1][None, :]
+            back.append(np.argmin(step, axis=1))
+            cost.append(step.min(axis=1) + np.array([v[2] for v in cands[k]]))
+        sel = int(np.argmin(cost[-1]))
+        path = [sel]
+        for b in reversed(back):
+            sel = int(b[sel])
+            path.append(sel)
+        path.reverse()
+        for k, sidx in zip(range(i, j), path):
+            f0[k], ap[k] = cands[k][sidx][:2]
+        # octave jumps that a run holds for longer than the path's cost allows (a weak fundamental or a strong
+        # second harmonic for 50-300 ms): a step of more than `unwrap` semitones between neighbouring frames is
+        # the tracker's, not the cat's (a cat's pitch glides; it cannot leap 9 st in 4 ms), so the frames after it
+        # move back by whole octaves, and the run then sits in the octave most of its frames were found in.
+        if unwrap and j - i >= 2:
+            raw = 12 * np.log2(f0[i:j])
+            u = raw.copy()
+            u[1:] -= np.cumsum(12 * np.round(np.diff(raw) / 12) * (np.abs(np.diff(raw)) > unwrap))
+            u -= 12 * np.round(np.median(u - raw) / 12)
+            f0[i:j] = 2 ** (u / 12)
+        if smooth > 1 and j - i >= smooth:
+            st_ = 12 * np.log2(f0[i:j])
+            r = smooth // 2
+            sp = np.pad(st_, r, mode='edge')
+            f0[i:j] = 2 ** (np.median(np.stack([sp[q:q + j - i] for q in range(smooth)]), axis=0) / 12)
+        i = j
+    return ts, f0, ap
+
+
+def roughness_cents(t: np.ndarray, f0: np.ndarray, win: float = 0.2) -> float:
+    """A contour's roughness: the RMS (cents) of its voiced frames around a parabola fitted in each `win` window
+    (half-overlapping), the median over the windows. The slow glide is the parabola; what is left is the throat."""
+    out = []
+    hop = t[1] - t[0] if len(t) > 1 else 0.004
+    n = max(5, int(round(win / hop)))
+    for a in range(0, max(1, len(t) - n + 1), max(1, n // 2)):
+        tt, ff = t[a:a + n], f0[a:a + n]
+        m = ~np.isnan(ff)
+        if m.sum() < 0.8 * n:
+            continue
+        c = 1200 * np.log2(ff[m])
+        fit = np.polyval(np.polyfit(tt[m], c, 2), tt[m])
+        out.append(float(np.sqrt(np.mean((c - fit) ** 2))))
+    return float(np.median(out)) if out else float('nan')
+
+
+def check_track_pitch(seed: int = 7) -> dict[str, float]:
+    """track_pitch on voices of known pitch, 0.5 s each at 48 kHz: sines at 260-1200 Hz; harmonic voices (1/k
+    partials, a strong second harmonic, a missing fundamental); a +24 st rise, a -12 st fall, a 7 Hz vibrato of
+    +-30 cents; clean, at 20 dB and at 10 dB SNR. Returns the error over every voiced frame (cents: median, 95th
+    percentile, the share over 50 c), the share of frames voiced, and the share voiced on white noise.
+    python -E -c "import sys; sys.path.insert(0, 'assets-src/audio'); import catdsp; print(catdsp.check_track_pitch())"
+    """
+    sr = 48000
+    rng = np.random.default_rng(seed)
+    n = sr // 2
+    tt = np.arange(n) / sr
+
+    def voice(fc: np.ndarray, amps: list[float]) -> np.ndarray:
+        ph = 2 * np.pi * np.cumsum(fc) / sr
+        y = sum(a * np.sin((k + 1) * ph) * ((k + 1) * fc < sr / 2 - 500) for k, a in enumerate(amps) if a)
+        return 0.5 * y / np.abs(y).max()
+
+    saw = [1 / k for k in range(1, 13)]
+    sets = [(np.full(n, float(f)), [1.0], None) for f in (260, 330, 520, 800, 1200)]
+    for snr in (None, 20.0, 10.0):
+        sets += [(np.full(n, 330.0), saw, snr), (np.full(n, 330.0), [0.3, 1.0, 0.6, 0.4, 0.3, 0.2, 0.15, 0.1], snr),
+                 (np.full(n, 260.0), [0, 1.0, 0.8, 0.6, 0.5, 0.4, 0.3, 0.2], snr), (400 * 2 ** (2 * tt / 0.5), saw, snr),
+                 (700 * 2 ** (-tt / 0.5), saw, snr), (500 * 2 ** (30 / 1200 * np.sin(2 * np.pi * 7 * tt)), saw, snr)]
+    err, voiced = [], []
+    for fc, amps, snr in sets:
+        y = voice(fc, amps)
+        if snr is not None:
+            y = y + rng.standard_normal(n) * np.std(y) * 10 ** (-snr / 20)
+        t, f0, _ = track_pitch(y, sr)
+        inner = (t > 0.03) & (t < n / sr - 0.05)
+        m = ~np.isnan(f0) & inner
+        voiced.append(m.sum() / max(1, inner.sum()))
+        err.append(np.abs(1200 * np.log2(f0[m] / np.interp(t[m], tt, fc))))
+    e = np.concatenate(err)
+    _, fn, _ = track_pitch(rng.standard_normal(n) * 0.1, sr)
+    return {'frames': float(len(e)), 'median_c': float(np.median(e)), 'p95_c': float(np.percentile(e, 95)),
+            'gross': float((e > 50).mean()), 'voiced_min': float(min(voiced)), 'noise_voiced': float(np.mean(~np.isnan(fn)))}
+
+
 def loudest_rms_db(x: np.ndarray, sr: int, win: float = 0.1) -> float:
     w = max(1, int(sr * win))
     if len(x) <= w:

@@ -191,7 +191,7 @@ export const finisherWindup: Synth<CommonParams> = (s) => {
  * reaching a phone; then -18.8 dB with peak 1.6, boom 0.32, crack 0.45 and the thwack on the crack (4 ms). The
  * counter slaps' dense paw (`pawBuffer`) took them to about -12 dB, over the BIG SLAP: the finisher now hits with
  * the same paw (pitched down), its thwack starts 30 ms in, after the paw's peak instead of on it, and the boom and
- * crack are lower (they bought limiter gain reduction, not phone level). In a round its loudest 50 ms is about
+ * crack are lower (they bought limiter gain reduction, not phone level). In a round its loudest 50 ms is -14.1 to
  * -13.5 dB at the cue's -2.5 dB; +2.5 dB gained only 0.4-0.9 dB there, through the limiter (docs/CUES.md).
  */
 export const FINISHER_THWACK = { at: 0.03, peak: 1, hold: 1, end: 0.1, boom: 0.22, crack: 0.25 } as const
