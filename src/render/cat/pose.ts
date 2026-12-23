@@ -41,6 +41,8 @@ export interface ReachReq {
   fit: number
   /** Root travel (m) this request still has to come before k reaches 1 (resolveReach fills it in). */
   rest: number
+  /** The hind feet stay planted through this lunge (the hind legs extend behind instead of sliding): a planted swat. */
+  plantFeet?: boolean
 }
 
 export interface PawTarget {

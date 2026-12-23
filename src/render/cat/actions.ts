@@ -102,8 +102,8 @@ const MAX_LUNGE = R.lungeMaxM
  * from the shoulders). Clips only REQUEST it; resolveReach() applies it after every clip has run, from the
  * rest shoulder carried by this frame's rear-up, so it is stable frame to frame and knows the stance.
  */
-function reachLunge(p: Pose, _a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0, stretch = true, fit = 1): void {
-  if (k > 0) p.reach.push({ side, goal: goal.clone(), k, extra, stretch, fit, rest: 0 })
+function reachLunge(p: Pose, _a: CatActor, side: Side, goal: THREE.Vector3, k: number, extra = 0, stretch = true, fit = 1, plantFeet = false): void {
+  if (k > 0) p.reach.push({ side, goal: goal.clone(), k, extra, stretch, fit, rest: 0, plantFeet })
 }
 
 /** Sit geometry (art 08): the body pitches up about the planted front paws so the haunches drop. */
@@ -196,10 +196,13 @@ export function resolveReach(p: Pose, a: CatActor): void {
     p.root.y += 0.008 * k
     p.off('chest', dir.x * chestL, dir.y * chestL + 0.012 * k * lowRise, dir.z * chestL)
     p.off(`scapula_${side}`, dir.x * scapL, dir.y * scapL, dir.z * scapL)
-    // the hind legs push off and partly slide with the body; the other forepaw unweights and comes along
+    // the hind legs push off and partly slide with the body (a planted swat keeps them where they stand: the legs
+    // extend behind); the other forepaw unweights and comes along
     const slide = Math.min(1, rootL / 0.06)
-    p.plant.footL = Math.min(p.plant.footL, 1 - 0.55 * slide)
-    p.plant.footR = Math.min(p.plant.footR, 1 - 0.55 * slide)
+    if (!r.plantFeet) {
+      p.plant.footL = Math.min(p.plant.footL, 1 - 0.55 * slide)
+      p.plant.footR = Math.min(p.plant.footR, 1 - 0.55 * slide)
+    }
     const offPaw = other(side) === 'L' ? 'pawL' : 'pawR'
     p.plant[offPaw] = Math.min(p.plant[offPaw], 1 - 0.7 * slide)
     // rise into it: shoulders come up toward the rival's head height (less when already reared); the chest
@@ -796,7 +799,8 @@ const defs = {
       // lacks, so the hind feet barely slide), the rest is the rise on the hind legs and the arm
       if (swat) arm(p, s, -48 * wind, 58 * wind, 0, 1, 0)
       const lunge = mode === 'play' ? 0.75 * Bp.slapLungeK : mode === 'short' ? 0.45 : mode === 'whiff' ? 0.85 : mode === 'slap' ? Bp.slapLungeK : 1
-      reachLunge(p, a, s, goal, into * lunge, mode === 'slap' ? 0.012 : 0, true, hits ? 1 : 0)
+      // the quick slap and the playful bap are planted swats (cycle 3): the hind feet stay put, the front reaches
+      reachLunge(p, a, s, goal, into * lunge, mode === 'slap' ? 0.012 : 0, true, hits ? 1 : 0, mode === 'slap' || mode === 'play')
       // the front of the body rises into the swat (the shoulder above his cheek, the hind legs drive): weight, not a
       // longer foreleg
       if (hits) p.rear = Math.max(p.rear, Bp.riseK * (mode === 'play' ? 0.7 : 1) * Math.max(antic * (swat ? 0.2 : 0.5), into))
