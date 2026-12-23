@@ -44,7 +44,9 @@ it in the real renderer (see the `catbeef-review` skill) and compare with `art/*
   armpits, the breastbone and throat, the cheeks, the wrists and the hind ankles; the ears and brow stay crisp); the body
   primitive's extra `cbFacet` (0.2) makes `src/render/cat/facets.ts` blend a little of the deformed triangle's own
   normal back in (one shared shader program). Check the UV atlas for overlaps (`build.uv_overlap`, in the report):
-  an overlapping island paints another body part's coat onto it.
+  an overlapping island paints another body part's coat onto it. A small anatomy change can tip a cat's concave
+  pack over its limit (`uv.pack_shape` "CONVEX" in REPORT_JSON, `uv_overlap` jumping into the thousands, fewer
+  px/cm): V2's shoulder-blade ridge did that to Cash (1,238 texels), so it is off for him (`_hero_foreleg(blade=...)`).
 - **Set objects** are tagged with glTF extras that `src/render/set/loadSet.ts` reads:
   `cb_name` (lookup key), `cb_unlit` (baked, MeshBasicMaterial), `cb_fog` (default true), `cb_sky` (sky dome: no depth
   write, drawn first, both faces), `cb_alphaTest`, `cb_doubleSide`, `cb_castShadow`, `cb_receiveShadow`,

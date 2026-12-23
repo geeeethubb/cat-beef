@@ -849,7 +849,7 @@ def main():
                 old = {}
     old.update(coats_manifest)
     with open(man_path, "w", encoding="utf-8", newline="\n") as fh:   # LF on every host (.gitattributes)
-        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout, except coat_mango.jpg and coat_cash.jpg: mango.glb and cash.glb have their own hero meshes and UVs (a classic-profile build puts mango.glb back on the cat_base mesh). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
+        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout, except coat_mango.jpg and coat_cash.jpg: mango.glb and cash.glb have their own hero meshes and UVs (a classic-profile build puts mango.glb back on the cat_base mesh). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28, Cash 0.42: paint.EYE_GLOW). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
                    "bounce": [round(float(t), 4) for t in FUR_BOUNCE],
                    "coats": old}, fh, indent=2)
     tick("total", t_all)

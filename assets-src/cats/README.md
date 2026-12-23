@@ -132,11 +132,11 @@ in the game.
   and the lip paint stay on the old hinge line (`anatomy.SLOT_HINGE`), and `rig.jaw_weight` starts its fade at the
   bone, so the cheek between the bone and the mouth corner turns a little with the jaw instead of the weight
   stopping short. At 35° (bind pose, only the jaw rotated) the front of the lower lip drops 34.6 mm and travels back
-  23.5 mm on Cash (cats3 33.4 / 18.6), 34.5 / 27.3 on Mango (32.5 / 21.6), 34.0 / 29.2 on `cat_base` (32.0 / 23.6):
+  23.5 mm on Cash (cats3 33.4 / 18.6), 34.4 / 27.4 on Mango (32.5 / 21.6), 33.6 / 30.3 on `cat_base` (32.0 / 23.6):
   the jaw swings down and back like a cat's. The partly weighted cheek vertices move a median 10.3 mm on Cash (6.4);
   the largest edge stretch is unchanged (31x, the commissure's end walls), the 99th percentile rose from 8.0x to
   10.1x. Every jaw clip in `actions.ts` keeps its angles, so at the same angle the lower lip drops 4-6% further
-  and travels 26-35% further back.
+  and travels 26-28% further back.
 - **Cash's eyes.** The iris emissive is 0.42 of the tint on Cash (`paint.EYE_GLOW`; 0.28 on the others), and every
   cat's eye material gets a small painted catchlight (`src/render/cat/eyes.ts`, upper iris toward the cat's left,
   hidden by the lid when it closes; one shared program). The lids are the existing lid shells and lid poses.
@@ -147,28 +147,33 @@ in the game.
   behind the hero chest and left a dark band under the chin and a straight top edge across the chest: the
   neck-to-chest seam. Smooth normals (`planes.SOFT_ZONES`) now also cover the breastbone (34°), the throat (30°), the
   cheeks (26°), the wrists and the hind ankles (30°); the ears and the brow keep their crisp planes. Soft corners:
-  Mango 3,592 of 33,000 (cats3 3,143), Cash 3,454 (3,180), `cat_base` 2,703 of 25,500 (2,568).
+  Mango 3,389 of 33,000 (cats3 3,143), Cash 3,454 (3,180), `cat_base` 2,761 of 25,500 (2,568).
 - **Mango (and every cat: the anatomy is shared).** A groove between each pair of toes over the top and the front of
   every paw; a heel point (calcaneus) behind each hock with the tendon running up into the gaskin; the tail's root
   grows out of the croup through a broad fairing (4.0 cm narrowing to 3.0 cm) instead of a tube set on it; a softer
-  belly tuck (the pouch blended over 30 mm, 4 mm higher). The shoulder blade has no new geometry: the scapula bone
-  carries the blade (its weights reach 3-5.5 cm round the blade, `LIMB_RULES`), and the poses that offset
-  `scapula_*` slide it under the skin; the clay strips of the bap show how much reads.
+  belly tuck (the pouch blended over 30 mm, 4 mm higher). A shoulder-blade ridge on Mango and `cat_base`
+  (`_hero_foreleg(blade=True)`): a faceted Gem about 2 cm above and 1 cm behind each scapula joint. Measured on the
+  rest-pose mesh, the back rises 6-9 mm at 4-5 cm off the spine between z 8 and 15 cm and 1-2 mm at the spine, so
+  the clay profile and three-quarter views show a blade plane with an edge behind it and a shallow groove between the
+  blades. The ridge's vertices carry about 0.70 `scapula_*` weight (`LIMB_RULES`), so it rides the scapula when a
+  pose moves that bone; the shipped poses barely move it, so in the game close-ups it reads only as a slightly
+  fuller shoulder top. Cash keeps the cats3 shoulder: his build with the ridge fell back to a convex UV pack (1,238
+  overlapping texels, 8% fewer px/cm).
 
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
 |---|---|---|
-| `mango.glb` | 1,502,180 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
-| `cash.glb` | 1,376,676 | Black tuxedo with a two-bite notch in the LEFT ear, a wedge skull, muzzle and brows. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
-| `cat_base.glb` | 942,888 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² copy of the sleeper coat |
-| `coat_mango.jpg`, `coat_cash.jpg` | 445,395 / 302,446 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
-| `coat_sleeper.jpg` | 242,422 | 1024² sleeper atlas on `cat_base.glb`'s UV layout |
-| `coat_brownTabby/black/calico/grey.jpg` | 72,409 / 35,819 / 72,152 / 50,973 | 512² atlases on `cat_base.glb`'s UV layout |
-| `coats.json` | 1,592 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
+| `mango.glb` | 1,495,368 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
+| `cash.glb` | 1,366,128 | Black tuxedo with a two-bite notch in the LEFT ear, a wedge skull, muzzle and brows. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
+| `cat_base.glb` | 935,172 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² copy of the sleeper coat |
+| `coat_mango.jpg`, `coat_cash.jpg` | 431,891 / 297,319 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
+| `coat_sleeper.jpg` | 239,081 | 1024² sleeper atlas on `cat_base.glb`'s UV layout |
+| `coat_brownTabby/black/calico/grey.jpg` | 71,093 / 35,137 / 71,571 / 50,909 | 512² atlases on `cat_base.glb`'s UV layout |
+| `coats.json` | 1,619 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 5.04 MB (cats2 3.69 MB). Mango holds 13,732 triangles: body 11,224, eyes 2 × 440, lids 2 × 456,
-mouth 524, whiskers 192; Cash 13,804; the base mesh 11,008 (body 8,500). The bodies have 12,049 / 12,303 / 9,738
+All cat files total 5.00 MB (cats2 3.69 MB). Mango holds 13,732 triangles: body 11,224, eyes 2 × 440, lids 2 × 456,
+mouth 524, whiskers 192; Cash 13,804; the base mesh 11,008 (body 8,500). The bodies have 12,159 / 12,349 / 9,734
 vertices (cats2 5,907 / 6,269 / 4,787): every plane border splits its vertices for the plane normals. That is 7
 triangle primitives per cat plus a hidden LINES guide on Mango, and 4 shadow-pass draws (body, lids, mouth).
 

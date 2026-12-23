@@ -388,9 +388,10 @@ def _hero_torso(hv):
     return torso
 
 
-def _hero_foreleg(J, s, side, hv):
+def _hero_foreleg(J, s, side, hv, blade=True):
     """Slim foreleg (art 02, 03, 06): shoulder and triceps close to the ribs, a long straight forearm that
-    tapers to the wrist, a round paw with four toes."""
+    tapers to the wrist, a round paw with four toes. blade: the V2 shoulder-blade ridge (Mango and cat_base; Cash's
+    heavier shoulders keep the cats3 line)."""
     sc_top = J["scapula_" + side]
     sh = J["upperarm_" + side]
     el = J["forearm_" + side]
@@ -400,6 +401,13 @@ def _hero_foreleg(J, s, side, hv):
     leg = Node("fore_" + side)
     leg.add(Gem((sc_top + sh) / 2 + np.array([s * 0.0040, 0.004, -0.006]), (0.0205 * hv, 0.050, 0.034), R_blade, dirs=14, shrink=0.95))
     leg.add(Gem(np.array([s * 0.0565, 0.1965, 0.1215]), (0.0275 * hv, 0.0440, 0.0360), dirs=18, shrink=0.95), 0.012)   # shoulder
+    # V2 (ART.md: "a shoulder blade sliding under skin"): the blade's top edge beside the withers, a faceted ridge about
+    # 2 cm above and 1 cm behind the scapula joint. Measured on mango.glb: the back rises 6-9 mm at 4-5 cm off the
+    # spine (z 8-15 cm) and 1-2 mm at the spine, so a shallow groove runs between the blades; those vertices carry
+    # about 0.7 scapula_* weight (rig.LIMB_RULES), so the ridge rides the scapula when a pose moves it (the reach, the
+    # guard). Cash has none: his build with it fell back to a convex UV pack (1238 overlapping texels, 8% fewer px/cm)
+    if blade:
+        leg.add(Gem(np.array([s * 0.0400, 0.2865, 0.1100]), (0.0105 * hv, 0.0095, 0.0240), rot_euler(rx=-6.0), dirs=14, shrink=0.96), 0.010)
     leg.add(TaperPrism(sh, el, 0.0310 * hv, 0.0215, n=6, up=(0, 0, 1), phase=0.0), 0.010)                         # upper arm
     tri_c = np.array([s * 0.0565, 0.1560, 0.1030])
     leg.add(Gem(tri_c, (0.0215 * hv, 0.0420, 0.0235), rot_from_axes(np.array([s, 0, 0.0]), normalize(sh - el)), dirs=14, shrink=0.95), 0.010)
@@ -759,7 +767,7 @@ def _build_hero_body(J, L, variant, round_head, heavy, hv, chest_ruff=True):
     root = Node("cat")
     root.add(_hero_torso(hv))
     for s, side in _sides():
-        root.add(_hero_foreleg(J, s, side, hv), 0.020)
+        root.add(_hero_foreleg(J, s, side, hv, blade=not heavy), 0.020)
     for s, side in _sides():
         root.add(_hero_hindleg(J, s, side, hv), 0.024)
     root.add(_hero_neck(hv, variant), 0.028)
