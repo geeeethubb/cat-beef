@@ -160,6 +160,90 @@ in the game.
   fuller shoulder top. Cash keeps the cats3 shoulder: his build with the ridge fell back to a convex UV pack (1,238
   overlapping texels, 8% fewer px/cm).
 
+## cats4: plush fighters, eyes that read, a lit gape (V2 brief)
+
+Built on b55d97d. Judged in the game at 390 × 844 (DPR 1.5, `?capture=1&plan=attract|loss&seed=7`, seeking to fixed
+beats) against art 01, 02, 03, 07 and 08, and in the lab (clay, silhouettes, poses). Numbers are measured on those
+frames or on the shipped meshes; "by eye" marks a judgement from the images.
+
+- **Mouth (c4-1).** *Flews:* in front of the commissure and outside |x| = 20 mm the cut runs down and out (slope 0.9,
+  at most 9 mm deep: `anatomy.slot_drop_at`, landmarks `slot_drop`, `slot_fx0`, `slot_slope`), so the upper lip's
+  sides hang over the lower lip; the painter, the jaw weights and the shape keys measure the lips from the same cut.
+  *The fighters' commissure* sits 6 mm further forward and the cavity behind it is 4 mm narrower (`slot_w` 20.5 mm,
+  the ramp 41-53 mm in front of the hinge instead of 35-47, `mouth_corner_*` moved with it; set in
+  `_build_hero_body` for the plush fighters, `cat_base` keeps the cats3 mouth). *Paint:* the hero lip margin is
+  0.7-1.8 mm of fur (2.8 mm before); the cut's walls under the flews are lit lip skin (`Regions.flews`: gum pink
+  darkening toward the inner-lip colour at the outside, little AO) instead of the near-black lip colour; the end
+  walls a wide jaw stretches into the gape's side panels are mostly gum pink with a darker fold along the middle;
+  the gape is lighter (#9a4349) and darkens toward the throat from 6.4 to 2.6 cm in front of the hinge (7.2 to 3.4); the
+  heroes' tongue is broader (13.0 mm half width, 10.8) and reaches 1 mm nearer the incisors. *Measured:* Mango's
+  ajar mouth (jaw 3°) at 4.3 / 4.65 / 5.0 s: near-black pixels (V < 0.22) in the mouth box 559 / 619 / 738 →
+  392 / 426 / 520, the dark run per column 6.1 / 6.7 / 6.7 → 4.7 / 4.9 / 5.1 px (longest 15 → 11). Cash's CHEWED
+  OUT close-up (loss plan, 14.5 s, jaw 27°): gape 154 → 120 px wide (−22%), the lit share of its red (V > 0.45)
+  9% → 31%, mean V of the red 0.267 → 0.375. By eye: the black bar is gone from the back of Mango's mouth line, which
+  is now a short red slit, but the front of the gap still reads dark at 3°; Cash's gape is narrower and brighter,
+  still redder and wider than art 03's pink one.
+- **Eyes (c4-2).** Almond window 15.6 × 8.8 mm (15.0 × 8.0); lid shells with a 12° rest edge and a 10° pre-tilt (4°
+  and 17°), so a given lid value shows more eye; the closed lid leaves about 1.4 mm² open at the corner tips (0.3
+  before). Front-projected visible eye at an 18° lid tilt: lid 0 → 289 mm² (197 before), 0.40 → 158 (89),
+  0.485 → 130 (68), 0.70 → 60 (23). Iris texture: the iris reaches 72° from the eye's forward pole (62°) and brightens
+  toward its rim with only a thin dark limbal line (it darkened by 62% toward the limbus), around a fully black
+  lens-shaped vertical slit; `paint.EYE_GLOW` Mango 0.34, Cash 0.50 (0.28 / 0.42). The catchlight (`eyes.ts`) is
+  0.015-0.028 UV in radius (0.009-0.019) at strength 1.8 (1.3), 15° below the iris centre (it was 11° above, under
+  the resting lids). Iris pixels at game framing, Mango / Cash: 1.93 s 282 / 128 → 537 / 347, 4.3 s 87 / 49 →
+  163 / 147, 5.0 s 123 / 84 → 180 / 273; catchlight pixels next to Cash's iris 0 → 9 at 4.3 s, 0 → 6 at 5.0 s. The
+  acting holds Cash's lids at 28-32.5° (0.48-0.56) through the duel and 37-40° (0.64-0.69) at 2.2 and 3.3 s,
+  which leaves 104-131 and 60-79 of the 289 mm²; at 23° (0.40) he would show 158 mm².
+- **Plush fighters (c4-3).** Mango and Cash only (`build_body(plush=True)`, `PLUSH` / `_pl` in `anatomy.py`; cats3
+  values kept for `cat_base`, so the sleeper's curl contact does not move): a deeper, lower ribcage (its floor 11 mm
+  lower) and brisket keel (6 mm lower, 4 mm forward), fuller waist and croup, the flank chisel moved out; scapula,
+  shoulder, upper arm, triceps, elbow, forearm and wrist 6-14% thicker; a wider, fuller haunch and 8-11% thicker
+  thigh, gaskin, calf, hock and metatarsus; an 8% thicker neck with a fuller scruff, throat and under-jowl; a larger
+  chest ruff (radii 46 / 56 / 24 mm, 40 / 52 / 20.5) 4 mm further forward; broader cheek ruffs (art 01 and 08; Cash's
+  set wider, Mango's fuller) and Cash's jowls 1.2 mm further out and 7% wider; a bigger tail plume (radii 31-57.5 mm, 30-49.5) whose volume
+  grows toward the tip, with a longer, later-rounding end and fuller locks. Measured on the lab's black silhouettes
+  (640 px wide): area +5-6% front, three-quarter and profile, +9% from the back; profile torso depth at the chest
+  117 → 125 px (Mango), 117 → 128 (Cash), at mid-body 104 → 107. By eye: chunkier and less tubular at game framing
+  (title, victory), but the torso still reads long against art 02 and 08.
+- **Coats (c4-4).** Mango: stripe #5c3317 (#6c3e1c), the head markings at 0.64 of it (0.85) on a lighter head fur
+  (`head_lift` 0.62, 0.55), the head fur 30% toward grey (`head_desat`; not the nose, ears, mouth, flews or pads),
+  and broken leg and tail rings (`ring_break`: the ring phase wanders and fbm gaps open in them). Sleeper: base
+  #8d887f, back #78736b, stripe #504b45 (#3e372f), the bars mixed at 0.58 with soft edges (0.16-0.84) and broken
+  rings (`HERO_COATS["sleeper"]`). Measured on Mango's head at 4.3 s (fur mask hue 6-38°, S > 0.35): S 0.713 → 0.655
+  (art 03 0.622); V contrast (p90 − p10) / (p90 + p10) 0.448 → 0.439 and luma contrast 0.409 → 0.433 (art 03 0.471 /
+  0.507): the stripe contrast did not move into 0.47-0.57. The sleeper's body at 12 s: S 0.483 → 0.434 (art 07
+  0.390), mean |dV/dx| 0.0218 → 0.0158 (softer bar edges); by eye still barred, closer to art 07's soft grey tabby.
+- **Hackles (c4-5).** Blunt, combed-back mounds instead of blades (`parts.hackle_fins`): per tuft a five-point base ring
+  under the skin, a full ring at 40% of the height, a narrower one at 78% and a short rounded top, each further
+  back toward the tail (the top sits back by 0.85-1.15 of the height); 20% lower (Cash's crest at most 28.6 mm
+  raised, Mango's 19.4); 16 vertices and 28 triangles a tuft, closed and outward-facing (Cash 30 tufts, 840
+  triangles; Mango 24, 672). At rest they still fold inside the body. By eye in the lab at hackles 1
+  (`view=poses`): a ragged ridge of swept-back fur with soft points instead of the row of tall black shards; small
+  at phone size, and nothing drives `hackles` in the game yet (Known gaps).
+- **Contact surfaces** (bind pose, a 1.5 mm surface sample of the body, mm; `cat_base` within 1.8 mm everywhere):
+
+  | | Mango | Cash |
+  |---|---|---|
+  | paw soles (lowest point, 4 paws) | within 0.3 | within 0.3 |
+  | cheeks round `socket_cheek_*` (largest \|x\|) | −1.5 / +0.9 | +3.7 / +4.1 |
+  | chest floor (lowest point, z 10-19 cm) | −10.5 | −10.5 |
+  | brisket front (z) | +3.9 | +5.1 |
+  | belly (lowest point, z −10 to 5 cm) | −11.1 | −9.8 |
+  | under the chin (z 23-30 cm) | −9.5 | −8.3 |
+  | haunch half width | +5.2 | +5.7 |
+  | the chain guide (Mango) | out 4.3 per side, lowest point 7.2 lower | |
+
+- **Budgets.** Mango 14,180 triangles (13,732; body 11,672 with the tufts), Cash 14,348 (13,804), `cat_base` 11,008
+  (unchanged); 7 triangle primitives each (plus Mango's hidden LINES guide); files 1.56 / 1.43 / 0.93 MB, all cat
+  files 5.10 MB (5.00); the cat textures in the game scene 37 MB (no texture changed size). Body vertices 12,692 /
+  13,043 / 9,736 (12,159 / 12,332 / 9,734): +4.4% and +5.8% on the fighters (the tufts, the flews' walls, the
+  plush surface). The game scene at seed 7: 132,288 triangles (130,304), 44 draw calls (44). GPU-synced render
+  time in headless Edge (ANGLE D3D11 on the desktop iGPU, 390 × 844 at DPR 1.5, 150 renders a beat at 0.6, 1.93
+  and 4.3 s, four interleaved runs a build): mean of the per-beat medians 1.0 ms against 0.9 ms, with a
+  run-to-run spread of 0.3-2.5 ms, so no measurable change; not measured on a phone. No new material or shader:
+  the catchlight constants change inside the existing eye program. `HEAD_PROXY` regenerated (the commissure
+  moved the jaw-weighted points), the rig contract unchanged (46 bones, same rest, same morph order).
+
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
@@ -172,9 +256,9 @@ in the game.
 | `coat_brownTabby/black/calico/grey.jpg` | 71,093 / 35,137 / 71,571 / 50,909 | 512² atlases on `cat_base.glb`'s UV layout |
 | `coats.json` | 1,619 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 5.00 MB (cats2 3.69 MB). Mango holds 13,732 triangles: body 11,224, eyes 2 × 440, lids 2 × 456,
-mouth 524, whiskers 192; Cash 13,804; the base mesh 11,008 (body 8,500). The bodies have 12,159 / 12,349 / 9,734
-vertices (cats2 5,907 / 6,269 / 4,787): every plane border splits its vertices for the plane normals. That is 7
+All cat files total 5.10 MB (V2 5.00 MB, cats2 3.69 MB). Mango holds 14,180 triangles: body 11,672, eyes 2 × 440,
+lids 2 × 456, mouth 524, whiskers 192; Cash 14,348; the base mesh 11,008 (body 8,500). The bodies have 12,692 / 13,043
+/ 9,736 vertices (V2 12,159 / 12,332 / 9,734, cats2 5,907 / 6,269 / 4,787): every plane border splits its vertices for the plane normals. That is 7
 triangle primitives per cat plus a hidden LINES guide on Mango, and 4 shadow-pass draws (body, lids, mouth).
 
 ## Rebuild
@@ -429,6 +513,13 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
 12. **Hackles.** Drive `rig.morph('hackles', w)` with the fight stance (0 at rest, 1 in the arched face-off of art 02)
     instead of, or on top of, the bone-scale hackles in `tuning.ts` (`faceOff.hackles` scales the spine, `tailPuff`
     tail_1); the morph already puffs the tail, so a 1.32 tail scale on top of it doubles the puff.
+13. **Lids (cats4).** Note 4's eye emissive is now iris × 0.28 on spectators, 0.34 on Mango and 0.50 on Cash
+    (`paint.EYE_GLOW`). The bigger almond only reads if the acting opens it: hold Cash's duel lids at 0.40 (23°)
+    or less outside blinks and short squint accents (now 0.48-0.56, 0.64-0.69 at 2.2 and 3.3 s); Mango's 0.30
+    (17.4°) already shows about 190 of 289 mm².
+14. **Mouth corner and chain (cats4).** The fighters' commissure moved 6 mm forward (`mouth_corner_*`, the smug and
+    smug_L morphs follow it). Mango's thicker neck moved the chain guide 4.3 mm out on each side and its lowest point
+    7.2 mm down; the chain follows the guide.
 
 ## Contract deviations
 
@@ -467,16 +558,21 @@ in `actions.ts`, 0.172 m) still hold.
   art 02's, and the brushwork is finer than the planes, so at the combat lens the fur reads as painted rather than
   sculpted.
 - **Mouth.** The growl (1.8–2.3 s) opens into a deep dark-red mouth with fangs and the tongue and no flat end wall,
-  but its inside still reads as a few dark flat planes rather than art 03's lit, rounded pink interior. When the jaw
-  is only ajar (Mango at 4.3 s) the wide slot shows a dark bar along the side of the muzzle: the palate faces down and
-  the key never reaches it (cats2 showed a thin line). At rest the front view shows a thin red line through the 3 mm
-  lip gap. Lip curl and a real commissure fold still need mouth geometry and weights.
+  but its inside still reads as a few flat planes rather than art 03's lit, rounded pink interior (cats4: lighter and
+  narrower, still redder and wider than the art). When the jaw is only ajar (Mango at 4.3 s) the back of the line is
+  a short red slit now, but the front of the gap still reads dark-red at 3°. At rest the front view shows a thin red
+  line through the 3 mm lip gap. Lip curl and a real commissure fold still need mouth geometry and weights.
+- **Eyes under the acting's lids.** The eyes are bigger and brighter (cats4), but the duel holds Cash's lids at
+  0.48-0.69 (28-40°), which hides 55-79% of the open eye; at 0.40 he would show 158 mm² (`actions.ts`, `tuning.ts`
+  belong to the acting).
 - **Brisket in the finisher wind-up.** The pleat fan and the crease are gone (33 ms steps over 6.28–6.75 s); a dark
   triangle stays under the chest between the raised forelegs (down-facing planes the key does not reach).
 - **Tails.** Soft tufted tubes now (no shards); art 02's tails are fuller and curl into a plume, and Cash's black
   tail reads as one dark mass with little fur detail against the dark set.
 - **Cash's head.** Flatter on top with heavy brows, but the muzzle is still shorter than in art 08 and 12.
-- **Mango's coat.** More saturated than the art in the game (S 0.65–0.77 against 0.67–0.70, see Coats).
+- **Mango's coat.** cats4 brought the head to S 0.655 at 4.3 s (0.713; art 03 0.622), but the head's stripe value
+  contrast stays at 0.44 against the art's 0.47 (V, fur mask; luma 0.43 against 0.51): the planes' shading, not the
+  marking colour, sets most of the head's value range at the combat lens.
 - **Frame time.** The hero bodies have twice cats2's vertices (the plane normals split them): GPU-synced render time
   in the game scene rose from a median 2.8 ms to 3.75 ms on the desktop iGPU (four interleaved runs; ±0.7 ms run to
   run). Not measured on a phone.

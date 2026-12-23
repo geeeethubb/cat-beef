@@ -147,8 +147,10 @@ class Regions:
         # slot frame coords
         H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
         rel = P - H
-        self.sa = rel @ n_s
         self.sb = rel @ f_s
+        # height above the slot's mid-surface (cats4: it runs down and out under the flews, anatomy.slot_drop_at)
+        self.sdrop = anatomy.slot_drop_at(L, x, self.sb)
+        self.sa = rel @ n_s + self.sdrop
         self.slot_w = anatomy.slot_w_at(L, self.sb)    # the slot's half width here (wide in front of the commissure)
         self.in_slot = (np.abs(self.sa) < L["slot_t"] / 2 + 0.0009) & (self.ax < self.slot_w + 0.0012) & (self.sb > L["slot_back"] - 0.002)
         # how far inside the lips' outer edge a slot texel lies, in the slot plane (hero builds: L["lip_out"])
@@ -360,14 +362,21 @@ class Regions:
         philtrum = sstep(0.0011, 0.0004, self.ax) * below_nose * above_lip * (P[:, 2] > 0.292)
         return np.maximum(outline, philtrum)
 
-    def lips(self):
+    def lips(self, w=(0.0028, 0.0012)):
+        """The dark lip margin: fur within w[0] of the cut (full within w[1]) and the cut's own walls."""
         t = self.L["slot_t"]
         edge = (np.abs(self.sa) < t / 2 + 0.0026) & (self.ax < self.slot_w + 0.003) & (self.sb > 0.035)
-        return edge.astype(np.float64) * sstep(0.0028, 0.0012, np.abs(self.sa) - t / 2) * self.head
+        return edge.astype(np.float64) * sstep(w[0], w[1], np.abs(self.sa) - t / 2) * self.head
+
+    def flews(self):
+        """cats4 (c4-1): the cut's walls under the flews (outside slot_fx0, where it runs down and out), 0..1."""
+        t = self.L["slot_t"]
+        return (self.in_slot & (np.abs(self.sa) < t / 2 + 0.0006)).astype(np.float64) * sstep(0.0010, 0.0030, self.sdrop)
 
     def mouth_inside(self):
         t = self.L["slot_t"]
-        return (self.in_slot & (np.abs(self.sa) < t / 2 + 0.0006)).astype(np.float64)
+        # cats4: the slit under the flews is lip and fur, not the inside of the mouth
+        return (self.in_slot & (np.abs(self.sa) < t / 2 + 0.0006)).astype(np.float64) * sstep(0.0030, 0.0010, self.sdrop)
 
     def eye_rim(self):
         """Dark lid margin: the upper window edge and the two corners only (the lower edge stays fur)."""
@@ -416,9 +425,10 @@ COATS = {
                   plane_light=(0.06, 0.03), jit=0.03, jit_q=3, jit_tri=0.0, jit_temp=0.012, ao_k=0.6, ao_plane=0.6),
     "cash": dict(kind="tuxedo", base="#2b2422", back="#221c1b", sheen="#5a463a", white="#ebe4d8", nose="#d48c8a",
                  nose_line="#5a3434", ear="#c48680", lip="#1a1212", rim="#0e0a0a", paw_h=(0.062, 0.05), mottle=0.10, strokes=0.10),
-    "sleeper": dict(kind="tabby", base="#908777", back="#776e60", stripe="#3e372f", cream="#d8d0c0", belly_tint="#cbc3b2",
+    # cats4 (c4-4, art 07): a soft cool-grey tabby (base #908777, stripes #3e372f at width 0.40 before: zebra bars)
+    "sleeper": dict(kind="tabby", base="#8d887f", back="#78736b", stripe="#504b45", cream="#d8d2c6", belly_tint="#cbc5b8",
                     nose="#c98a86", nose_line="#5a3a34", ear="#c39a90", lip="#2a201a", rim="#2a201a", stripes=1.0,
-                    stripe_w=0.40, stripe_freq=1.45, paw_h=(0.026, 0.024), muzzle=0.85, bib=0.55, belly=0.8, mottle=0.08, strokes=0.09),
+                    stripe_w=0.32, stripe_freq=1.45, paw_h=(0.026, 0.024), muzzle=0.85, bib=0.55, belly=0.8, mottle=0.08, strokes=0.09),
     "brownTabby": dict(kind="tabby", base="#8e6a45", back="#6f5033", stripe="#36261a", cream="#d2bb98", belly_tint="#c6ad88",
                        nose="#b9746c", nose_line="#4a2e26", ear="#b88a80", lip="#2a1c14", rim="#2a1c14", stripes=1.0,
                        stripe_w=0.5, stripe_freq=1.15, paw_h=(0.03, 0.028), muzzle=0.8, bib=0.6, belly=0.8, mottle=0.08, strokes=0.09),
@@ -453,18 +463,22 @@ HERO_COATS = {
     # cream about #d9ac83), brushed: dry-brush streaks and hair strokes along the fur flow, a small per-facet value
     # step (every triangle is its own plane) so the facets read inside the smooth light, the painted key on the
     # smooth normal, no plane-mean AO, softer AO round the eyes (no eye bags) and on the cream throat
-    "mango": dict(base="#a6743e", back="#8c5c32", stripe="#6c3e1c", cream="#d6ba93", belly_tint="#cdb28b",
-                  head_base="#b4804a", head_lift=0.55, head_stripe=0.85, bib_w=0.75, belly=0.8, inner_legs=0.45,
+    # cats4 (c4-4): stripes #6c3e1c -> #5c3317 (value contrast 0.46-0.50 against the art's 0.52-0.57), the head 30%
+    # toward grey (rendered head S 0.713 against art 03's 0.622), broken leg and tail rings
+    "mango": dict(base="#a6743e", back="#8c5c32", stripe="#5c3317", cream="#d6ba93", belly_tint="#cdb28b",
+                  head_base="#b4804a", head_lift=0.62, head_stripe=0.64, head_desat=0.30, ring_break=1.0, bib_w=0.75, belly=0.8, inner_legs=0.45,
                   stripe_w=0.52, edge=(0.40, 0.60), stripe_break=0.18, plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
                   jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.010, mottle=0.03, strokes=0.09, dry=0.10,
-                  hair=(0.12, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#a34b4f",
-                  mouth_ao=0.75, ear_tuft="#ecd8bc"),
+                  hair=(0.12, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#b65a5e",
+                  mouth_ao=0.88, ear_tuft="#ecd8bc"),
     # cool charcoal instead of warm brown-black (art 08: a grey-black coat with brushwork and a cool sheen)
     "cash": dict(base="#24272d", back="#1b1d22", sheen="#5b5e66", white="#ece9e2", white_break=0.06, white_edge=(0.26, 0.74), bib_front=True,
                  plane_light=(0.06, 0.03), ao_k=0.6,
                  ao_plane=0.0, jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
-                 hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
-                 mouth_ao=0.75, ear_tuft="#cfcdc8"),
+                 hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#ad5358",
+                 mouth_ao=0.88, ear_tuft="#cfcdc8"),
+    # cats4 (c4-4, art 07): the sleeper's stripes soft and broken, 70% strength
+    "sleeper": dict(stripe_k=0.58, stripe_break=0.16, edge=(0.16, 0.84), ring_break=0.7),
 }
 
 # Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
@@ -472,9 +486,11 @@ HERO_COATS = {
 # bags, pink gape walls; the ear tufts need ear_tuft and stay off). No centroid snap (snap=0): on the designed
 # planes a triangle spans several centimetres, and snapping the white or cream edge to its centroid cut black
 # triangular notches into Cash's bib
-HERO_DEFAULT = dict(tail_r=0.115, ruff_under=0.75, gape="#7a2a30", lip_in="#5a2a28", snap=0.0, plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
-                    hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
-                    mouth_ao=0.75)
+# cats4 (c4-1): lighter slot walls (gape #7a2a30, inner lip #5a2a28, cheek walls #4a1a1e, AO kept 0.75 before), so an
+# ajar jaw shows a lip line, not a black bar, and a gape reads pink (art 03); see also Regions.flews and the end walls
+HERO_DEFAULT = dict(tail_r=0.115, ruff_under=0.75, gape="#9a4349", lip_in="#7a3836", fold_dark="#5c2428", snap=0.0, plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
+                    hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#ad5358",
+                    mouth_ao=0.88)
 
 # soft painted key in model space (top-front): plane lift, sheen
 KEY = np.array([0.0, 0.82, 0.57]) / np.linalg.norm([0.0, 0.82, 0.57])
@@ -483,7 +499,7 @@ EYE_TINTS = {"mango": "#c8d43a", "cash": "#f2c21a", "sleeper": "#b8b040", "brown
              "black": "#62c048", "calico": "#d6b62a", "grey": "#e0c02a"}
 # the eye material's emissive as a share of the iris tint (0.28 unless listed): V2 lifts Cash's yellow iris so it
 # reads against his black fur at phone size (ART.md); the runtime adds a painted catchlight (src/render/cat/eyes.ts)
-EYE_GLOW = {"cash": 0.42}
+EYE_GLOW = {"cash": 0.50, "mango": 0.34}   # cats4: brighter irises (0.42 / 0.28 before)
 
 
 # forehead frame for the bold M: origin on the forehead plane above the nose bridge, v runs up and
@@ -548,7 +564,7 @@ def _bold_face(R, P, seed):
     return np.maximum(m_fore, m_cheek)
 
 
-def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False, tail_r=0.030):
+def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False, tail_r=0.030, ring_break=0.0):
     """Stripe intensity (0..1) for a mackerel/bold tabby, from 3D position P (glTF).
 
     Torso, shoulders and haunches share one set of broad bands that wrap the barrel (curving back
@@ -574,7 +590,13 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=F
     torso = np.maximum(torso, dorsal * 0.8)
     # lower legs: horizontal bands, upper legs continue the torso bands
     lp = (y + 0.6 * warp + warp2) / (0.036 / freq)
+    if ring_break > 0:
+        # cats4 (c4-4): the leg bands lose their lathe-turned regularity: a slow phase wander round and along the leg
+        # (up to a third of a period) and bands that thin out or break on part of the leg (art 02, 08)
+        lp = lp + ring_break * 0.34 * (fbm(P, 11.0, 2, seed + 19) - 0.5) * 2
     legs = sstep(1 - width * 0.95 - 0.15, 1 - width * 0.95 + 0.15, 0.5 + 0.5 * np.cos(2 * math.pi * lp))
+    if ring_break > 0:
+        legs = legs * (1 - ring_break * 0.55 * sstep(0.52, 0.30, fbm(P, 16.0, 2, seed + 20)))
     labs = R.lab.astype(str)
     fore = np.char.startswith(labs, "fore")
     hind = np.char.startswith(labs, "hind")
@@ -592,7 +614,12 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=F
         dmin = np.where(better, d, dmin)
         smin_ = np.where(better, acc + t * L_, smin_)
         acc += L_
-    ring = 0.5 + 0.5 * np.cos(2 * math.pi * (smin_ + 0.006 * (fbm(P, 30, 2, seed + 9) - 0.5)) / (0.045 / freq))
+    tw = 0.006 * (fbm(P, 30, 2, seed + 9) - 0.5)
+    if ring_break > 0:   # cats4 (c4-4): the tail rings wander and break round the tube (art 02, 08)
+        tw = tw + ring_break * 0.016 * (fbm(P, 9.0, 2, seed + 21) - 0.5) * 2
+    ring = 0.5 + 0.5 * np.cos(2 * math.pi * (smin_ + tw) / (0.045 / freq))
+    if ring_break > 0:
+        ring = ring * (1 - ring_break * 0.45 * sstep(0.50, 0.28, fbm(P, 13.0, 2, seed + 22)))
     tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * (dmin < tail_r)
     # neck necklace rings (faint)
     neck_phase = (y * 0.6 - z * 0.8) / 0.028
@@ -666,7 +693,7 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         col = mix(col, np.tile(hex_lin(cfg["back"]), (M, 1)), top * 0.75)
     if kind == "tabby":
         sargs = (cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed, cfg.get("face", "classic"), cfg.get("seamless", False),
-                 cfg.get("tail_r", 0.030))
+                 cfg.get("tail_r", 0.030), cfg.get("ring_break", 0.0))
         st = _tabby_stripes(R, P, *sargs)
         if snap > 0:
             st_c = _tabby_stripes(R, C, *sargs)
@@ -692,7 +719,7 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
             light = np.clip(light * (1 - snap * 0.5) + lightC * snap * 0.5, 0, 1)
         if bold:
             light = sstep(0.3, 0.7, light)     # crisp cream edges (the concept's muzzle and bib are clean shapes)
-        col = mix(col, stripe, st * (1 - light) * 0.92)
+        col = mix(col, stripe, st * (1 - light) * cfg.get("stripe_k", 0.92))
         col = mix(col, np.tile(cream, (M, 1)), light)
         pale = light
         # lighter fur around the eyes / under the eye (classic tabby "spectacles")
@@ -804,7 +831,8 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     nose = R.nose()
     col = mix(col, np.tile(hex_lin(cfg["nose"]), (M, 1)), nose)
     col = mix(col, np.tile(hex_lin(cfg["nose_line"]), (M, 1)), R.nose_outline() * 0.85)
-    col = mix(col, np.tile(hex_lin(cfg["lip"]), (M, 1)), R.lips() * 0.95)
+    # cats4 (c4-1): the hero lip margin is 0.7-1.8 mm of fur (2.8 mm before), so the closed or ajar mouth reads as a line
+    col = mix(col, np.tile(hex_lin(cfg["lip"]), (M, 1)), R.lips(*(((0.0018, 0.0007),) if "mouth_corner" in cfg else ())) * 0.95)
     rim = (R.eye_rim_full() if bold else R.eye_rim()) * (1 - lidm)
     col = mix(col, np.tile(hex_lin(cfg["rim"]), (M, 1)), rim * 0.95)
     col = mix(col, np.tile(hex_lin(cfg.get("pad", cfg["nose"])), (M, 1)), R.pads() * 0.92)
@@ -819,17 +847,22 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         # the throat. The cavity's side walls behind the commissure (and the commissure's own ramp) are the inner
         # cheek deep in the gape: dark maroon, warming only along the lips, no bands
         li = R.lip_in
-        # art 03: a dark maroon gape that goes almost black toward the throat behind the tongue
-        depth = sstep(0.072, 0.034, R.sb)
+        # art 03: a dark maroon gape that goes almost black toward the throat behind the tongue (cats4: from 6.4 cm in
+        # front of the hinge back to 2.6, 7.2 to 3.4 before, so the corners of an ajar mouth look into red, not black)
+        depth = sstep(0.064, 0.026, R.sb)
         deep = mix(np.tile(hex_lin(cfg.get("gape", "#8a3a3a")), (M, 1)), np.tile(hex_lin(cfg.get("throat", "#3c1216")), (M, 1)), depth)
-        gum = mix(deep, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), sstep(0.0095, 0.0050, li) * (1 - 0.7 * depth) * 0.85)
+        gum = mix(deep, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), sstep(0.0130, 0.0055, li) * (1 - 0.55 * depth) * 0.92)
         end_wall = sstep(R.slot_w - 0.0045, R.slot_w - 0.0015, R.ax)
         h = np.abs(R.sa) / (R.L["slot_t"] / 2)
-        wall = mix(np.tile(hex_lin(cfg.get("fold_dark", "#4a1a1e")), (M, 1)), gum, sstep(0.55, 1.0, h) * 0.45)
+        # cats4 (c4-1): mostly gum pink, a darker fold only along the middle (it was fold_dark all over: the broad
+        # maroon side panels of Cash's CHEWED OUT gape)
+        wall = mix(np.tile(hex_lin(cfg.get("fold_dark", "#4a1a1e")), (M, 1)), mix(gum, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), 0.6),
+                   0.35 + 0.55 * sstep(0.10, 0.70, h))
         gum = mix(gum, wall, end_wall)
         # the inner lip: 2-4 mm of dark maroon skin (art 03), not the outer lip's near-black, which made the
         # chewing mouth's few-degree gap a black bar the length of the muzzle
-        gum = mix(gum, np.tile(hex_lin(cfg.get("lip_in", cfg["lip"])), (M, 1)), sstep(0.0042, 0.0018, li))
+        # cats4: 1-2.6 mm (it was 1.8-4.2 mm, the thick maroon band round Cash's gape)
+        gum = mix(gum, np.tile(hex_lin(cfg.get("lip_in", cfg["lip"])), (M, 1)), sstep(0.0026, 0.0010, li))
     elif "mouth_corner" in cfg:
         # the gape's corner walls are gum pink (art 03): only the throat behind the tongue goes dark, and the lip
         # band is the front 4 mm, so the walls the open jaw stretches at the corners read pink, not black
@@ -864,6 +897,14 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     # palate ridges on the roof only (on the end walls they striped the gape's side panels)
     ridges = 1 + 0.18 * np.cos(R.sb / 0.0042 * 2 * math.pi) * (R.sa > 0) * (1 - end_wall)
     col = mix(col, gum * ridges[:, None], mi)
+    if "mouth_corner" in cfg:
+        # cats4 (c4-1): the walls of the cut under the flews are what an ajar jaw shows from the side (the upper lip's
+        # inner skin and the top of the lower lip): lit pink lip skin, a little darker toward the outside, instead of
+        # the lip margin's near-black (with full AO it was the black bar along Mango's mouth at 4.3-5 s)
+        fl = R.flews()
+        fcol = mix(np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), np.tile(hex_lin(cfg.get("lip_in", cfg["lip"])), (M, 1)),
+                   0.5 * sstep(0.0040, 0.0085, R.sdrop))
+        col = mix(col, fcol, fl)
 
     # ----------------------------------------------------------- parts (lids / teeth / tongue)
     if np.any(lidm):
@@ -888,6 +929,11 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         tcol = tcol * (1 - 0.25 * groove)[:, None]
         col[tongue] = tcol
 
+    if cfg.get("head_desat", 0.0) > 0:
+        # cats4 (c4-4): the head fur and its markings toward grey (luma kept), not the nose, ears or mouth
+        keep = np.maximum.reduce([R.nose(), inner, mi, R.flews(), R.pads()])
+        lum_ = (col @ np.array([0.2126, 0.7152, 0.0722]))[:, None]
+        col = mix(col, np.repeat(lum_, 3, 1), (R.head * (1 - keep) * (pid == 0) * cfg["head_desat"]))
     # ----------------------------------------------------------- baked AO
     a = np.clip(ao, 0, 1)
     if ao_plane is not None and cfg.get("ao_plane", 0.0) > 0:
@@ -898,7 +944,7 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     strength = np.where(body_part, cfg.get("ao_k", 0.72) - 0.27 * soft, 0.45)
     if "mouth_ao" in cfg:   # hero: the gape reads pink and lit (art 03), not a black box: little AO on the slot walls,
         # the teeth, the gums and the tongue (the painted depth still darkens the throat)
-        strength = strength * (1 - cfg["mouth_ao"] * np.where(body_part, mi, np.isin(pid, (2, 3, 4)) * 0.7))
+        strength = strength * (1 - cfg["mouth_ao"] * np.where(body_part, np.maximum(mi, R.flews()), np.isin(pid, (2, 3, 4)) * 0.7))
     if "eye_ao" in cfg:   # hero coats: the eye sockets and the throat under the jaw keep little AO (eye bags, grey dewlap)
         eyes = np.zeros(M)
         for side in ("L", "R"):
@@ -912,7 +958,13 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
 
 
 def iris_texture(res=256):
-    """Greyscale-structured iris (tinted by the material colour): slit pupil, limbal ring, streaks."""
+    """Greyscale-structured iris (tinted by the material colour): slit pupil, limbal ring, streaks.
+
+    cats4 (c4-2): the iris reads at phone size. It fills the whole visible window (to 72 degrees from the front pole,
+    62 before: the window's corners showed the dark limbus, so a narrowed eye read as a short yellow slit), stays
+    bright to its rim with a lighter outer ring against the dark fur (it darkened by up to 62% toward the limbus),
+    keeps only a thin dark limbal line at the very edge, and the vertical slit pupil is fully black and a little
+    wider (about 4 mm across at the centre, tapering to points)."""
     yy, xx = np.mgrid[0:res, 0:res]
     u = (xx + 0.5) / res
     v = (yy + 0.5) / res
@@ -920,23 +972,23 @@ def iris_texture(res=256):
     r = np.sqrt(dx * dx + dy * dy)          # 0.5 == back pole; theta = r * pi * 2
     theta = r * 2 * 180.0                    # degrees from the front pole
     ang = np.arctan2(dy, dx)
-    iris_edge = 62.0
+    iris_edge = 72.0
     col = np.ones((res, res, 3))
-    # radial streaks + inner brighter ring
+    # radial streaks, a soft inner collarette and a lighter outer ring (the rim reads against black fur)
     P = np.stack([np.cos(ang) * 3, np.sin(ang) * 3, theta / 20.0], -1).reshape(-1, 3)
     streak = fbm(P * np.array([6.0, 6.0, 1.0]), 1.0, 3, 5).reshape(res, res)
-    lum = 0.70 + 0.30 * sstep(iris_edge - 6, 6.0, theta) + 0.30 * (streak - 0.5)
-    lum *= 1 - 0.62 * sstep(iris_edge - 22, iris_edge, theta)      # darker toward the limbus
+    lum = 0.80 + 0.16 * (streak - 0.5) - 0.10 * sstep(6.0, 16.0, theta) * sstep(30.0, 20.0, theta)
+    lum = lum + 0.12 * sstep(iris_edge - 30, iris_edge - 12, theta) * sstep(iris_edge - 1, iris_edge - 6, theta)
     col = col * lum[..., None]
-    # limbal ring and outside (barely visible sclera, dark)
-    ring = sstep(iris_edge - 3, iris_edge + 1, theta)
-    col = col * (1 - 0.85 * ring)[..., None]
-    # slit pupil (vertical): ellipse in the projected disc
+    # a thin dark limbal line at the very edge, then the (hidden) sclera
+    ring = sstep(iris_edge - 4, iris_edge, theta)
+    col = col * (1 - 0.80 * ring)[..., None]
+    # slit pupil (vertical): a lens shape in the projected disc, pointed top and bottom
     px = dx / 0.5 * 180 / iris_edge
     py = dy / 0.5 * 180 / iris_edge
-    pupil = (px / 0.10) ** 2 + (py / 0.82) ** 2
-    pm = sstep(1.15, 0.85, pupil)
-    col = col * (1 - 0.97 * pm)[..., None]
+    half = 0.10 * np.sqrt(np.clip(1.0 - (py / 0.80) ** 2, 0.0, 1.0)) + 1e-4
+    pm = sstep(1.18, 0.82, np.abs(px) / half) * (np.abs(py) < 0.80)
+    col = col * (1 - 1.0 * pm)[..., None]
     out = np.clip(col, 0, 1)
     return out
 

@@ -192,15 +192,16 @@ def strip_fin_attrs(body):
 # SDF sampling boxes (glTF metres, lo and hi corners). The hero tail plume reaches z -0.388 and y 0.580 at rest: the
 # classic box cut it off flat there (two 30-37 cm² caps on the back and top of the tail)
 CLASSIC_GRID = ((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34))
-HERO_GRID = ((-0.1, -0.004, -0.405), (0.1, 0.60, 0.34))
+HERO_GRID = ((-0.105, -0.004, -0.425), (0.105, 0.62, 0.345))   # cats4: the bigger plume (was -0.1 .. 0.1, y 0.60, z -0.405)
 
 
 def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     t0 = time.perf_counter()
     anat = anat or geo_variant
     if hero:
+        # cats4 (c4-3): the plush fighter body on Mango and Cash; cat_base keeps the cats3 body (anatomy.PLUSH)
         node, L = anatomy.build_body(J, anat, round_body=opt["round"], round_head=hero_round_head(opt, anat), tail_fluff=opt["tail_fluff"],
-                                     hero=True)
+                                     hero=True, plush=geo_variant in ("mango", "cash"))
     else:
         node, L = anatomy.build_body(J, anat)
     grid = sdf.Grid(*(HERO_GRID if hero else CLASSIC_GRID), opt["voxel"])
@@ -849,7 +850,7 @@ def main():
                 old = {}
     old.update(coats_manifest)
     with open(man_path, "w", encoding="utf-8", newline="\n") as fh:   # LF on every host (.gitattributes)
-        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout, except coat_mango.jpg and coat_cash.jpg: mango.glb and cash.glb have their own hero meshes and UVs (a classic-profile build puts mango.glb back on the cat_base mesh). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28, Cash 0.42: paint.EYE_GLOW). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
+        json.dump({"_doc": "Coat textures share cat_base.glb's UV layout, except coat_mango.jpg and coat_cash.jpg: mango.glb and cash.glb have their own hero meshes and UVs (a classic-profile build puts mango.glb back on the cat_base mesh). iris = eye material colour (multiplies the greyscale iris texture; emissive = iris * 0.28 (Mango 0.34, Cash 0.50): paint.EYE_GLOW). bounce = the fur's warm-bounce emissive factor: mango.glb and cash.glb ship emissive = coat texture x bounce; cat_base.glb ships none because a coat swap that changes only .map would leave the old coat in the emissive (set emissiveMap to the new coat texture and emissive to bounce to match).",
                    "bounce": [round(float(t), 4) for t in FUR_BOUNCE],
                    "coats": old}, fh, indent=2)
     tick("total", t_all)

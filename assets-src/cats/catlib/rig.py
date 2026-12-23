@@ -121,10 +121,10 @@ def jaw_weight(P, L):
     """1 below the mouth slot plane in front of the hinge, 0 above; soft outside the slot."""
     H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
     d = P - H
-    a = d @ n_s                 # height above the slot plane
     b = d @ f_s                 # forward of the hinge
+    from .anatomy import slot_drop_at, slot_w_at
+    a = d @ n_s + slot_drop_at(L, P[:, 0], b)   # height above the slot's mid-surface (cats4: stepped down at the flews)
     x = np.abs(P[:, 0])
-    from .anatomy import slot_w_at
     in_slot_lat = x < slot_w_at(L, b) + 0.0018
     in_slot_fwd = b > L["slot_back"] - 0.0015
     near_slot = in_slot_lat & in_slot_fwd & (np.abs(a) < L["slot_t"] / 2 + 0.0035)
@@ -416,9 +416,10 @@ def shape_keys(body, L, J):
     N = vertex_normals_gl(body)
     H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
     rel = P - H
-    a = rel @ n_s
     b = rel @ f_s
     x = P[:, 0]
+    from .anatomy import slot_drop_at
+    a = rel @ n_s + slot_drop_at(L, x, b)       # cats4: the flews belong to the upper lip
     upper = np.clip(a / 0.0015, 0, 1)            # above the lip line
     lower = np.clip(-a / 0.0015, 0, 1)
     keys = {}

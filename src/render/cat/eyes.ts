@@ -6,8 +6,11 @@
 // in shade; the upper lid covers it when the eye closes.
 import * as THREE from 'three'
 
-/** Catchlight centre offset from the iris centre (UV), inner and outer radius (UV), added emissive (linear). */
-export const CATCHLIGHT = { du: 0.05, dv: 0.03, r0: 0.009, r1: 0.019, strength: 1.3 } as const
+/** Catchlight centre offset from the iris centre (UV), inner and outer radius (UV), added emissive (linear).
+ * cats4 (c4-2): sized to survive at 390x844 (the core 5 degrees of the eyeball across, about 3 px at the combat
+ * lens; it was 3 degrees and vanished) and moved from 11 degrees above the iris centre to 15 below it, inside the
+ * band the acting's face-off lids leave open (Cash at lids 0.40: from 11 to 35 degrees below the centre). */
+export const CATCHLIGHT = { du: 0.04, dv: -0.042, r0: 0.015, r1: 0.028, strength: 1.8 } as const
 
 const CHUNK = '#include <emissivemap_fragment>'
 const f = (x: number): string => x.toFixed(4)

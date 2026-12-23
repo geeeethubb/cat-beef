@@ -65,12 +65,18 @@ def eyeball(L, side, seg=20, rings=12):
                 aux=None)
 
 
-def lid(L, side, edge_deg=4.0, pre_tilt_deg=17.0, seg=24, rings=10):
+def lid(L, side, edge_deg=12.0, pre_tilt_deg=10.0, seg=24, rings=10):
     """Upper-lid shell: spherical cap above a plane through the eye centre.
 
     The cap axis is the eye's up vector, pre-tilted about the eye normal so the lid edge follows
     the window slant (outer side higher). Lid edge elevation = edge_deg at rest.
-    """
+
+    cats4 (c4-2): the rest edge rose from 4 to 12 degrees and the pre-tilt fell from 17 to 10, so every lid pose
+    shows more eye (the acting's face-off lids, 0.32 on Mango and 0.40 on Cash, hid two thirds of it); the closed
+    lid (58 degrees) still covers the larger window (anatomy.landmarks win_a / win_b) but for under 1.5 mm2 at the
+    corner tips, which face sideways (the shipped 4 / 17 lids left 0.3 mm2 at the outer corner). Measured from the
+    front on the window and lid geometry (the acting's tilt included): Cash at lids 0.40 shows 158 mm2 (89 before),
+    Mango at 0.32 185 mm2 (110), wide open 289 (197)."""
     E, n, up, u = _frame_eye(L, side)
     s = 1.0 if side == "L" else -1.0
     r = L["lid_r"]
@@ -218,8 +224,10 @@ def mouth(L, hidden_rest=False):
     tv, ta = [], []
     for i in range(nu + 1):
         fu = i / nu                       # back (0) -> tip (1)
-        b = 0.016 + fu * 0.037
-        half_w = 0.0108 * math.sin(math.pi * (0.18 + 0.82 * fu) ** 0.8) if fu < 1 else 0.0
+        # cats4 (c4-1, hero cats): a broader tongue reaching nearer the incisors fills more of the open gape's floor with
+        # lit pink (art 03); 0.016 + 0.037 fu and 10.8 mm before
+        b = 0.016 - 0.001 * hr + fu * (0.037 + 0.002 * hr)
+        half_w = (0.0108 + 0.0022 * hr) * math.sin(math.pi * (0.18 + 0.82 * fu) ** 0.8) if fu < 1 else 0.0
         for j in range(nv + 1):
             fv = j / nv * 2 - 1           # -1..1 across
             x = fv * max(half_w, 0.0006)
@@ -363,64 +371,90 @@ def top_line(sample, x, z, y_hi=0.40, y_lo=0.16, step=0.0005):
 
 def _fin_rows(variant):
     """(x, z0, z1, count, height scale, outward tilt deg) of each row of fight hackles (art 02): a centre crest
-    from the withers back over the croup, a lower row either side of it."""
+    from the withers back over the croup, a lower row either side of it. cats4 (c4-5): fewer, broader tufts."""
     if variant == "cash":   # art 02: a tall ragged crest from behind the neck over the whole back
-        return [(0.0, 0.168, -0.178, 15, 1.0, 0.0), (0.018, 0.150, -0.150, 11, 0.72, 24.0), (-0.018, 0.137, -0.163, 11, 0.72, -24.0)]
-    return [(0.0, 0.142, -0.150, 12, 1.0, 0.0), (0.017, 0.122, -0.118, 8, 0.70, 22.0), (-0.017, 0.108, -0.132, 8, 0.70, -22.0)]
+        return [(0.0, 0.168, -0.178, 12, 1.0, 0.0), (0.020, 0.150, -0.150, 9, 0.74, 24.0), (-0.020, 0.137, -0.163, 9, 0.74, -24.0)]
+    return [(0.0, 0.142, -0.150, 10, 1.0, 0.0), (0.019, 0.122, -0.118, 7, 0.72, 22.0), (-0.019, 0.108, -0.132, 7, 0.72, -22.0)]
 
 
 def _fin_height(variant, z):
     """Raised height of the crest along the back (m): tallest over the shoulders and mid-back."""
     if variant == "cash":
-        return float(np.interp(z, [-0.18, -0.10, 0.0, 0.08, 0.17], [0.020, 0.032, 0.040, 0.036, 0.022]))
-    return float(np.interp(z, [-0.15, -0.08, 0.0, 0.07, 0.14], [0.012, 0.020, 0.027, 0.025, 0.015]))
+        return float(np.interp(z, [-0.18, -0.10, 0.0, 0.08, 0.17], [0.018, 0.028, 0.034, 0.031, 0.019]))
+    return float(np.interp(z, [-0.15, -0.08, 0.0, 0.07, 0.14], [0.011, 0.018, 0.023, 0.021, 0.013]))
 
 
 def hackle_fins(sample, variant, sink=0.0050, seed=5):
-    """Fight hackles (art 02) as fins of fur that the 'hackles' shape key raises out of the back.
+    """Fight hackles (art 02) as soft tufts of fur that the 'hackles' shape key raises out of the back.
 
-    Each fin is a closed, thin triangular blade: a base edge along the spine sunk `sink` under the skin and a tip.
-    At rest (key 0) the tip lies on the base edge, inside the body, so the back is flat and smooth; at 1 the
-    tip stands up and leans back out of the fur. Returns verts (rest), up (raised), faces, base (the skin point
-    over each fin's base, for the weights) and fin ids, all glTF."""
+    cats4 (c4-5): each tuft is a closed, blunt, combed-back mound (the cats3 fins were thin triangular blades, 6 mm at
+    the base and 1.6 mm at the tip, that read as a saw-tooth of black shards at hackles 1): a five-point base ring
+    along the spine sunk `sink` under the skin (14 mm across on the crest, 11 on the side rows, overlapping its
+    neighbours by about a third), a full ring at 40% of the height, a narrower one at 78% and a short rounded top,
+    each ring combed further back toward the tail, so the raised crest reads as a ragged ridge of fur rather than a
+    row of spikes. At rest (key 0) the rings and the top lie in small rings under the base, inside the body, so the
+    back is flat and smooth; at 1 they stand up and lean back out of the fur. Returns verts (rest), up (raised),
+    faces, base (the skin point over each tuft's base, for the weights) and fin ids, all glTF."""
     rng = np.random.default_rng(seed)
     verts, up, faces, base, ids = [], [], [], [], []
+    m = 5
     k = 0
     for x0, z0, z1, n, hs, tilt in _fin_rows(variant):
         zs = np.linspace(z0, z1, n)
         spacing = abs(z1 - z0) / max(n - 1, 1)
         for i, zc in enumerate(zs):
-            zc = zc + rng.uniform(-0.18, 0.18) * spacing
-            x = x0 + (0.0035 * (1 if i % 2 else -1) if x0 == 0.0 else rng.uniform(-0.002, 0.002))
-            half = 0.5 * spacing * (1.15 if x0 == 0.0 else 1.0)
-            h = _fin_height(variant, zc) * hs * rng.uniform(0.82, 1.12)
-            lean = rng.uniform(0.45, 0.70)          # tip offset back / height (about 25-35 degrees)
+            zc = zc + rng.uniform(-0.15, 0.15) * spacing
+            x = x0 + (0.0030 * (1 if i % 2 else -1) if x0 == 0.0 else rng.uniform(-0.002, 0.002))
+            half = 0.5 * spacing * (1.30 if x0 == 0.0 else 1.20)
+            bw = (0.0070 if x0 == 0.0 else 0.0055) * rng.uniform(0.9, 1.1)
+            h = 0.80 * _fin_height(variant, zc) * hs * rng.uniform(0.85, 1.10)
+            lean = rng.uniform(0.85, 1.15)          # top offset back / height (about 40-50 degrees)
             ta = math.radians(tilt + rng.uniform(-6.0, 6.0))
             out = np.array([math.sin(ta), math.cos(ta), 0.0])
-            ya, yb, ym = top_line(sample, [x, x, x], [zc + half, zc - half, zc])
-            A = np.array([x, ya - sink, zc + half])
-            B = np.array([x, yb - sink, zc - half])
-            S = np.array([x, ym, zc])                # skin over the middle of the base
-            T = S + out * h + np.array([0.0, 0.0, -lean * h])
-            T_rest = 0.5 * (A + B) - np.array([0.0, 0.003, 0.0])
-            lat = normalize(np.cross(B - A, T - A))
-            tb, tt = 0.0060, 0.0016
-            rest = [A + lat * tb / 2, A - lat * tb / 2, B + lat * tb / 2, B - lat * tb / 2, T_rest + lat * tt / 2, T_rest - lat * tt / 2]
-            raised = rest[:4] + [T + lat * tt / 2, T - lat * tt / 2]
+            lat = np.array([math.cos(ta), -math.sin(ta), 0.0])     # across the tuft, perpendicular to out
+            ph = [2 * math.pi * (j + 0.25) / m for j in range(m)]
+            bx = np.array([x + lat[0] * bw * math.cos(p) for p in ph])
+            bz = np.array([zc + half * math.sin(p) for p in ph])
+            by = top_line(sample, bx, bz) - sink * out[1]
+            ring0 = [np.array([bx[j] - sink * out[0], by[j], bz[j]]) for j in range(m)]
+            S = np.array([x, float(top_line(sample, [x], [zc])[0]), zc])   # skin over the middle of the base
+            back = np.array([0.0, 0.0, -1.0])
+
+            def ring(c, fl, fz):
+                return [c + lat * (fl * bw * math.cos(p)) + np.array([0.0, 0.0, fz * half * math.sin(p)]) for p in ph]
+            # raised: a full ring at 40% of the height, a narrower one at 78%, a short rounded top, combed back
+            ring1 = ring(S + out * (0.40 * h) + back * (lean * 0.30 * h), 0.85, 0.70)
+            ring2 = ring(S + out * (0.78 * h) + back * (lean * 0.68 * h), 0.55, 0.42)
+            T = S + out * h + back * (lean * h)
+            # rest: the rings and the top folded into small rings under the base, inside the body
+            R0 = S - out * (sink + 0.0025)
+            ring1_rest = ring(R0, 0.40, 0.40)
+            ring2_rest = ring(R0 - out * 0.0010, 0.25, 0.25)
+            T_rest = S - out * (sink + 0.0045)
+            rest = ring0 + ring1_rest + ring2_rest + [T_rest]
+            raised = ring0 + ring1 + ring2 + [T]
             o = len(verts)
             verts += rest
             up += raised
-            base += [S] * 6
-            ids += [k + 1] * 6
-            # A+ 0, A- 1, B+ 2, B- 3, T+ 4, T- 5; outward winding checked on the raised blade
-            tri = [(0, 2, 4), (1, 5, 3), (1, 0, 4), (1, 4, 5), (2, 3, 5), (2, 5, 4), (0, 1, 3), (0, 3, 2)]
+            base += [S] * (3 * m + 1)
+            ids += [k + 1] * (3 * m + 1)
             Rr = np.array(raised)
-            cen = Rr.mean(0)
-            for a, b, c in tri:
-                nrm = np.cross(Rr[b] - Rr[a], Rr[c] - Rr[a])
-                if np.dot(nrm, (Rr[a] + Rr[b] + Rr[c]) / 3 - cen) < 0:
-                    b, c = c, b
-                faces.append((o + a, o + b, o + c))
+            tip = 3 * m
+            bands = []                                                          # (faces, a point inside the tuft there)
+            bands.append(([(0, j, j + 1) for j in range(1, m - 1)], Rr[:2 * m].mean(0)))   # base cap (under the skin)
+            for r0, r1 in ((0, m), (m, 2 * m)):
+                fb = []
+                for j in range(m):
+                    j1 = (j + 1) % m
+                    fb += [(r0 + j, r0 + j1, r1 + j1), (r0 + j, r1 + j1, r1 + j)]
+                bands.append((fb, Rr[r0:r1 + m].mean(0)))
+            bands.append(([(2 * m + j, 2 * m + (j + 1) % m, tip) for j in range(m)], (Rr[2 * m:3 * m].mean(0) * 2 + Rr[m:2 * m].mean(0)) / 3))
+            for fb, cen in bands:
+                for a_, b_, c_ in fb:
+                    nrm = np.cross(Rr[b_] - Rr[a_], Rr[c_] - Rr[a_])
+                    if np.dot(nrm, (Rr[a_] + Rr[b_] + Rr[c_]) / 3 - cen) < 0:
+                        b_, c_ = c_, b_
+                    faces.append((o + a_, o + b_, o + c_))
             k += 1
     return {"verts": np.array(verts), "up": np.array(up), "faces": faces, "base": np.array(base), "ids": np.array(ids, np.float64),
             "count": k}
