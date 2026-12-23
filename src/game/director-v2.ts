@@ -24,7 +24,7 @@ import type { Cast } from '../render/cat/cast.ts'
 import type { CatActor } from '../render/cat/actor.ts'
 import type { ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
-import { actingV2 as AV, acting, beginnerRules as BR, feel } from '../tuning.ts'
+import { actingV2 as AV, acting, beginner as BG, beginnerRules as BR, feel } from '../tuning.ts'
 
 /** What the V2 presentation uses of the Director (closures over its private members, see Director.v2Port). */
 export interface V2Port {
@@ -150,11 +150,17 @@ export class V2Director {
         this.offBalance(e.t, e.untilT, 1.3)
         d.cue('dizzy', e.t)
         return true
-      case 'pulse':
-        // the double swat's shoulder pumps: one soft "hup" each, so the two count out loud
+      case 'pulse': {
+        // the double swat's shoulder pumps: one soft "hup" each, so the two count out loud; the paw cocks back over
+        // the shoulder on the first and stays cocked (the warning's language: never the shield's forward paw)
         d.act(cash, 'pulse', e.t, { n: e.n })
         d.cue('pulseThump', e.t, { n: e.n })
+        this.lowerShield(e.t)
+        const ck = cash.instance('pulseCock')
+        if (ck && e.n === 2) (ck.data.pumps as number[]).push(Math.max(0, cash.localTime(ck, d.show(e.t))))
+        else if (!ck) d.act(cash, 'pulseCock', e.t, { pumps: [0] })
         return true
+      }
       case 'doubleSlap':
         this.doubleSlap(e.t, e.hitGapMs, e.nerve.cash, Boolean(e.lesson))
         return true
@@ -207,6 +213,12 @@ export class V2Director {
         this.strikeT = Number.NaN
         this.tellT = Number.NaN
         if (this.away) this.home(e.t, 260)
+        if (e.type === 'chewStart' && e.attack === 'double') {
+          // a slap's shield goes down shieldLeadMs before the first pulse (beginner.ts: chewEnd - pulseLeadMs[0])
+          const p1 = Math.max(e.t, e.t + e.durationMs - BG.pulseLeadMs[0])
+          const at = Math.max(e.t, p1 - AV.pulse.shieldLeadMs - AV.shield.lowerMs)
+          d.at(at, () => this.lowerShield(at))
+        }
         break
       case 'roundEnd': {
         this.warn = null
@@ -350,6 +362,13 @@ export class V2Director {
       d.act(cash, 'shieldV2', at, { chewing })
       d.cue('guardUp', at)
     })
+  }
+
+  /** A raised shield (after a slap, still chewing behind it) goes down from t (a double's pulses take the paw). */
+  private lowerShield(t: number): void {
+    const { cash } = this.d.cast
+    const sh = cash.instance('shieldV2')
+    if (sh && sh.data.until === undefined && sh.data.chewing) sh.data.until = Math.max(0, cash.localTime(sh, this.d.show(t)))
   }
 
   /** A BAP into the shield: paw meets paw, a hollow clack, Mango bounces back and staggers (off balance to untilT). */

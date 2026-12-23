@@ -318,8 +318,13 @@ export const actingV2 = {
    * behind it. A clack knocks it back blockM and it springs back.
    */
   shield: { raiseMs: 110, lowerMs: 170, afterSlapMs: 190, reachFwd: 0.19, reachUp: 0.07, outM: 0.02, wristDeg: 45, headBackM: 0.022, blockM: 0.022 },
-  /** A double swat's shoulder pulse: one pump over ms, the near shoulder up liftM, the chest heaving heaveM. */
-  pulse: { ms: 260, liftM: 0.034, heaveM: 0.022 },
+  /**
+   * A double swat's shoulder pulse: one pump over ms, the near shoulder up liftM, the chest heaving heaveM. From the
+   * first pump the near paw is cocked up and back (actions.ts pulseCock) over cockMs to cockK of the warning's pull
+   * (secondK more after the second pump), each pump jerking it pumpUpM / pumpBackM further; any shield is lowered
+   * shieldLeadMs before the first pump, so the forward paw means the shield only.
+   */
+  pulse: { ms: 260, liftM: 0.034, heaveM: 0.022, cockMs: 140, cockK: 0.5, secondK: 0.2, pumpUpM: 0.02, pumpBackM: 0.012, shieldLeadMs: 100 },
   /**
    * Mango's V2 paw (BAP fires on press: the paw moves on the input's frame). anticipationMs of shoulder draw, contact
    * at contactMs, holdMs on the cheek (the pose pause is the light preset), retract by retractMs, settled by resumeMs.

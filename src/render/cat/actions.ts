@@ -505,6 +505,45 @@ const defs = {
       p.rot('tail_5', 0, 0, 20 * k).rot('tail_6', 0, 0, 26 * k)
     },
   },
+  pulseCock: {
+    dur: 60000,
+    group: 'arm',
+    exclusive: true,
+    blendMs: 110,
+    fn(p, t, a, d) {
+      // The double swat's announcement in the warning's own language (R1/R2 review: the pulses read as the shield):
+      // from the first shoulder pump the near paw is cocked up and BACK over the shoulder, half the warning's pull,
+      // the white boot behind his head and never in front of his face (that is the shield's place), and it stays
+      // cocked between the pumps; each pump (d.pumps: local ms of each, the pulse clip times the shoulders) jerks it
+      // further up and back and the head bobs into it. The warning (an arm clip) takes over from wherever it is.
+      if (t < 0) return
+      const s: Side = 'L'
+      const P = actingV2.pulse
+      const W = actingV2.warn
+      const draw = ramp(t, 0, P.cockMs, 'out')
+      if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const p0 = d.p0 as THREE.Vector3
+      let pump = 0
+      const pumps = (d.pumps as number[] | undefined) ?? [0]
+      pumps.forEach((at, i) => {
+        pump += curve(t - at, [[0, 0], [P.ms * 0.3, 1, 'snap'], [P.ms * 0.55, 0.85, 'out'], [P.ms, 0, 'inOut']]) * (i === 1 ? 1.25 : 1)
+      })
+      // half the warning's pull from the first pump, a little more after the second (the warning then takes it all the way)
+      const k = P.cockK * (1 + P.secondK * (pumps.length - 1))
+      const cock = localPoint(a, `scapula_${s}`, W.pawOut, W.pawUp * k + P.pumpUpM * pump, -(W.pawBack + W.loadBackM) * k - P.pumpBackM * pump)
+      const pos = p0.clone().lerp(cock, draw)
+      // up and over on the way back (never through his own face)
+      pos.y += 0.02 * Math.sin(Math.PI * draw)
+      p.target[s] = { pos, w: 1 }
+      p.plant.pawL = 1 - draw
+      // the warning's arm (elbow forward and up, the forearm folded back so the paw curls over), part way
+      arm(p, s, -100 * draw * k, 104 * draw * k, 46 * draw * k, 1, 16 * draw * k)
+      // the shoulder hunches behind it, the chest coils a little away from Mango, the head bobs on each pump
+      p.off(`scapula_${s}`, 0.003 * draw, 0.012 * draw + 0.01 * pump, -0.006 * draw)
+      p.off('chest', 0, -0.01 * draw, -0.01 * draw).rot('chest', -2 * draw, 5 * draw, 4 * draw)
+      p.rot('head', 7 * pump, 0, -2 * pump).morph('brow_angry', 0.25 * draw)
+    },
+  },
   boop: {
     dur: 900,
     group: 'react',
