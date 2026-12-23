@@ -178,9 +178,10 @@ test.describe('V3 pads (paused page clock)', () => {
 })
 
 test.describe('V3 cues (paused page clock)', () => {
-  test('one message at a time through a lost round (plan v2loss): a callout hides the hint line and its picture; each warning drops a stale hint', async ({ page, clock, touch }) => {
+  // v2loss: three lost points, their hints and callouts; v2guard: the shield's hint is still up when the warning comes
+  for (const [plan, drops] of [['v2loss', false], ['v2guard', true]] as const) test(`one message at a time (plan ${plan}): a callout never shows over the hint line or its picture; a warning drops a hint still up${drops ? ' (at least once here)' : ''}`, async ({ page, clock, touch }) => {
     test.setTimeout(120_000)
-    const rs = await fight(page, clock, touch, DONE, '&plan=v2loss')
+    const rs = await fight(page, clock, touch, DONE, `&plan=${plan}`)
     let tells = 0
     let both = 0
     let hinted = 0
@@ -188,7 +189,8 @@ test.describe('V3 cues (paused page clock)', () => {
     let dropped = 0
     let wasHint = false
     const bad: string[] = []
-    for (let n = 0; n < 2000; n++) {
+    // to the round's end, at most 24 s of play
+    for (let n = 0; n < 1500; n++) {
       const s = await page.evaluate((since) => {
         const v = document.querySelector('.cbh-v2') as HTMLElement
         const seen = (sel: string): boolean => {
@@ -224,12 +226,14 @@ test.describe('V3 cues (paused page clock)', () => {
       if (s.over) break
       await clock.by(16)
     }
-    test.info().annotations.push({ type: 'v3 one message', description: `${tells} warnings, ${called} callout steps, ${hinted} hint steps, ${dropped} hints dropped by a warning` })
+    test.info().annotations.push({ type: `v3 one message ${plan}`, description: `${tells} warnings, ${called} callout steps, ${hinted} hint steps, ${dropped} hints dropped by a warning` })
     expect(bad, bad.join('\n')).toEqual([])
     expect(both).toBe(0)
     expect(called > 0 && hinted > 0, 'both kinds of message showed in the round').toBe(true)
+    if (drops) expect(dropped, 'a hint still up when a warning came, and the warning dropped it').toBeGreaterThan(0)
   })
 
+  // waitEvent finds an event on the frame after it (the 16 ms frame grid under 8 ms steps): never step back to it
   test('a learner sees the cue words: Duck! as the paw pulls back, Bap! a beat into the reply; neither once two perfect ducks are made', async ({ page, clock, touch }) => {
     test.setTimeout(120_000)
     const rs = await fight(page, clock, touch, { ...DONE, 'catbeef.duckPromptLeft': '2' })
@@ -241,7 +245,7 @@ test.describe('V3 cues (paused page clock)', () => {
     for (let k = 0; k < 6 && left > 0; k++) {
       const tell = await waitEvent(page, clock, 'tellStart', { since, step: 8, maxMs: 9000 })
       since = tell.t + 1
-      await clock.to(tell.t + 16)
+      await clock.to(Math.max(await clock.now(), tell.t + 16))
       const cue = await callText(page)
       seen.push(`tell ${k + 1}${tell.swipe === 2 ? ' (swipe 2)' : ''}: ${cue}`)
       // the double's second swipe has its own "One more!" (it already says duck)
@@ -269,7 +273,7 @@ test.describe('V3 cues (paused page clock)', () => {
     }
     expect(left, 'two perfect ducks made').toBe(0)
     const tell = await waitEvent(page, clock, 'tellStart', { since, step: 8, maxMs: 9000, where: (e) => e.swipe !== 2 })
-    await clock.to(tell.t + 16)
+    await clock.to(Math.max(await clock.now(), tell.t + 16))
     const after = await callText(page)
     seen.push(`after: ${after}`)
     test.info().annotations.push({ type: 'v3 cue words', description: seen.join('; ') })
