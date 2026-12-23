@@ -35,6 +35,8 @@ export interface V2Part {
   readonly crown: HTMLElement
   /** The top bar's portraits (V3, 02-Duck; createHud places them in the bar, shown in the beginner duel only). */
   readonly faces: readonly HTMLElement[]
+  /** In-fight pause; createHud places it on the HUD root so Classic can show it too. */
+  readonly pauseBtn: HTMLElement
   update(v: HudView, t: number): void
   /** A round event; `attract`: the title reel's (no callouts over the title, C3-01). */
   event(e: GameEvent, attract?: boolean): void
@@ -449,7 +451,7 @@ export function createV2(ctx: V2Ctx): V2Part {
 
   const vignette = div('cbh-v2vig')
   const layer = div('cbh-v2')
-  layer.append(vignette, box, pauseBtn, res, exit, ban)
+  layer.append(vignette, box, res, exit, ban)
 
   // ------------------------------------------------------------------ state
   const ds = layer.dataset
@@ -819,7 +821,7 @@ export function createV2(ctx: V2Ctx): V2Part {
     }
     set('pads', on && x!.pads ? '1' : '0')
     set('keys', on && x!.keys ? '1' : '0')
-    set('pause', on && v.screen === 'fight' && !v.replay && !x!.clockOut ? '1' : '0')
+    set('pause', '0')
     set('crown', on && x!.crown ? '1' : '0')
     const lit = on && x!.pads ? (x!.lit ?? (x!.reply ? 'bap' : '')) : ''
     set('lit', lit)
@@ -924,6 +926,7 @@ export function createV2(ctx: V2Ctx): V2Part {
     layers: [layer, help],
     crown,
     faces,
+    pauseBtn,
     update,
     event,
     pad,
