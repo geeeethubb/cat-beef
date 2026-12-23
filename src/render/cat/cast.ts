@@ -10,7 +10,7 @@ import { CatActor, type Style } from './actor.ts'
 import { depthMaterial, mergeSkinnedParts, shareSkeletons, splitSharedMaterials } from './batching.ts'
 import { CastCulling, blobShadow } from './culling.ts'
 import { applyFacetShadingTo } from './facets.ts'
-import { applyCatchlightTo } from './eyes.ts'
+import { applyCatchlightTo, applyLidShadingTo, prepareLidEdges } from './eyes.ts'
 import type { LoadReporter } from '../loading.ts'
 import { acting } from '../../tuning.ts'
 
@@ -275,6 +275,8 @@ function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
   applyFacetShadingTo(root)
   // a painted catchlight on every iris (src/render/cat/eyes.ts)
   applyCatchlightTo(root)
+  // shut lids read as lids: a lash line on the free edge and lit fur above it (src/render/cat/eyes.ts)
+  applyLidShadingTo(root)
 }
 
 function applyCoat(root: THREE.Object3D, tex: THREE.Texture): void {
@@ -320,6 +322,8 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
   if (mangoG) reportModel('mango.glb', mangoG)
   if (cashG) reportModel('cash.glb', cashG)
   if (baseG) reportModel('cat_base.glb', baseG)
+  // each lid vertex's distance from the lid's free edge (eyes.ts), before the merge joins the lids with the mouth
+  for (const g of [mangoG, cashG, baseG]) if (g) prepareLidEdges(g)
   // fewer draw calls per cat; the base model before it is cloned, so every clone inherits the merge
   if (mangoG) mergeSkinnedParts(mangoG, false)
   if (cashG) mergeSkinnedParts(cashG, false)

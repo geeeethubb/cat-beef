@@ -16,7 +16,7 @@ import { createWarmEnv } from '../src/render/envmap.ts'
 import { CatRig, BONES, MORPHS, type Joint } from '../src/render/cat/rig.ts'
 import { WHISKER_GLOW, limitLimbWeights, rebindNeutralWeights } from '../src/render/cat/cast.ts'
 import { applyFacetShadingTo, facetAmount, softenBodyNormals } from '../src/render/cat/facets.ts'
-import { applyCatchlightTo } from '../src/render/cat/eyes.ts'
+import { applyCatchlightTo, applyLidShadingTo, prepareLidEdges } from '../src/render/cat/eyes.ts'
 import layout from '../src/render/layout.json'
 
 type V3 = [number, number, number]
@@ -200,8 +200,12 @@ function prep(root: THREE.Object3D, kind: Kind): void {
       const m = o as THREE.SkinnedMesh
       if (m.isSkinnedMesh && m.name.startsWith('body') && facetAmount(m.geometry) !== null) softenBodyNormals(m)
     })
-  // the runtime's eye catchlight (cast.ts prepModel)
+  // the runtime's eye catchlight and lid shading (cast.ts prepModel); &lids=0 shows the lids unpatched
   if (!FORM_MAT) applyCatchlightTo(root)
+  if (!FORM_MAT && !DEBUG_MAT && q.get('lids') !== '0') {
+    prepareLidEdges(root)
+    applyLidShadingTo(root)
+  }
 }
 
 async function makeCat(kind: Kind, coat?: string): Promise<Cat | null> {

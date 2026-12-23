@@ -58,6 +58,168 @@ export function applyCatchlight(material: THREE.Material): boolean {
   return true
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Closed and squeezed lids (cycle 3, F2-1: "Cash's squeezed eyes read as dark empty sockets" in the free bap's
+// close-up; the blink and the sleeper's shut eyes too). The lid shells are smooth caps a hair over the eyeball, deep
+// in the eye window: shut, they faced down and forward, away from the key, so a black lid read as a hole and Mango's
+// as an outlined almond. Each lid vertex now carries its distance from the lid's free edge (cbLidEdge, metres, bind
+// pose; set at load by prepareLidEdges, before the parts merge), and one shared program paints, in the lid only:
+//   - a crisp dark lash line along the free edge (the closed eye's one line);
+//   - the fur above it lifted to the value of the lit brow (dark coats more, light coats less);
+//   - a soft band of light across the lid's bulge, so a shut lid reads as a lid, not a recess.
+// Other parts merged with the lids (the hero mouth) carry the sentinel LID_NONE and are untouched.
+
+/** cbLidEdge of a vertex that is not on a lid (the mouth merged with the hero lids). */
+export const LID_NONE = 1
+
+/** Lid shading. lash: metres from the free edge (full lash colour inside lash[0], none past lash[1]); lashColor
+ * linear RGB; lift: albedo multiplier for a lid whose fur luma is at or under liftLuma[0] .. at or over liftLuma[1];
+ * bulge: the band of light (in from b0 to b1, out by b2, metres from the edge) and its strength. */
+export const LID = {
+  lash: [0.0006, 0.0014],
+  lashColor: [0.008, 0.006, 0.005],
+  lift: [2.6, 1.15],
+  liftLuma: [0.012, 0.2],
+  bulge: [0.0016, 0.0036, 0.009, 0.55],
+} as const
+
+const MAP_CHUNK = '#include <map_fragment>'
+const EMISSIVE_CHUNK = '#include <emissivemap_fragment>'
+const LID_FRAG = `${MAP_CHUNK}
+	float cbLidOn = 1.0 - step( 0.5, vCbLidEdge );
+	float cbLash = cbLidOn * ( 1.0 - smoothstep( ${f(LID.lash[0] * 1000)}, ${f(LID.lash[1] * 1000)}, vCbLidEdge * 1000.0 ) );
+	{
+		float cbLuma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+		float cbLift = mix( ${f(LID.lift[0])}, ${f(LID.lift[1])}, smoothstep( ${f(LID.liftLuma[0])}, ${f(LID.liftLuma[1])}, cbLuma ) );
+		float cbMm = vCbLidEdge * 1000.0;
+		float cbBulge = smoothstep( ${f(LID.bulge[0] * 1000)}, ${f(LID.bulge[1] * 1000)}, cbMm ) * ( 1.0 - smoothstep( ${f(LID.bulge[1] * 1000)}, ${f(LID.bulge[2] * 1000)}, cbMm ) );
+		diffuseColor.rgb *= mix( 1.0, cbLift * ( 1.0 + ${f(LID.bulge[3])} * cbBulge ), cbLidOn );
+		diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${LID.lashColor.map(f).join(', ')} ), cbLash );
+	}`
+const LID_EMISSIVE = `${EMISSIVE_CHUNK}
+	totalEmissiveRadiance *= 1.0 - cbLash;`
+
+/** The lid fragment GLSL (exported for tests). */
+export const LID_GLSL = { map: LID_FRAG, emissive: LID_EMISSIVE }
+
+/**
+ * Each vertex's distance (metres, in the geometry's own space) from the mesh's open boundary: the lid's free edge.
+ * Positions are welded first (an exporter may split a vertex along UV seams). A closed mesh gets LID_NONE everywhere.
+ */
+export function lidEdgeDistance(g: THREE.BufferGeometry): Float32Array {
+  const pos = g.attributes.position as THREE.BufferAttribute
+  const n = pos.count
+  const out = new Float32Array(n).fill(LID_NONE)
+  const index = g.index
+  if (!index) return out
+  const key = new Map<string, number>()
+  const weld = new Int32Array(n)
+  for (let v = 0; v < n; v++) {
+    const k = `${Math.round(pos.getX(v) * 1e5)},${Math.round(pos.getY(v) * 1e5)},${Math.round(pos.getZ(v) * 1e5)}`
+    let id = key.get(k)
+    if (id === undefined) key.set(k, (id = key.size))
+    weld[v] = id
+  }
+  const edges = new Map<string, { a: number; b: number; n: number }>()
+  for (let t = 0; t + 2 < index.count; t += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = index.getX(t + e)
+      const b = index.getX(t + ((e + 1) % 3))
+      const wa = weld[a]!
+      const wb = weld[b]!
+      const k = wa < wb ? `${wa}:${wb}` : `${wb}:${wa}`
+      const rec = edges.get(k)
+      if (rec) rec.n++
+      else edges.set(k, { a, b, n: 1 })
+    }
+  }
+  const segs: Array<[THREE.Vector3, THREE.Vector3]> = []
+  for (const { a, b, n: c } of edges.values()) if (c === 1) segs.push([new THREE.Vector3().fromBufferAttribute(pos, a), new THREE.Vector3().fromBufferAttribute(pos, b)])
+  if (!segs.length) return out
+  const p = new THREE.Vector3()
+  const line = new THREE.Line3()
+  const q = new THREE.Vector3()
+  for (let v = 0; v < n; v++) {
+    p.fromBufferAttribute(pos, v)
+    let best = Infinity
+    for (const [a, b] of segs) {
+      line.set(a, b).closestPointToPoint(p, true, q)
+      best = Math.min(best, q.distanceTo(p))
+    }
+    out[v] = best
+  }
+  return out
+}
+
+/**
+ * Give every lid mesh under `root` its cbLidEdge attribute, and the parts the hero models merge with the lids (the
+ * mouth: same material) the sentinel, so the merge (batching.mergeSkinnedParts) still finds the same attributes on
+ * both. Run it on a loaded GLB before mergeSkinnedParts and before cloning. Returns the number of lid meshes.
+ */
+export function prepareLidEdges(root: THREE.Object3D): number {
+  let lids = 0
+  root.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || m.name.startsWith('body') || m.name.startsWith('eye') || m.name === 'whiskers') return
+    const g = m.geometry
+    if (g.attributes.cbLidEdge) {
+      if (m.name.startsWith('lid')) lids++
+      return
+    }
+    const d = m.name.startsWith('lid') ? lidEdgeDistance(g) : new Float32Array(g.attributes.position!.count).fill(LID_NONE)
+    g.setAttribute('cbLidEdge', new THREE.BufferAttribute(d, 1))
+    if (m.name.startsWith('lid')) lids++
+  })
+  return lids
+}
+
+const lidPatched = new WeakSet<THREE.Material>()
+
+/** Patch one lid material (onBeforeCompile; one shared program). False for a non-standard material. */
+export function applyLidShading(material: THREE.Material): boolean {
+  const mat = material as THREE.MeshStandardMaterial
+  if (!mat.isMeshStandardMaterial) return false
+  if (lidPatched.has(material)) return true
+  lidPatched.add(material)
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float cbLidEdge;\nvarying float vCbLidEdge;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvCbLidEdge = cbLidEdge;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vCbLidEdge;')
+      .replace(MAP_CHUNK, LID_FRAG)
+      .replace(EMISSIVE_CHUNK, LID_EMISSIVE)
+  }
+  mat.customProgramCacheKey = () => 'cbLid'
+  mat.needsUpdate = true
+  return true
+}
+
+/**
+ * Patch the material of every mesh under `root` whose geometry carries cbLidEdge and whose name contains a lid (the
+ * hero models' merged lids and mouth, cat_base's merged lids, the lab's separate lids). A lid material that a part
+ * without the attribute also draws with is cloned for the lids first. Returns how many meshes were patched.
+ */
+export function applyLidShadingTo(root: THREE.Object3D): number {
+  const users = new Map<THREE.Material, THREE.Mesh[]>()
+  root.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || Array.isArray(m.material)) return
+    const list = users.get(m.material)
+    if (list) list.push(m)
+    else users.set(m.material, [m])
+  })
+  let n = 0
+  root.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || Array.isArray(m.material) || !m.name.includes('lid') || !m.geometry.attributes.cbLidEdge) return
+    const shared = (users.get(m.material) ?? []).some((u) => !u.geometry.attributes.cbLidEdge)
+    if (shared) m.material = m.material.clone()
+    if (applyLidShading(m.material)) n++
+  })
+  return n
+}
+
 /** Patch the eye material of every eye mesh under `root` (meshes named eye*). Returns how many changed. */
 export function applyCatchlightTo(root: THREE.Object3D): number {
   let n = 0
