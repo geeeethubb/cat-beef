@@ -386,9 +386,10 @@ export const actingV2 = {
    * contact swingMs after it leaves. Cash's head snap is the big hit reaction; without a KO the lens cuts in on his
    * face punchInMs after the contact (once the head snap has peaked: his face is in the shot) and back to the duel
    * punchHoldMs later (never in reduced motion or the replay). stepInM: he steps in toward Cash as he rears (m), so
-   * the rear-up's lean back keeps his head inside the tighter duel lens through the windup.
+   * the rear-up's lean back keeps his head inside the tighter duel lens through the windup. hitStopMs: both cats hold
+   * on the contact (presentation only), and a KO's launch waits it out (the heavy preset's 55 ms elsewhere).
    */
-  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.09 },
+  big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.15, hitStopMs: 80 },
   /**
    * Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. The first laugh: the
    * lens cuts in on his face punchInMs after the contact for punchHoldMs (shorter if the lesson's warning would come

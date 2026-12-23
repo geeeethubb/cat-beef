@@ -80,6 +80,8 @@ export class V2Director {
   private dodged = false
   /** The lens is off the duel framing (the big slap's punch-in): it comes back before the next chew. */
   private away = false
+  /** Sim ms of the last big slap's contact (its KO launch waits out the big slap's own hit-stop). */
+  bigAt = Number.NaN
 
   constructor(port: V2Port) {
     this.d = port
@@ -213,6 +215,7 @@ export class V2Director {
         this.strikeT = Number.NaN
         this.dodged = false
         this.away = false
+        this.bigAt = Number.NaN
         break
       case 'chewStart':
       case 'chewResume':
@@ -505,18 +508,21 @@ export class V2Director {
     d.act(mango, 'finisherWindup', t)
     d.chainKick(0.7)
     const h = d.cue('finisherWindup', t)
-    d.act(cash, 'dread', t + 40)
+    // he sees it coming (cycle 2, R1-08 / C2R1-10: no reaction during the rear-up): the dread from the press, held
+    // through the windup and the swing, so his wide eyes and pinned ears are on screen until the paw lands
+    d.act(cash, 'dread', t)
+    this.bigAt = c
     d.at(go, () => {
       d.stopCue(h, go)
       d.act(mango, 'finisherSwing', go)
-      const dr = cash.instance('dread')
-      if (dr && dr.data.release === undefined) dr.data.release = cash.localTime(dr, d.show(go))
     })
     d.at(c, () => {
+      const dr = cash.instance('dread')
+      if (dr && dr.data.release === undefined) dr.data.release = cash.localTime(dr, d.show(c))
       this.unstick(c, 150)
-      const heavy = feel.presets.heavy
-      mango.freeze(d.show(c), heavy.hitPauseMs)
-      cash.freeze(d.show(c), heavy.hitPauseMs)
+      // the hit-stop (presentation only): both hold on the contact for hitStopMs before the reaction or the KO launch
+      mango.freeze(d.show(c), G.hitStopMs)
+      cash.freeze(d.show(c), G.hitStopMs)
       this.nerve.cash = Math.min(this.nerve.cash, cashNerve)
       d.cue('finisherSlap', c)
       d.cue('collarTick', c + 100)

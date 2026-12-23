@@ -963,7 +963,8 @@ export class Director {
         })
       }
       this.koPending = true
-      const launchT = hitT + feel.presets.heavy.hitPauseMs
+      // a V2 big slap holds its own, longer hit-stop on the contact before Cash flies
+      const launchT = hitT + (this.v2 && this.v2a.bigAt === hitT ? actingV2.big.hitStopMs : feel.presets.heavy.hitPauseMs)
       this.slowFrom = launchT
       this.at(launchT, () => this.launchCash(launchT, sleeper))
     } else if (outcome === 'loss') {
