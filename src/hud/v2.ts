@@ -13,7 +13,7 @@ import type { GameEvent, HintId, LessonStep } from '../sim/types.ts'
 import type { HudHandlers, HudPad, HudView } from './types.ts'
 import { button, div, svg, txt } from './dom.ts'
 import { pawSvg } from './art.ts'
-import { BAP_MARK_SVG, CROWN_SVG, DUCK_MARK_SVG, LAUREL_SVG, THUMB_SVG, V2_ICONS, bapSvg, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
+import { BAP_MARK_SVG, CROWN_SVG, DUCK_MARK_SVG, LAUREL_SVG, THUMB_SVG, V2_ICONS, bapSvg, cashFaceSvg, mangoFaceSvg, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
 
 /** What the HUD needs from createHud. */
 export interface V2Ctx {
@@ -33,6 +33,8 @@ export interface V2Part {
   readonly layers: HTMLElement[]
   /** The crown on Mango's nerve plate (createHud places it in the top bar). */
   readonly crown: HTMLElement
+  /** The top bar's portraits (V3, 02-Duck; createHud places them in the bar, shown in the beginner duel only). */
+  readonly faces: readonly HTMLElement[]
   update(v: HudView, t: number): void
   /** A round event; `attract`: the title reel's (no callouts over the title, C3-01). */
   event(e: GameEvent, attract?: boolean): void
@@ -297,6 +299,14 @@ export function createV2(ctx: V2Ctx): V2Part {
   const pauseDisc = div('cbh-v2pause__disc')
   pauseDisc.append(svg('0 0 24 24', 'cbh-v2pause__icon', V2_ICONS.pause))
   pauseBtn.append(pauseDisc)
+
+  // ------------------------------------------------------------------ top bar portraits (V3, 02-Duck)
+  const faces = (['mango', 'cash'] as const).map((who) => {
+    const f = div(`cbh-v3face cbh-v3face--${who}`)
+    f.append(svg('0 0 100 100', 'cbh-v3face__svg', who === 'mango' ? mangoFaceSvg(`${id}fm`) : cashFaceSvg(`${id}fc`)))
+    f.setAttribute('aria-hidden', 'true')
+    return f
+  })
 
   // ------------------------------------------------------------------ crown (top bar, by Mango's name)
   const crown = div('cbh-crown')
@@ -913,6 +923,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   return {
     layers: [layer, help],
     crown,
+    faces,
     update,
     event,
     pad,

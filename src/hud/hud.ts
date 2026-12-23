@@ -718,6 +718,8 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     rm: () => rm,
   })
   bars.mango.group.append(v2.crown)
+  // V3: the fighters' portraits at the bar's two ends (v2.css shows them in the beginner duel only)
+  barWrap.append(...v2.faces)
   const [v2Layer, v2Help] = v2.layers as [HTMLElement, HTMLElement]
   ds.controls = 'classic'
 

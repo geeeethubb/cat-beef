@@ -96,6 +96,52 @@ export const LAUREL_SVG =
   '<path d="M28 84 C36 86 40 94 34 100 C28 98 26 92 28 84 Z"/><path d="M24 96 C16 96 12 104 16 110 C24 110 26 102 24 96 Z"/>' +
   '</g>'
 
+/**
+ * The top bar's portraits (V3, after 02-Duck): each fighter's face, front on, glaring. Mango: a broad orange tabby
+ * head with round cheeks, forehead stripes, amber eyes under heavy lids and his gold chain at the bottom edge. Cash: a
+ * black head with a white blaze and muzzle, yellow eyes, and the notch in his left ear (the viewer's right).
+ * viewBox 0 0 100 100.
+ */
+export function mangoFaceSvg(id: string): string {
+  return `<defs><linearGradient id="${id}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb04a"/><stop offset="0.6" stop-color="#f07a18"/><stop offset="1" stop-color="#c2560a"/></linearGradient></defs>
+<rect width="100" height="100" fill="#3a2410"/>
+<g stroke="#2a1405" stroke-width="2.6" stroke-linejoin="round">
+<path fill="url(#${id}f)" d="M12 44 L18 8 L42 26 Z"/><path fill="url(#${id}f)" d="M88 44 L82 8 L58 26 Z"/>
+<path fill="#e8899a" stroke-width="1.4" d="M19 34 L21 16 L34 27 Z"/><path fill="#e8899a" stroke-width="1.4" d="M81 34 L79 16 L66 27 Z"/>
+<path fill="url(#${id}f)" d="M16 32 C30 20 70 20 84 32 C97 46 97 72 84 86 C70 98 30 98 16 86 C3 72 3 46 16 32 Z"/>
+</g>
+<g stroke="#8c3c06" stroke-width="4.2" stroke-linecap="round" fill="none">
+<path d="M43 25 L46 38"/><path d="M50 23 L50 38"/><path d="M57 25 L54 38"/>
+<path d="M8 60 L22 62"/><path d="M9 70 L22 69"/><path d="M92 60 L78 62"/><path d="M91 70 L78 69"/>
+</g>
+<ellipse cx="50" cy="73" rx="17" ry="11" fill="#ffdcae"/>
+<path fill="#ffcf3a" stroke="#2a1405" stroke-width="2" d="M26 52 C30 46 40 46 44 53 C40 57 31 57 26 52 Z"/>
+<path fill="#ffcf3a" stroke="#2a1405" stroke-width="2" d="M74 52 C70 46 60 46 56 53 C60 57 69 57 74 52 Z"/>
+<path fill="#1a0c02" d="M34 48 L36 48 L37 56 L33 56 Z"/><path fill="#1a0c02" d="M66 48 L64 48 L63 56 L67 56 Z"/>
+<path stroke="#2a1405" stroke-width="4.6" stroke-linecap="round" d="M24 46 L45 51"/><path stroke="#2a1405" stroke-width="4.6" stroke-linecap="round" d="M76 46 L55 51"/>
+<path fill="#e8697a" stroke="#2a1405" stroke-width="1.4" d="M45 64 L55 64 L50 70 Z"/>
+<path fill="none" stroke="#2a1405" stroke-width="2" stroke-linecap="round" d="M50 70 L50 74 M43 77 C46 79 50 76 50 74 C50 76 54 79 57 77"/>
+<path fill="none" stroke="#5a3a00" stroke-width="8" d="M6 99 C26 90 74 90 94 99"/>
+<path fill="none" stroke="#ffc21a" stroke-width="5.4" stroke-dasharray="7 2.5" d="M6 99 C26 90 74 90 94 99"/>`
+}
+export function cashFaceSvg(id: string): string {
+  return `<defs><linearGradient id="${id}f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3a42"/><stop offset="1" stop-color="#121216"/></linearGradient></defs>
+<rect width="100" height="100" fill="#0c2a30"/>
+<g stroke="#c8f6ff" stroke-width="2.2" stroke-linejoin="round">
+<path fill="url(#${id}f)" d="M12 44 L16 6 L42 26 Z"/>
+<path fill="url(#${id}f)" d="M88 44 L86 22 L80 24 L82 12 L78 6 L58 26 Z"/>
+<path fill="url(#${id}f)" d="M16 32 C30 20 70 20 84 32 C97 46 97 72 84 86 C70 98 30 98 16 86 C3 72 3 46 16 32 Z"/>
+</g>
+<path fill="#d8707e" d="M20 33 L19 15 L33 27 Z"/>
+<path fill="#f2efe8" d="M50 34 L44 54 C38 62 34 70 36 80 C40 92 60 92 64 80 C66 70 62 62 56 54 Z"/>
+<path fill="#ffd21a" stroke="#000000" stroke-width="2" d="M24 53 C28 46 39 46 43 54 C38 58 29 58 24 53 Z"/>
+<path fill="#ffd21a" stroke="#000000" stroke-width="2" d="M76 53 C72 46 61 46 57 54 C62 58 71 58 76 53 Z"/>
+<path fill="#000000" d="M33 48 L35 48 L36 57 L32 57 Z"/><path fill="#000000" d="M67 48 L65 48 L64 57 L68 57 Z"/>
+<path stroke="#000000" stroke-width="4.6" stroke-linecap="round" d="M22 46 L44 52"/><path stroke="#000000" stroke-width="4.6" stroke-linecap="round" d="M78 46 L56 52"/>
+<path fill="#e07a88" stroke="#3a3a42" stroke-width="1.2" d="M45 66 L55 66 L50 71 Z"/>
+<path fill="none" stroke="#3a3a42" stroke-width="2" stroke-linecap="round" d="M50 71 L50 75 M43 78 C46 80 50 77 50 75 C50 77 54 80 57 78"/>`
+}
+
 /** A ghost thumb (lesson demo): pad of a thumb from above, pressing down. viewBox 0 0 100 140. */
 export const THUMB_SVG =
   '<path d="M30 140 L28 70 C28 40 36 18 52 18 C68 18 76 40 76 70 L74 140 Z" fill="#ffffff" fill-opacity="0.9" stroke="#0d0b09" stroke-opacity="0.45" stroke-width="3"/>' +

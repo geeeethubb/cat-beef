@@ -1225,3 +1225,88 @@
 .cbh-v2exit {
   top: calc(var(--st) + var(--u) * 132) !important;
 }
+
+/* ------------------------------------------------------------------ the top bar (V3, after 02-Duck) */
+/* Beginner duel only (classic keeps its plates): Mango's portrait, name and gold bar on the left, the clock in the
+   middle, Cash's on the right, mirrored. Art units from the top safe inset: portraits 14-106 (92u: 35 px at 360),
+   names 40u in their colours, bars 30u tall with the six nerve pips, the clock 404-537. The pause disc stays under
+   the clock. */
+.cbh-v3face {
+  display: none;
+  position: absolute;
+  top: calc(var(--u) * 14);
+  width: calc(var(--u) * 92);
+  height: calc(var(--u) * 92);
+  border-radius: calc(var(--u) * 10);
+  overflow: hidden;
+  border: calc(var(--u) * 5) solid var(--gold);
+  box-shadow: 0 0 calc(var(--u) * 10) rgba(255, 194, 26, 0.55), 0 calc(var(--u) * 4) calc(var(--u) * 8) rgba(0, 0, 0, 0.55);
+}
+.cbh[data-controls='beginner'] .cbh-v3face {
+  display: block;
+}
+.cbh-v3face--mango {
+  left: calc(var(--u) * 14);
+}
+.cbh-v3face--cash {
+  left: calc(var(--u) * 835);
+  border-color: var(--cash);
+  box-shadow: 0 0 calc(var(--u) * 10) rgba(30, 230, 255, 0.55), 0 calc(var(--u) * 4) calc(var(--u) * 8) rgba(0, 0, 0, 0.55);
+}
+.cbh-v3face__svg {
+  width: 100%;
+  height: 100%;
+}
+.cbh[data-controls='beginner'] .cbh-side .cbh-plate {
+  display: none;
+}
+.cbh[data-controls='beginner'] .cbh-side--mango,
+.cbh[data-controls='beginner'] .cbh-side--cash {
+  top: calc(var(--u) * 14) !important;
+  width: calc(var(--u) * 296) !important;
+  height: calc(var(--u) * 92) !important;
+}
+.cbh[data-controls='beginner'] .cbh-side--mango {
+  left: calc(var(--u) * 118) !important;
+}
+.cbh[data-controls='beginner'] .cbh-side--cash {
+  left: calc(var(--u) * 527) !important;
+}
+.cbh[data-controls='beginner'] .cbh-side .cbh-track {
+  left: calc(var(--u) * 8) !important;
+  top: calc(var(--u) * 52) !important;
+  width: calc(var(--u) * 280) !important;
+  height: calc(var(--u) * 32) !important;
+  transform: skewX(-14deg) !important;
+  outline: calc(var(--u) * 3) solid rgba(236, 233, 226, 0.9);
+  box-shadow: 0 calc(var(--u) * 3) calc(var(--u) * 6) rgba(0, 0, 0, 0.6);
+  background: linear-gradient(180deg, rgba(40, 38, 36, 0.92), rgba(20, 19, 18, 0.92));
+}
+.cbh[data-controls='beginner'] .cbh-side .cbh-name {
+  top: calc(var(--u) * 4) !important;
+  height: calc(var(--u) * 42) !important;
+  font-size: calc(var(--u) * 42) !important;
+  letter-spacing: 0.04em;
+}
+.cbh[data-controls='beginner'] .cbh-side--mango .cbh-name {
+  left: calc(var(--u) * 10) !important;
+  color: #ffc21a;
+  text-shadow: 0 calc(var(--u) * 3) 0 #2a1600, 0 0 calc(var(--u) * 8) rgba(0, 0, 0, 0.7);
+}
+.cbh[data-controls='beginner'] .cbh-side--cash .cbh-name {
+  right: calc(var(--u) * 10) !important;
+  color: #45ecff;
+  text-shadow: 0 calc(var(--u) * 3) 0 #00262e, 0 0 calc(var(--u) * 8) rgba(0, 0, 0, 0.7);
+}
+.cbh[data-controls='beginner'] .cbh-track__pip {
+  width: calc(var(--u) * 7);
+  margin-left: calc(var(--u) * -3.5);
+  background: rgba(10, 8, 6, 0.85);
+}
+.cbh[data-controls='beginner'] .cbh-timer {
+  top: calc(var(--u) * 28) !important;
+}
+.cbh[data-controls='beginner'] .cbh-crown {
+  left: calc(var(--u) * 150);
+  top: calc(var(--u) * 2);
+}
