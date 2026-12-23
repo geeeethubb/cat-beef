@@ -301,6 +301,38 @@ export async function locatePad(page, kind, vp, cfg = CONFIG) {
   return { x: Math.round(vp.width * p.spot[0]), y: Math.round(vp.height * p.spot[1]), how: 'usual spot', visible: false, label: null }
 }
 
+/**
+ * The referee's copy of the game's own logs, pulled as play goes on (the game keeps only its last 400 events and 200
+ * presses). Kept in memory; never handed to a player.
+ */
+export class EventTap {
+  constructor() {
+    this.events = []
+    this.seen = new Set()
+    this.presses = new Map()
+    this.t = -Infinity
+  }
+  async pull(page) {
+    const r = await page.evaluate((t) => {
+      const cb = window.__catbeef
+      if (!cb || !cb.events) return null
+      return { ev: cb.events().filter((e) => e.t >= t), pr: cb.presses ? cb.presses() : [] }
+    }, this.t)
+    if (!r) return
+    for (const e of r.ev) {
+      const k = JSON.stringify(e)
+      if (this.seen.has(k)) continue
+      this.seen.add(k)
+      this.events.push(e)
+      if (e.t > this.t) this.t = e.t
+    }
+    for (const p of r.pr) if (!this.presses.has(p.g)) this.presses.set(p.g, p)
+  }
+  pressList() {
+    return [...this.presses.values()].sort((a, b) => a.g - b.g)
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ session
 export class Session {
   constructor(o = {}) {
@@ -322,6 +354,7 @@ export class Session {
     this.lastShot = null
     this.textTimeline = []
     this.lastTexts = ''
+    this.tap = new EventTap()
     this.wall0 = Date.now()
   }
 
@@ -492,6 +525,7 @@ export class Session {
     const res = { step: n, gameMs: this.nowMs, fromMs: t0, view: abs(file), frames: pick.map((p) => p.t - t0), size }
     this.log({ cmd: 'step', gameMs: this.nowMs, params: { ms: dur, strip: nStrip, crop: crop ?? c.crop }, res })
     await this.noteTexts()
+    await this.tap.pull(this.page)
     return res
   }
 
@@ -508,6 +542,7 @@ export class Session {
     const up = await waitInput(this.page, from2, 'pointerup', this.cfg.press.inputTimeoutMs)
     // a button acts on the click that follows the lift: let it land while time still stands at the lift
     if (click && up) await waitInput(this.page, from2, 'click', this.cfg.tap.clickWaitMs)
+    await this.tap.pull(this.page)
     return { gameMs: t, x, y, landed: before.on, delivered: !!down, released: !!up, heldMs: Math.round(holdMs), gameMsNow: this.nowMs, what, _down: down }
   }
 
@@ -585,11 +620,10 @@ export class Session {
   /** The referee's read (only now): presses, events, visible text; then the recording and the browser closes. */
   async finish() {
     await this.pose()
+    await this.tap.pull(this.page)
     const page = await this.page.evaluate(() => {
       const cb = window.__catbeef
       return {
-        presses: cb?.presses?.() ?? null,
-        events: cb?.events?.() ?? null,
         simNow: cb?.now?.() ?? null,
         mode: cb?.mode?.() ?? null,
         visibleText: window.__stepplay.visibleTexts(),
@@ -598,7 +632,8 @@ export class Session {
         lessonDone: localStorage.getItem('catbeef.lessonDone'),
       }
     })
-    const result = (page.events ?? []).filter((e) => e.type === 'roundEnd').map((e) => ({ t: e.t, outcome: e.outcome, nerve: e.nerve, ko: e.ko ?? null, reason: e.reason ?? null }))
+    const events = this.tap.events
+    const result = events.filter((e) => e.type === 'roundEnd').map((e) => ({ t: e.t, outcome: e.outcome, nerve: e.nerve, reason: e.reason ?? null, mode: e.mode }))
     const summary = {
       gameMs: this.nowMs,
       gameSeconds: this.nowMs / 1000,
@@ -617,10 +652,10 @@ export class Session {
       mode: page.mode,
       lessonDone: page.lessonDone,
       errors: this.errors,
-      gamePresses: page.presses,
+      gamePresses: this.tap.pressList(),
       pointerdowns: page.inputs,
       textTimeline: this.textTimeline,
-      events: page.events,
+      events,
     }
     writeFileSync(join(this.out, 'summary.json'), JSON.stringify(summary, null, 1))
     await this.browser.close().catch(() => undefined)
