@@ -174,6 +174,23 @@ describe('loop continuity (the decoded sprite)', () => {
     }
   })
 
+  test("Mango's gloat purr holds its level for over a second, in every take (the win, docs/CUES.md)", () => {
+    const takes = groupClips('purr').map((i) => BANK.clips[i]!)
+    assert.ok(takes.length >= 3, `${takes.length} purrs`)
+    for (const c of takes) {
+      const db = LEVELS.clips[c.id]?.db
+      assert.ok(db, `${c.id} has no decoded levels`)
+      // 100 ms windows (20 frames) after the fade-in and before the fade-out, within 5 dB of their median (the old
+      // takes' breath turns sat 10-20 dB under: on a phone the purr was heard for 0.1-0.35 s of the win)
+      const p = db.map((v) => Math.pow(10, v / 10))
+      const w: number[] = []
+      for (let i = Math.round(0.1 / HOP); (i + 20) * HOP <= c.dur - 0.4; i++) w.push(dB(p.slice(i, i + 20).reduce((a, b) => a + b, 0) / 20))
+      assert.ok(w.length * HOP >= 1.1, `${c.id}: ${(w.length * HOP).toFixed(2)} s steady`)
+      const ref = median(w)
+      for (const [i, v] of w.entries()) assert.ok(Math.abs(v - ref) <= 5, `${c.id}: 100 ms at ${(0.1 + i * HOP).toFixed(2)} s sits ${(v - ref).toFixed(1)} dB off its median`)
+    }
+  })
+
   test('decoding the sprite here gives the same levels (skipped without ffmpeg)', (t) => {
     const sr = LEVELS.sampleRate
     const ff = spawnSync('ffmpeg', ['-v', 'error', '-i', fileURLToPath(SPRITE_URL), '-f', 'f32le', '-ac', '1', '-ar', String(sr), '-'], { maxBuffer: 1 << 28 })

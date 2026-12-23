@@ -253,6 +253,10 @@ GROWL_LOW_UNDER = 6.5
 GROWL_CREST = {'loop': 14.2, 'on': 15.6}
 # The sleeper's purr loop (bsb-0436, s): a stretch whose breath turns are short (the old one held a 55 ms turn).
 PURR_LOOP = (5.30, 9.15)
+# The gloat's purrs (bsb-0436, start s; GLOAT_LEN s each) and their phone-band level after the fade-in.
+GLOAT_PURRS = (2.4, 5.15, 7.75)
+GLOAT_LEN = 1.75
+GLOAT_PHONE_DB = -26.5
 
 
 def build_clips() -> list[dict]:
@@ -454,12 +458,15 @@ def build_clips() -> list[dict]:
     p = D.clean(seg('bsb-0436', 0.2, 10.0), SR, hp_hz=35, lp_hz=9000, gate_db=6)
     pa, pb = PURR_LOOP[0] - 0.2, PURR_LOOP[1] - 0.2
     add('purr.loop.0', crossfade_loop(p[int(pa * SR):int(pb * SR)], 0.3), 'purr.loop', fin=0, fout=0, loop=True, target=-18.0)
-    for k, (a, b) in enumerate([(4.4, 6.0), (6.2, 7.8)]):
-        y = p[int(a * SR):int(b * SR)]
+    # The gloat (Mango's purr over the win): three stretches of the purr, each its breath evened out (its turns
+    # sat 10-20 dB under the purr, so on a phone the old swells were heard for 0.1-0.35 s of the 1.7 s), its
+    # rumble shelved 6 dB down and levelled on the band a phone plays, past the fanfare's tail.
+    for k, a in enumerate(GLOAT_PURRS):
+        y = p[int((a - 0.2) * SR):int((a - 0.2 + GLOAT_LEN) * SR)].astype(np.float32)
+        y = D.level_slow(D.low_shelf(y, SR, -6.0, 200, 350), SR, win=0.1, strength=0.92, limit_db=12.0)
         t = np.arange(len(y)) / SR
-        L = len(y) / SR
-        y = y * np.clip(t / 0.25, 0, 1) * np.clip((L - t) / 0.5, 0, 1)
-        add(f'purr.{k}', y, 'purr', target=-18.0)
+        y = y * np.clip(t / 0.08, 0, 1) * np.clip((GLOAT_LEN - t) / 0.4, 0, 1)
+        add(f'purr.{k}', y, 'purr', phone_on=(0.08, GLOAT_LEN - 0.4), target=GLOAT_PHONE_DB)
     return clips
 
 
@@ -556,8 +563,9 @@ def find_marker(x: np.ndarray) -> tuple[float, float]:
     return (k + frac) / SR, score
 
 
-# The clips whose decoded levels the tests read (tests/audio-loops.test.ts): every loop, and the growl's onsets.
-LEVEL_GROUPS = ('mango.growl.on',)
+# The clips whose decoded levels the tests read (tests/audio-loops.test.ts): every loop, the growl's onsets and the
+# gloat's purrs.
+LEVEL_GROUPS = ('mango.growl.on', 'purr')
 
 
 def write_levels(entries: list[dict], kbps: int) -> None:

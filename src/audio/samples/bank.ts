@@ -17,7 +17,7 @@ export const BANK = {
   file: 'cats.mp3',
   sampleRate: 44100,
   kbps: 80,
-  seconds: 65.654,
+  seconds: 67.774,
   /** The sync pulse: a Hann-windowed 2.4 kHz tone, 1.6 ms long, peak 0.5, at `at` seconds. */
   marker: { at: 0.05, hz: 2400, ms: 1.6 },
   clips: [
@@ -125,8 +125,9 @@ export const BANK = {
     { id: 'crowd.8', start: 57.21374, dur: 0.61998, loudDb: -16.0 },
     { id: 'crowd.9', start: 57.90372, dur: 0.61998, loudDb: -16.0 },
     { id: 'purr.loop.0', start: 58.64370, dur: 3.55002, loudDb: -18.0, loop: true },
-    { id: 'purr.0', start: 62.31372, dur: 1.60000, loudDb: -18.0 },
-    { id: 'purr.1', start: 63.98372, dur: 1.60000, loudDb: -18.0 },
+    { id: 'purr.0', start: 62.31372, dur: 1.75002, loudDb: -16.3 },
+    { id: 'purr.1', start: 64.13374, dur: 1.75000, loudDb: -18.3 },
+    { id: 'purr.2', start: 65.95374, dur: 1.75000, loudDb: -18.2 },
   ] as readonly BankClip[],
   /** Clip indices by group. */
   groups: {
@@ -150,6 +151,6 @@ export const BANK = {
     'cash.squall': [89, 90, 91, 92],
     'crowd': [93, 94, 95, 96, 97, 98, 99, 100, 101, 102],
     'purr.loop': [103],
-    'purr': [104, 105],
+    'purr': [104, 105, 106],
   } as Readonly<Record<string, readonly number[]>>,
 } as const

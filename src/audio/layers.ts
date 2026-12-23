@@ -39,9 +39,9 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   // Mango's finisher: his own spit inside the big slap, 30 ms after the paw (on it, the limiter took the spit's
   // peak off the slap)
   finisherSlap: [{ cue: 'catSpit', dt: 30, params: { who: 'mango', gainDb: -2 } }],
-  // the win: Mango's smug purr as the fanfare's chord fades (under the brass it was masked), heard
-  // over the result card
-  winSting: [{ cue: 'catPurr', dt: 1000, params: { who: 'mango' } }],
+  // the win: Mango's smug purr as the fanfare's chord fades (under the brass it was masked; the chord's tail
+  // holds the phone band to 1.3 s), heard over the result card
+  winSting: [{ cue: 'catPurr', dt: 1100, params: { who: 'mango' } }],
   // the tie: the alarm makes both cats jump
   carAlarm: [
     { cue: 'catStartle', dt: 70, params: { who: 'mango' } },
