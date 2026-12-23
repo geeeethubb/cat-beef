@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import type { Pose, Side } from './pose.ts'
 import type { CatActor } from './actor.ts'
 import { curve, envelope, ramp, ease, noise1 } from './curves.ts'
-import { acting, rules } from '../../tuning.ts'
+import { acting, actingV2, rules } from '../../tuning.ts'
 
 type Fn = (p: Pose, t: number, a: CatActor, d: Record<string, unknown>) => void
 export interface ClipDef {
@@ -290,6 +290,20 @@ const defs = {
       const u = ramp(t, 0, reach, 'in')
       const back = ramp(t, reach + hang, reach + hang + ((d.backMs as number | undefined) ?? 300), 'inOut')
       const pos = t < reach ? bez(p0, ctrl, goal, u) : goal
+      // V2 (d.stuck): he overbalances onto the empty swing and stays stuck there for the reply (the lesson's held
+      // reply: hangMs Infinity). The weight goes forward onto the planted paw, the hips come up, and he teeters on
+      // three legs with the tail windmilling, the paw wobbling up in the air: never a statue.
+      const stuck = d.stuck && wf > 0 ? ramp(t, reach - 30, reach + 90, 'out') * (1 - back) * wf : 0
+      if (stuck > 0) {
+        const K = actingV2.stuck
+        const teeter = Math.sin(((t - reach) / K.teeterMs) * Math.PI * 2) * stuck
+        p.off('chest', 0, -0.014 * stuck, K.leanM * stuck).off('pelvis', 0, 0.012 * stuck, 0.014 * stuck)
+        p.rot('chest', 7 * stuck, 0, K.teeterDeg * teeter).rot('spine', 4 * stuck, 0, 0.5 * K.teeterDeg * teeter)
+        p.root.roll += 0.5 * K.teeterDeg * teeter
+        pos.y += 0.007 * teeter
+        p.rot('tail_3', 0, 0, 16 * teeter).rot('tail_4', 0, 0, 22 * teeter).rot('tail_5', 0, 0, 28 * teeter)
+        p.plant.pawR = 1
+      }
       const track = { actor: rival, socket: `socket_cheek_${facingCheek(s)}`, ref, k: t < reach ? u * (1 - wf) : 0 }
       // a smear only around the contact frame; a whiff hangs on a plain, straight arm
       p.target.L = { pos, w: 1 - back, track: t >= reach && !latched ? { ...track, latch: d } : track, stretch: smear(t, reach) }
@@ -368,6 +382,173 @@ const defs = {
     },
   },
 
+  // ── V2 (beginner duel): Cash ───────────────────────────────────────────
+  warn: {
+    dur: 60000,
+    group: 'arm',
+    exclusive: true,
+    snap: true,
+    fn(p, t, a, d) {
+      // The warning (PLAY.md 2-6 s, art 01): the instant he stops chewing his near paw goes up and BACK over his
+      // shoulder, away from Mango (the white boot up behind his head is the phone-size silhouette), the jaw freezes
+      // and the head and shoulders load toward the swat for the whole warning. Never a statue: the held power
+      // trembles and grows, he breathes (stance layer), the tail tip twitches; d.held (the lesson's warning, which
+      // waits for DUCK) adds a slow sway and an ear flick now and then. The swipe (strike) displaces this clip and
+      // leaves from the cocked paw. Different from the shield in silhouette, not colour: that paw is straight out at
+      // Mango, pad first.
+      if (t < 0) return
+      const s: Side = 'L'
+      const W = actingV2.warn
+      const snap = ramp(t, 0, 70, 'snap')
+      const draw = ramp(t, 0, W.drawMs, 'out')
+      const L = ramp(t, W.drawMs * 0.6, W.loadMs, 'in')
+      const held = Boolean(d.held)
+      if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const p0 = d.p0 as THREE.Vector3
+      const trem = (Math.sin(t * 0.083) * (0.5 + 1.1 * L) + 0.6 * Math.sin(t * 0.211 + 1.1) * L) * draw
+      const sway = held ? Math.sin(t * 0.0042) * ramp(t, 900, 1500, 'inOut') : 0
+      // the cocked paw: beside his head and back (model -Z), a little out toward the lens so it never hides
+      const cock = localPoint(a, `scapula_${s}`, W.pawOut, W.pawUp + 0.012 * L + 0.0016 * trem, -W.pawBack - 0.018 * L + 0.006 * sway)
+      const pos = p0.clone().lerp(cock, draw)
+      // up and over on the way back (never through his own face)
+      pos.y += 0.03 * Math.sin(Math.PI * draw)
+      p.target[s] = { pos, w: 1 }
+      p.plant.pawL = 1 - draw
+      // elbow forward and up, the forearm folded back so the paw curls over (the IK keeps this bend plane)
+      arm(p, s, -100 * draw, 104 * draw, 46 * draw + 1.2 * trem, 1, 16 * draw)
+      // the shoulder hunches up, the chest coils away from Mango onto the far legs; it keeps loading
+      p.off(`scapula_${s}`, 0.004 * draw, 0.016 * draw + 0.008 * L, -0.01 * draw)
+      p.off('chest', 0.006 * draw, 0.008 * draw, -0.022 * draw - 0.014 * L).rot('chest', -3 * draw, 8 * draw, 8 * draw + 3 * L)
+      p.rot('spine', 0, 5 * draw, 3 * draw).off('pelvis', 0, 0, -0.006 * L)
+      // the head drops into a glare from under the brows and turns a touch with the shoulder (loading), jaw frozen
+      p.rot('neck', -3 * snap + 2 * L, -5 * draw, 0).rot('head', 12 * snap + 5 * L + 1.5 * sway, 4 * draw, -3 * draw)
+      p.lids(0.26 * snap + 0.08 * L).morph('brow_angry', 0.45 * snap + 0.35 * L).morph('snarl', 0.25 * L)
+      p.ears(0.6 * snap + 0.2 * L, 0.3 * snap + 0.2 * L)
+      p.lidTilt += 6 * snap
+      p.whisker.fan += -12 * snap - 6 * L
+      // the held warning: an ear flick every 1.4 s (alive, not a statue)
+      if (held) for (let k = 1100; k < t; k += 1400) p.ears(0.3 * envelope(t - k, 40, 30, 180, 'snap'), 0, 16 * envelope(t - k, 40, 30, 180, 'snap'), 1, 'R')
+      // one tail lash, then the tip twitches
+      const lash = envelope(t, 70, 40, 220)
+      const tip = Math.sin(t * 0.017) * 0.6 + Math.sin(t * 0.041) * 0.4
+      p.rot('tail_4', 0, 0, 18 * lash + 4 * tip).rot('tail_5', 0, 0, 24 * lash + 8 * tip).rot('tail_6', 0, 0, 28 * lash + 12 * tip)
+    },
+  },
+  shieldV2: {
+    dur: 60000,
+    group: 'arm',
+    exclusive: true,
+    blendMs: 100,
+    fn(p, t, a, d) {
+      // Cash's forward shield (V2): the near paw straight out at Mango's face, pad first ("talk to the paw"), a
+      // different silhouette from the warning's pulled-back paw. d.chewing: he keeps chewing behind it (after a
+      // quick slap, or a flinch he saw), smug; otherwise (his guard choice) he hisses over it. d.until (local ms): he
+      // lowers it. d.block (local ms): a BAP clacked into it, so it gives and springs back.
+      if (t < 0) return
+      const s: Side = 'L'
+      const SH = actingV2.shield
+      const until = d.until as number | undefined
+      if (until !== undefined && t > until + SH.lowerMs) return
+      const rise = ramp(t, 0, SH.raiseMs, 'out')
+      const up = rise * (until === undefined ? 1 : 1 - ramp(t, until, until + SH.lowerMs, 'inOut'))
+      if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const p0 = d.p0 as THREE.Vector3
+      const blk = d.block as number | undefined
+      const jolt = blk === undefined ? 0 : envelope(t - blk, 10, 30, 190)
+      const bob = Math.sin(t * 0.009)
+      // straight out from the shoulder at Mango's face height, knocked back and up by a clack
+      const pt = localPoint(a, `scapula_${s}`, 0.018, SH.reachUp + 0.003 * bob + 0.01 * jolt, SH.reachFwd - SH.blockM * jolt)
+      p.target[s] = { pos: p0.clone().lerp(pt, rise), w: up }
+      p.plant.pawL = 1 - up
+      // pad first: the wrist bends back so the pad faces Mango; the elbow straight (arm out, not up)
+      arm(p, s, -78 * up, 8 * up, -64 * up, 1, 6 * up)
+      p.rot(`paw_${s}`, -30 * up + 22 * jolt)
+      p.off(`scapula_${s}`, 0, 0.008 * up, 0.012 * up)
+      // he leans back behind it; a clack rocks him
+      p.rot('chest', 0, 3 * up, 4 * up).off('chest', 0, 0.004 * up, -0.012 * up - 0.008 * jolt)
+      const chewing = Boolean(d.chewing)
+      if (chewing) {
+        // smug behind the paw: chin up, lids low, a brow up
+        p.rot('neck', -4 * up).rot('head', -4 * up + 5 * jolt, 0, 4 * up)
+        p.lids(0.2 * up).morph('smug', 0.6 * up).morph('brow_up', 0.35 * up)
+      } else {
+        p.rot('neck', -6 * up).rot('head', -5 * up + 6 * jolt, 0, -3 * jolt)
+        p.lids(0.18 * up).morph('brow_angry', 0.6 * up).morph('snarl', 0.65 * up).ears(0.55 * up, 0.35 * up)
+        p.jawOpen += 15 * up
+        p.whisker.fan += -8 * up
+      }
+      const lash = envelope(t, 60, 40, 240)
+      p.rot('tail_4', 0, 0, -16 * lash).rot('tail_5', 0, 0, -22 * lash)
+    },
+  },
+  pulse: {
+    dur: 420,
+    group: 'pulse',
+    exclusive: true,
+    fn(p, t, _a, d) {
+      // A double swat's announcement (inside the chew): the near shoulder pumps up and the elbow pops out, the chest
+      // rolls with it and the head bobs; the second pump is bigger. Readable with the sound off.
+      const P = actingV2.pulse
+      const k = curve(t, [[0, 0], [P.ms * 0.3, 1, 'snap'], [P.ms * 0.55, 0.85, 'out'], [P.ms, 0, 'inOut']]) * (d.n === 2 ? 1.25 : 1)
+      p.off('scapula_L', 0.004 * k, P.liftM * k, -0.006 * k).off('chest', 0, 0.01 * k, -0.006 * k)
+      p.rot('chest', 0, 3 * k, 7 * k).rot('upperarm_L', 0, 0, 8 * k)
+      p.rot('neck', 3 * k).rot('head', -4 * k, 0, 3 * k)
+      p.ears(0.2 * k, 0.1 * k, 8 * k).morph('brow_angry', 0.3 * k)
+      p.rot('tail_5', 0, 0, 20 * k).rot('tail_6', 0, 0, 26 * k)
+    },
+  },
+  boop: {
+    dur: 900,
+    group: 'react',
+    exclusive: true,
+    snap: true,
+    fn(p, t, a) {
+      // The lesson's playful bap lands: his cheek wobbles (a damped jiggle, no hit), a blink, an indignant brow
+      const dir = a.lensSide
+      const w = Math.exp(-t / 220) * Math.sin(t * 0.045) * ramp(t, 0, 20, 'snap')
+      const sq = envelope(t, 10, 40, 160)
+      p.rot('head', -3 * sq, 6 * w * dir, 9 * w * dir).rot('neck', 0, 2 * w * dir, 3 * w * dir)
+      p.morph('cheek_puff_L', 0.9 * sq + 0.4 * Math.abs(w)).morph('cheek_puff_R', 0.3 * Math.abs(w))
+      p.lids(envelope(t, 25, 50, 90, 'snap'))
+      const huh = ramp(t, 160, 300, 'out') * (1 - ramp(t, 650, 900))
+      p.morph('brow_up', 0.7 * huh).morph('brow_angry', -0.3 * huh).ears(-0.15 * huh, 0.3 * huh, 10 * huh)
+      p.whisker.fan += 10 * sq
+      p.whisker.lift += 8 * w
+    },
+  },
+  lick: {
+    dur: 60000,
+    group: 'arm',
+    exclusive: true,
+    blendMs: 120,
+    fn(p, t, a, d) {
+      // The lesson opens on Cash licking one paw, eyes half shut, on Mango's warm spot: the near paw up at his mouth,
+      // the head tipped down into it, the tongue strokes are the jaw and a head nod (period lesson.lickMs). d.until
+      // (local ms): he puts the paw down (the warning takes it over).
+      if (t < 0) return
+      const s: Side = 'L'
+      const until = d.until as number | undefined
+      if (until !== undefined && t > until + 200) return
+      const up = ramp(t, 0, 260, 'inOut') * (until === undefined ? 1 : 1 - ramp(t, until, until + 200, 'inOut'))
+      if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const p0 = d.p0 as THREE.Vector3
+      const ph = (t / actingV2.lesson.lickMs) * Math.PI * 2
+      const stroke = Math.max(0, Math.sin(ph))
+      // the paw in front of his chin, pad toward his mouth
+      const mouth = localPoint(a, 'head', 0.012, -0.055 + 0.006 * stroke, 0.07)
+      p.target[s] = { pos: p0.clone().lerp(mouth, up), w: up }
+      p.plant.pawL = 1 - up
+      arm(p, s, -70 * up, 70 * up, -40 * up, 1, -10 * up)
+      p.rot('neck', 10 * up).rot('head', 14 * up + 6 * stroke * up, 0, -6 * up)
+      p.jawOpen += (7 + 7 * stroke) * up
+      p.morph('mouth_wu', 0.35 * stroke * up).morph('smug', 0.5 * up)
+      p.lids(0.55 * up)
+      p.look = 1 - 0.85 * up
+      p.headAim *= 1 - up
+      p.ears(-0.1 * up, 0.15 * up)
+    },
+  },
+
   // ── Mango: dodge and counters ─────────────────────────────────────────
   duck: {
     dur: 1200,
@@ -382,6 +563,180 @@ const defs = {
       p.rot('chest', 8 * down).rot('neck', 22 * down).rot('head', -6 * down, 0, -4 * down)
       p.ears(1 * down, 0.55 * down).lids(0.45 * down).morph('snarl', 0.35 * down)
       p.rot('tail_1', 18 * down).rot('tail_2', 12 * down)
+    },
+  },
+  pancake: {
+    dur: 60000,
+    group: 'body',
+    exclusive: true,
+    snap: true,
+    fn(p, t, _a, d) {
+      // V2 duck (art 04): Mango pancakes flat on the hood in squashMs (chest and belly down, elbows out, chin on the
+      // metal), ears flat, eyes squeezed, tail flat; the chain swings (director). d.until (local ms, default the
+      // tuning hold): he rises in riseMs. d.early: the same pancake before the warning (the wobble follows).
+      const P = actingV2.pancake
+      if (t < 0) return
+      const until = (d.until as number | undefined) ?? P.holdMs
+      if (t > until + P.riseMs + 20) return
+      const down = ramp(t, 0, P.squashMs, 'snap') * (1 - ramp(t, until, until + P.riseMs, 'out'))
+      // a squash overshoot on landing, and a little bounce as he settles
+      const land = envelope(t - P.squashMs * 0.6, 20, 10, 90)
+      p.off('chest', 0, -P.dropM * down - 0.008 * land, 0.012 * down).off('pelvis', 0, -0.05 * down, -0.012 * down)
+      p.rot('pelvis', -4 * down).rot('chest', 10 * down).rot('neck', 26 * down).rot('head', -14 * down, 0, -3 * down)
+      p.scl('head', 1 - 0.03 * land)
+      // elbows out to the sides (planted paws hold: the forelegs fold flat)
+      p.rot('upperarm_L', 0, 0, 14 * down).rot('upperarm_R', 0, 0, -14 * down)
+      p.ears(1.1 * down, 0.9 * down).lids(0.6 * down).morph('brow_up', 0.25 * down).morph('snarl', 0.25 * down)
+      p.whisker.fan += -10 * down
+      p.whisker.lift += -6 * down
+      p.rot('tail_1', 26 * down).rot('tail_2', 16 * down).rot('tail_3', 8 * down)
+      p.headAim *= 1 - 0.6 * down
+    },
+  },
+  wobble: {
+    dur: 60000,
+    group: 'wobble',
+    exclusive: true,
+    fn(p, t, _a, d) {
+      // Off balance (an early duck's recovery, a press while off balance): he sways and blinks it off; d.until (local
+      // ms) is when he is steady again (the director moves it out when he mashes), d.k grows the sway.
+      if (t < 0) return
+      const until = (d.until as number | undefined) ?? 600
+      if (t > until + 220) return
+      const k = Math.min(1.6, (d.k as number | undefined) ?? 1)
+      const on = ramp(t, 0, 90, 'out') * (1 - ramp(t, until, until + 220, 'inOut'))
+      const sw = Math.sin(t * 0.016) * on * k
+      const bob = Math.sin(t * 0.032 + 0.6) * on * k
+      p.root.roll += 5 * sw
+      p.off('chest', 0.008 * sw, -0.006 * Math.abs(bob), 0).rot('neck', 4 * bob, 0, -6 * sw).rot('head', 3 * bob, 6 * sw, -8 * sw)
+      p.lids(0.25 * on + 0.35 * Math.max(0, bob)).morph('brow_up', 0.45 * on).ears(0.2 * on, 0.6 * on, 6 * sw)
+      p.jawOpen += 4 * on
+      p.whisker.fan += 6 * sw
+    },
+  },
+  paw: {
+    dur: 1800,
+    group: 'armR',
+    exclusive: true,
+    snap: true,
+    fn(p, t, a, d) {
+      // Mango's V2 BAP (fires on press: the paw moves on the input's frame). d.mode: 'slap' the quick slap on Cash's
+      // near cheek (the director holds both for the light preset's pose pause at contact); 'clack' the pad meets his
+      // shield paw (hollow clack) and bounces back, the body staggers; 'whiff' at nothing (the warning, a double's gap,
+      // the air): the paw reaches, holds d.holdMs out in empty air and drops; 'short' off balance: a feeble half swat
+      // that falls short and low; 'play' the lesson's playful bap on his cheek. Weight transfer from the chest: the
+      // reach comes from the body's lunge and the chest's turn, the foreleg stays its own length.
+      if (t < 0) return
+      const s: Side = 'R'
+      const rival = a.rival
+      if (!rival) return
+      const Bp = actingV2.bap
+      const mode = (d.mode as string | undefined) ?? 'slap'
+      const C = mode === 'play' ? actingV2.lesson.contactMs : mode === 'whiff' || mode === 'short' ? Bp.reachMs : Bp.contactMs
+      const A = Math.min(Bp.anticipationMs, C - 30)
+      const holdW = (d.holdMs as number | undefined) ?? 130
+      if (!d.c0) d.c0 = a.rig.worldPos(`socket_paw_${s}`, v())
+      const c0 = d.c0 as THREE.Vector3
+      let goal: THREE.Vector3
+      let ref: THREE.Vector3 | null = null
+      if (t >= C && d.hit) goal = d.hit as THREE.Vector3
+      else {
+        if (mode === 'clack') {
+          // his shield paw: the pad meets it on Mango's side of it
+          const gp = rival.rig.worldPos('socket_paw_L', v())
+          goal = gp.clone().add(c0.clone().sub(gp).setY(0).normalize().multiplyScalar(0.02))
+        } else {
+          const cheek = rival.cheek(facingCheek(s), v())
+          const onCheek = cheek.clone().add(cheek.clone().sub(rival.headPos(v())).normalize().multiplyScalar(0.012))
+          if (mode === 'whiff') goal = onCheek.lerp(c0, 0.3).add(new THREE.Vector3(0, 0.01, 0))
+          else if (mode === 'short') goal = onCheek.lerp(c0, 0.55).add(new THREE.Vector3(0, -0.05, 0))
+          else {
+            goal = onCheek
+            ref = cheek
+          }
+        }
+        if (t >= C) d.hit = goal.clone()
+      }
+      const antic = ramp(t, 0, A, 'out')
+      const strikeU = ramp(t, A, C, mode === 'short' ? 'out' : 'in')
+      // a short draw back and up (shoulder first), then the arc
+      const draw = c0.clone().add(c0.clone().sub(goal).multiplyScalar(0.14)).add(new THREE.Vector3(0, 0.014, 0))
+      const ctrl = draw.clone().lerp(goal, 0.55).add(new THREE.Vector3(0, 0.045, 0))
+      let pos: THREE.Vector3
+      let back: number
+      let end: number
+      if (t < A) pos = c0.clone().lerp(draw, antic)
+      else if (t < C) pos = bez(draw, ctrl, goal, strikeU)
+      else if (mode === 'clack') {
+        // bounced off the paw: back toward Mango and up, then down to the hood
+        const rebound = goal.clone().add(c0.clone().sub(goal).multiplyScalar(0.55)).add(new THREE.Vector3(0, 0.03, 0))
+        pos = goal.clone().lerp(rebound, ramp(t, C, C + Bp.bounceMs, 'out'))
+      } else if (mode === 'whiff') {
+        // the extended paw holds out in empty air (a tiny drift), then sags
+        pos = goal.clone().add(new THREE.Vector3(0, -0.012 * ramp(t, C, C + holdW, 'in'), 0))
+      } else if (mode === 'short') pos = goal.clone().add(new THREE.Vector3(0, -0.025 * ramp(t, C, C + 140, 'out'), 0))
+      else pos = goal
+      if (mode === 'slap' || mode === 'play') {
+        back = ramp(t, C + Bp.holdMs, Bp.retractMs, 'inOut')
+        end = Bp.resumeMs
+      } else if (mode === 'clack') {
+        back = ramp(t, C + Bp.bounceMs, C + Bp.bounceMs + 260, 'inOut')
+        end = C + Bp.bounceMs + 300
+      } else if (mode === 'whiff') {
+        back = ramp(t, C + holdW, C + holdW + 260, 'inOut')
+        end = C + holdW + 300
+      } else {
+        back = ramp(t, C + 120, C + 360, 'inOut')
+        end = C + 400
+      }
+      if (t > end) return
+      const settle = mode === 'slap' || mode === 'play' ? 1 - ramp(t, Bp.retractMs, Bp.resumeMs, 'inOut') : 1 - back
+      const socket = `socket_cheek_${facingCheek(s)}`
+      const track = ref ? (t >= C ? { actor: rival, socket, ref, k: 0, latch: d } : { actor: rival, socket, ref, k: t < A ? 0 : strikeU }) : undefined
+      const hits = mode === 'slap' || mode === 'play' || mode === 'clack'
+      p.target[s] = { pos, w: 1 - back, track, stretch: hits ? smear(t, C) : R.restMax }
+      p.plant.pawR = back
+      p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
+      // the body drives it: the shoulder draws back first, then the chest turns the shoulder into the swat
+      const into = Math.max(strikeU * (1 - back), 0) * settle
+      p.off(`scapula_${s}`, 0, 0.008 * antic * (1 - strikeU), -0.014 * antic * (1 - strikeU))
+      p.rot('chest', 0, -9 * antic * (1 - strikeU) + 8 * into, 0)
+      const lunge = mode === 'play' ? 0.75 : mode === 'short' ? 0.45 : mode === 'whiff' ? 0.85 : 1
+      reachLunge(p, a, s, goal, into * lunge, mode === 'slap' ? 0.012 : 0, true, hits ? 1 : 0)
+      p.rot('spine', 0, 6 * into, 0)
+      if (mode === 'play') p.morph('smug', 0.6 * into).lids(0.25 * into).ears(-0.2 * into, 0, 6 * into)
+      else p.morph('snarl', 0.8 * into).lids(0.15 * into).ears(0.5 * into, 0.2 * into)
+      if (mode === 'clack') {
+        // "ow": the pad stings, eyes wide, the head knocked back; the stagger back off the shield
+        const oh = ramp(t, C + 10, C + 90, 'out') * (1 - ramp(t, C + 420, C + 520))
+        const knock = envelope(t - C, 12, 40, 240)
+        p.lids(-0.45 * oh).morph('brow_up', 0.9 * oh).morph('brow_angry', -0.5 * oh).ears(-0.15 * oh, 0.6 * oh)
+        p.rot('head', -9 * knock, 0, 4 * knock).off('chest', 0, 0.004 * knock, -0.022 * knock)
+        p.root.z += -0.018 * knock
+        p.jawOpen += 10 * oh
+      } else if (mode === 'whiff' || mode === 'short') {
+        // overreached into nothing: a lean onto the paw, then embarrassed
+        const over = envelope(t - C, 40, holdW, 260)
+        const oops = ramp(t, C + 40, C + 180) * (1 - ramp(t, C + holdW + 300, C + holdW + 420))
+        p.off('chest', 0, -0.012 * over, 0.012 * over)
+        p.lids(0.3 * oops).morph('brow_up', 0.7 * oops).ears(0.35 * oops, 0.55 * oops)
+        p.jawOpen += 6 * oops
+      }
+    },
+  },
+  noseIn: {
+    dur: 2600,
+    group: 'flourish',
+    exclusive: true,
+    fn(p, t, a) {
+      // Lesson: Mango noses into view, curious: neck long and low toward Cash, ears forward, two sniffs, then he
+      // settles back into the face-off
+      const k = curve(t, [[0, 0], [380, 1, 'out'], [1700, 1], [2600, 0, 'inOut']])
+      const sniff = Math.max(0, Math.sin(t * 0.06)) ** 3 * ramp(t, 300, 500) * (1 - ramp(t, 1500, 1800))
+      p.off('chest', 0, -0.012 * k, 0.022 * k).rot('neck', 8 * k, 0, 0).rot('head', -10 * k + 2 * sniff, 0, 4 * a.lensSide * k)
+      p.ears(-0.3 * k, 0, -6 * k).lids(-0.15 * k).morph('brow_up', 0.4 * k).morph('brow_angry', -0.4 * k)
+      p.whisker.fan += 14 * k + 6 * sniff
+      p.morph('nose_wrinkle', 0.5 * sniff)
     },
   },
   rear: {

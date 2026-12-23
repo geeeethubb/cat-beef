@@ -20,6 +20,8 @@ import { Spring } from '../render/cat/springs.ts'
 import { rules, round as R, feel, acting, bap as BAP, flow, ending as ENDING } from '../tuning.ts'
 import layout from '../render/layout.json'
 import { Ending } from './ending.ts'
+import { V2Director, type V2Port } from './director-v2.ts'
+import type { FxWarn } from '../render/fx/layer.ts'
 
 export interface AudioPort {
   play(cue: string, atSimMs: number, params?: Record<string, unknown>): unknown
@@ -195,6 +197,9 @@ export class Director {
   resultAt = NaN
   /** The ending's hood contact and result gags (src/game/ending.ts). */
   readonly ending: Ending
+  /** This round runs the V2 beginner duel (roundStart.controls): its events are acted by `v2a` (director-v2.ts). */
+  private v2 = false
+  private readonly v2a: V2Director
 
   constructor(cast: Cast, cam: CameraRig, opts: DirectorOptions = {}) {
     this.cast = cast
@@ -217,17 +222,85 @@ export class Director {
       act: (a, clip, t, data) => this.act(a, clip, t, data),
       cue: (name, t, params) => this.cue(name, t, params),
     })
+    this.v2a = new V2Director(this.v2Port())
   }
 
-  /** The shot the camera rests on between beats. */
-  private get home(): 'combat' | 'title' {
-    return this.attract ? 'title' : 'combat'
+  /** The shot the camera rests on between beats (V2: the still duel framing, both cats whole). */
+  private get home(): 'combat' | 'title' | 'duel' {
+    return this.attract ? 'title' : this.v2 ? 'duel' : 'combat'
   }
 
   /** Real fights get the close framing (chew close-up, tell push, recoil pull-back); the attract demo keeps the
-   *  title lens and the instant replay keeps its own angles. */
+   *  title lens and the instant replay keeps its own angles. V2 keeps the lens still through the decision. */
   private get closeCam(): boolean {
-    return !this.replay && !this.attract
+    return !this.replay && !this.attract && !this.v2
+  }
+
+  /** What the V2 presentation uses of this director (director-v2.ts). */
+  private v2Port(): V2Port {
+    const d = this
+    return {
+      get cast() {
+        return d.cast
+      },
+      get cam() {
+        return d.cam
+      },
+      get reducedMotion() {
+        return d.reducedMotion
+      },
+      get replay() {
+        return d.replay
+      },
+      get attract() {
+        return d.attract
+      },
+      get koPending() {
+        return d.koPending
+      },
+      get ended() {
+        return d.outcome !== null
+      },
+      get lastContact() {
+        return d.lastContact
+      },
+      set lastContact(t: number) {
+        d.lastContact = t
+      },
+      act: (a, clip, t, data) => d.act(a, clip, t, data),
+      at: (t, fn) => d.at(t, fn),
+      cue: (name, t, params) => d.cue(name, t, params),
+      stopCue: (h, t) => {
+        if (h) d.audio?.stop?.(h, t)
+      },
+      show: (t) => d.show(t),
+      contact: (t, attacker, victim, clip, data, dir, kick) => d.contact(t, attacker, victim, clip, data, dir, kick),
+      silence: (t) => d.tellSilence(t),
+      spectatorsOoh: (k) => d.spectatorsOoh(k),
+      chainKick: (k) => d.chainKick(k),
+      bounceKick: (k) => d.bounceKick(k),
+      glint: (t) => {
+        d.chargeGlowT = t
+      },
+      rand: () => d.rng.next(),
+    }
+  }
+
+  /** V2: Cash's warning on screen (show ms) for the fx trail (fx/layer.ts FxClock.warn). */
+  warn(): FxWarn | null {
+    const w = this.v2 ? this.v2a.warn : null
+    if (!w) return null
+    return { from: this.show(w.from), until: w.until === Infinity ? Infinity : this.show(w.until), swipe: w.swipe }
+  }
+
+  /** V2's warning silence at t: the jaw stops, the la-wu after t is chopped and the street ducks (the classic tell's). */
+  private tellSilence(t: number): void {
+    const cash = this.cast.cash
+    cash.chew = cash.chew ? { ...cash.chew, end: Math.min(cash.chew.end, t) } : null
+    this.cancelBeats(t)
+    if (this.chewEndT > t) this.chewEndT = t
+    if (this.audio?.tell) this.audio.tell(t, 520, -10)
+    else this.audio?.duckAmbience?.(t, -10, 520)
   }
 
   /** Cash's body centre in flight (between pelvis and head): steadier than the tumbling head, and it keeps the
@@ -303,6 +376,14 @@ export class Director {
   // ── events ─────────────────────────────────────────────────────────────
   handle(e: GameEvent): void {
     const { mango, cash } = this.cast
+    if (e.type === 'roundStart') this.v2 = e.controls === 'beginner'
+    // V2 rounds: the beginner duel's own acting first (director-v2.ts); what it leaves (the chew, the ending) runs below
+    if (this.v2 && this.v2a.handle(e)) return
+    this.handleShared(e, mango, cash)
+    if (this.v2) this.v2a.after(e)
+  }
+
+  private handleShared(e: GameEvent, mango: CatActor, cash: CatActor): void {
     switch (e.type) {
       case 'roundStart':
         this.reset(e.t, e.seed, e.introMs)
@@ -1230,6 +1311,8 @@ export class Director {
     // contacts and IK after every cat has posed, so paws read this frame's cheeks
     for (const a of this.cast.all) if (a.holder.visible && !this.cast.culling?.skip(a, now)) a.solveContacts()
     this.cam.update(now, aspect)
+    // V2: the nerve bars drop on the visible contacts (whatever a driver copied into them from the events)
+    if (this.v2) Object.assign(this.nerveShown, this.v2a.nerve)
   }
 
   private updateTension(t: number): void {

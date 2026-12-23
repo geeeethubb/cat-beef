@@ -35,9 +35,21 @@ export interface FxCast {
   readonly mango: FxActor
   readonly cash: FxActor
 }
-/** The director's sim → show time map (KO slow-mo). */
+/**
+ * V2: Cash's warning as the director reports it (show ms). The trail draws where his paw will go, from the cocked paw
+ * along the swipe's own arc to Mango's near cheek, from `from` until `until` (the swipe leaves, Mango ducks or the
+ * round ends; Infinity while the lesson's warning waits).
+ */
+export interface FxWarn {
+  readonly from: number
+  readonly until: number
+  readonly swipe: 1 | 2
+}
+
+/** The director's sim → show time map (KO slow-mo), and (V2) the warning on screen. */
 export interface FxClock {
   show(simT: number): number
+  warn?(): FxWarn | null
 }
 
 export interface FxOptions {
@@ -152,6 +164,8 @@ export class ImpactFx {
   private lastSim = Number.NaN
   private lastShow = Number.NaN
   private clock: FxClock | null = null
+  /** V2: the warning this frame (drawn as the swipe trail), or null. */
+  private warnNow: FxWarn | null = null
   private showNow = 0
   private reduced = false
   private spawned = 0
@@ -260,6 +274,7 @@ export class ImpactFx {
     this.lastShow = showNow
     this.showNow = showNow
     this.reduced = this.opts.reducedMotion?.() ?? false
+    this.warnNow = clock.warn?.() ?? null
     this.facesAt = Number.NaN
     this.cameraBasis()
     this.record(showNow)
@@ -900,8 +915,14 @@ export class ImpactFx {
     let any = false
     for (const e of this.effects) any ||= e.live
     for (const t of this.trails) any ||= t.live
+    const w = this.warnNow
+    const warn = w !== null && this.showNow >= w.from && this.showNow <= w.until + T.warn.fadeMs
     sb.begin()
     rb.begin()
+    if (warn) {
+      this.ensureFaces()
+      this.drawWarn(w)
+    }
     const n = this.drawn
     n.stars = n.flashes = n.sparks = n.dust = 0
     if (any) {
@@ -1163,6 +1184,94 @@ export class ImpactFx {
       o.a = Math.min(1, D.opacity * fadeIn * (1 - u) ** 1.6 * (fur ? 1.3 : 1)) * guard
       o.over = 1
       this.put('dust')
+    }
+  }
+
+  /**
+   * V2: the swooping trail of Cash's warning, where his paw will go: from just off the cocked paw along the swipe's own
+   * arc (the strike clip's: a bezier lifted at its middle) to just short of Mango's near cheek. It draws itself on
+   * from the paw in drawMs, a brighter band flows along it toward Mango every flowMs (held still in reduced motion),
+   * and it fades out over fadeMs once the swipe leaves or Mango ducks. A chevron points it at his face. Faces stay
+   * clear (the guard).
+   */
+  private drawWarn(w: FxWarn): void {
+    const W = T.warn
+    const now = this.showNow
+    const age = now - w.from
+    const fade = now <= w.until ? 1 : Math.max(0, 1 - (now - w.until) / W.fadeMs)
+    if (fade <= 0) return
+    const { mango, cash } = this.cast
+    const p0 = cash.rig.worldPos('socket_paw_L', this.v1)
+    const cheek = mango.rig.worldPos('socket_cheek_R', this.v2)
+    const out = this.v3.copy(cheek).sub(mango.rig.worldPos('socket_mouth', this.v4))
+    if (out.lengthSq() > 1e-10) out.normalize().multiplyScalar(0.012)
+    const goal = this.v2.add(out)
+    const ctrl = this.v3.copy(p0).lerp(goal, 0.5)
+    ctrl.y += W.liftM
+    const grow = smooth(0, 1, age / W.drawMs)
+    const P = this.ribbons.points
+    const pts = this.pts
+    const u0 = W.startU
+    const u1 = u0 + (W.endU - u0) * grow
+    // the flowing band's place along the stroke (0..1), still in reduced motion
+    const flow = this.reduced ? -1 : ((age % W.flowMs) / W.flowMs) * 1.4 - 0.2
+    const b = this.v4
+    for (let k = 0; k < P; k++) {
+      const s = k / (P - 1)
+      const u = u0 + (u1 - u0) * s
+      const m = 1 - u
+      b.set(m * m * p0.x + 2 * m * u * ctrl.x + u * u * goal.x, m * m * p0.y + 2 * m * u * ctrl.y + u * u * goal.y, m * m * p0.z + 2 * m * u * ctrl.z + u * u * goal.z)
+      pts[k * 4] = b.x
+      pts[k * 4 + 1] = b.y
+      pts[k * 4 + 2] = b.z
+      const band = flow < -0.5 ? 0 : Math.exp(-(((s - flow) / 0.14) ** 2))
+      pts[k * 4 + 3] = fade * (W.opacity + (1 - W.opacity) * band)
+    }
+    const cyan = this.col.struck
+    const core = this.col.line
+    // the stroke: thin off the paw, widest toward Mango, a rounded head
+    const r = this.ribbons.claim()
+    if (r < 0) return
+    for (let k = 0; k < P; k++) {
+      const s = k / (P - 1)
+      const taper = Math.min(1, 0.25 + 1.1 * s) * Math.min(1, (1 - s) * 6 + 0.15)
+      const hw = W.halfWidthM * taper
+      this.ribbonPoint(r, k, hw, 0, RIBBON_LINE, cyan, pts[k * 4 + 3]! * this.guardAt(k, 0, hw), s)
+    }
+    const r2 = this.ribbons.claim()
+    if (r2 >= 0)
+      for (let k = 0; k < P; k++) {
+        const s = k / (P - 1)
+        const hw = W.coreHalfWidthM * Math.min(1, 0.3 + s) * Math.min(1, (1 - s) * 6 + 0.1)
+        this.ribbonPoint(r2, k, hw, 0, RIBBON_LINE, core, 0.85 * pts[k * 4 + 3]! * this.guardAt(k, 0, hw), s)
+      }
+    // the chevron at the head, once the stroke has reached it: two short strokes back from the tip, either side
+    if (grow < 0.98) return
+    const tip = this.v1.set(pts[(P - 1) * 4]!, pts[(P - 1) * 4 + 1]!, pts[(P - 1) * 4 + 2]!)
+    const tx = pts[(P - 1) * 4]! - pts[(P - 3) * 4]!
+    const ty = pts[(P - 1) * 4 + 1]! - pts[(P - 3) * 4 + 1]!
+    const tz = pts[(P - 1) * 4 + 2]! - pts[(P - 3) * 4 + 2]!
+    const tl = Math.hypot(tx, ty, tz) || 1
+    const dir = this.v2.set(tx / tl, ty / tl, tz / tl)
+    // across the stroke, in the screen plane
+    const toCam = this.v3.subVectors(this.camPos, tip).normalize()
+    const side = toCam.cross(dir).normalize()
+    const a = fade * (W.opacity + 0.15)
+    for (const sgn of [1, -1]) {
+      const rc = this.ribbons.claim()
+      if (rc < 0) return
+      for (let k = 0; k < P; k++) {
+        const s = k / (P - 1)
+        const back = W.chevronM * (1 - s)
+        pts[k * 4] = tip.x - dir.x * back + side.x * back * 0.8 * sgn
+        pts[k * 4 + 1] = tip.y - dir.y * back + side.y * back * 0.8 * sgn
+        pts[k * 4 + 2] = tip.z - dir.z * back + side.z * back * 0.8 * sgn
+      }
+      for (let k = 0; k < P; k++) {
+        const s = k / (P - 1)
+        const hw = W.halfWidthM * 0.8 * Math.min(1, 0.4 + s)
+        this.ribbonPoint(rc, k, hw, 0, RIBBON_LINE, cyan, a * this.guardAt(k, 0, hw), s)
+      }
     }
   }
 
