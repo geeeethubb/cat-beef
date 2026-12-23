@@ -10,7 +10,7 @@ How the recordings become the game's voice bank:
 
 All 24 were retrieved on 2026-12-22, and each licence was read on the sound's own page (BigSoundBank) or in its file page's wikitext (Wikimedia Commons) the same day. Copies of those pages are kept next to each download.
 
-Requests used the generic User-Agent `cat-beef-tools/1.0`. BigSoundBank's download button leads to an anti-bot page, which was not worked around. The files are the public OGG previews each sound page links (`/UPLOAD/ogg/NNNN.ogg`).
+The 24 downloads of 2026-12-22 sent the User-Agent `cat-beef-tools/1.0`. Since then `fetch.py` sends the generic `sound-fetch/1.0`, which names no project, and the sound's public page as Referer, nothing else. BigSoundBank's download button leads to an anti-bot page, which was not worked around. The files are the public OGG previews each sound page links (`/UPLOAD/ogg/NNNN.ogg`).
 
 ## Edits applied to every clip
 

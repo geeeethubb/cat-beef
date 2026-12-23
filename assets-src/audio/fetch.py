@@ -5,8 +5,8 @@
 
 Every source goes into its own folder and is checked against the size and SHA-256 recorded in
 sources.json before build.py may read it; a file that does not match is reported, never replaced.
-Downloads are data: nothing in captures/audio-src/ is ever run or imported. The requests carry a generic
-User-Agent and the sound's public page as Referer, nothing else.
+Downloads are data: nothing in captures/audio-src/ is ever run or imported. The requests carry the generic
+User-Agent 'sound-fetch/1.0' (no project name) and the sound's public page as Referer, nothing else.
 """
 from __future__ import annotations
 
@@ -22,7 +22,9 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 SRC_DIR = os.path.join(ROOT, 'captures', 'audio-src')
-UA = 'cat-beef-tools/1.0'
+# A generic client name: requests name no project. (The 24 downloads of 2026-12-22 sent 'cat-beef-tools/1.0';
+# SOURCES.md keeps that note.)
+UA = 'sound-fetch/1.0'
 
 
 def sha256(path: str) -> str:
