@@ -257,6 +257,124 @@ def phone_rms_db(x: np.ndarray, sr: int) -> float:
     return float(10 * np.log10(np.mean(y * y) + 1e-20))
 
 
+def band_rms_db(x: np.ndarray, sr: int, lo: float, hi: float) -> float:
+    """RMS level (dBFS) of `x` between `lo` and `hi` Hz (FFT mask): the low end a headphone carries."""
+    X = np.fft.rfft(np.asarray(x, dtype=np.float64))
+    f = np.fft.rfftfreq(len(x), 1 / sr)
+    X[(f < lo) | (f > hi)] = 0
+    y = np.fft.irfft(X, len(x))
+    return float(10 * np.log10(np.mean(y * y) + 1e-20))
+
+
+def low_shelf(x: np.ndarray, sr: int, gain_db: float, corner: float = 250.0, top: float = 400.0) -> np.ndarray:
+    """A zero-phase low shelf (FFT): `gain_db` below `corner` Hz, easing (raised cosine) to 0 dB at `top` Hz.
+    Circular like phone_weight, so a loop body is shelved as it plays, round and round."""
+    X = np.fft.rfft(np.asarray(x, dtype=np.float64))
+    f = np.fft.rfftfreq(len(x), 1 / sr)
+    w = np.clip((f - corner) / (top - corner), 0.0, 1.0)
+    g_db = gain_db * 0.5 * (1 + np.cos(np.pi * w))
+    return np.fft.irfft(X * 10 ** (g_db / 20), len(x)).astype(np.float32)
+
+
+def level_low(x: np.ndarray, sr: int, part: tuple[int, int], under_db: float, lo: float = 70.0, hi: float = 350.0,
+              cut_db: float = 20.0, lift_db: float = 6.0, corner: float = 250.0, top: float = 400.0) -> tuple[np.ndarray, float]:
+    """Shelve `x`'s low end (low_shelf from `corner` to `top` Hz) so its `lo`-`hi` Hz RMS over `part` (samples [a, b))
+    sits `under_db` under its phone-band RMS there (within 0.2 dB; the shelf at most `cut_db` down or `lift_db` up).
+    Returns the audio and the shelf (dB)."""
+    a, b = part
+    g = 0.0
+    y = np.asarray(x, dtype=np.float32)
+    for _ in range(8):
+        seg_ = y[a:b]
+        err = (phone_rms_db(seg_, sr) - under_db) - band_rms_db(seg_, sr, lo, hi)
+        if abs(err) < 0.2:
+            break
+        g = float(np.clip(g + err, -cut_db, lift_db))
+        y = low_shelf(x, sr, g, corner, top)
+    return y, g
+
+
+# The game's chain for a held growl (src/audio/synth/sampled.ts: its low-pass, open after 0.4 s, then presence():
+# a 70 Hz high-pass and the 1.5 kHz lift), as WebAudio's biquads: (type, Hz, Q, dB). A low or high pass takes its Q
+# in dB, a peaking filter a plain Q. tests/audio-loops.test.ts checks these against the game's own numbers.
+GROWL_CHAIN = (('lowpass', 6000.0, 0.5, 0.0), ('highpass', 70.0, 0.7, 0.0), ('peaking', 1500.0, 0.8, 9.0))
+
+
+def biquad(kind: str, hz: float, q: float, gain_db: float, sr: int) -> tuple[np.ndarray, np.ndarray]:
+    """WebAudio's BiquadFilterNode coefficients (b, a; a[0] = 1) for a lowpass, highpass or peaking filter."""
+    w0 = 2 * np.pi * hz / sr
+    cw, sw = np.cos(w0), np.sin(w0)
+    if kind in ('lowpass', 'highpass'):
+        al = sw / (2 * 10 ** (q / 20))
+        b = [(1 - cw) / 2, 1 - cw, (1 - cw) / 2] if kind == 'lowpass' else [(1 + cw) / 2, -(1 + cw), (1 + cw) / 2]
+        a = [1 + al, -2 * cw, 1 - al]
+    elif kind == 'peaking':
+        A = 10 ** (gain_db / 40)
+        al = sw / (2 * q)
+        b = [1 + al * A, -2 * cw, 1 - al * A]
+        a = [1 + al / A, -2 * cw, 1 - al / A]
+    else:
+        raise ValueError(kind)
+    return np.array(b) / a[0], np.array(a) / a[0]
+
+
+def through_chain(x: np.ndarray, sr: int, cyclic: bool, chain=GROWL_CHAIN) -> np.ndarray:
+    """`x` through `chain` (each biquad's complex response, by FFT): a loop circularly, as it plays round and round;
+    a one-shot padded with silence first, so its end does not ring into its start."""
+    x = np.asarray(x, dtype=np.float64)
+    n = len(x)
+    pad = 0 if cyclic else int(0.1 * sr)
+    X = np.fft.rfft(np.concatenate([x, np.zeros(pad)]))
+    z = np.exp(-2j * np.pi * np.fft.rfftfreq(n + pad, 1.0))
+    h = np.ones_like(z)
+    for kind, hz, q, g in chain:
+        b, a = biquad(kind, hz, q, g, sr)
+        h *= (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
+    return np.fft.irfft(X * h, n + pad)[:n]
+
+
+def trim_peaks(x: np.ndarray, sr: int, part: tuple[int, int | None], crest_db: float, cyclic: bool,
+               attack: float = 0.003, release: float = 0.04, block: float = 0.0005) -> tuple[np.ndarray, float]:
+    """Pull every peak of `x` as the game plays it (through_chain) down to `crest_db` over its phone-band RMS over
+    `part` (samples [a, b)), so the take stays under the master limiter however it is levelled after. A smooth gain:
+    down over `attack` s before each peak (look-ahead), back over `release` s; round the wrap of a loop. Only the
+    peaks move: in a growl a few of its throat's pulses. Returns the audio and the deepest cut (dB)."""
+    y = np.asarray(x, dtype=np.float64).copy()
+    n = len(y)
+    a, b = part
+    B = max(1, int(round(block * sr)))
+    nb = -(-n // B)
+    la_b = max(1, int(np.ceil(attack * sr / B)))
+    A = la_b * B
+    r = np.exp(-B / (release * sr))
+    deepest = 0.0
+    for _ in range(6):
+        ceil = phone_rms_db(y[a:b], sr) + crest_db
+        z = through_chain(y, sr, cyclic)
+        need = np.minimum(0.0, ceil - 20 * np.log10(np.abs(z) + 1e-12))
+        if need.min() > -0.02:
+            break
+        nb_need = np.concatenate([need, np.zeros(nb * B - n)]).reshape(nb, B).min(axis=1)
+        la = nb_need.copy()
+        for d in range(1, la_b + 1):
+            la = np.minimum(la, np.roll(nb_need, -d) if cyclic else np.concatenate([nb_need[d:], np.zeros(d)]))
+        # back to 0 dB with the release, block by block (twice round a loop, so its wrap is settled)
+        g = np.empty(nb)
+        prev = 0.0
+        for _lap in range(2 if cyclic else 1):
+            for i in range(nb):
+                prev = min(la[i], prev * r)
+                g[i] = prev
+        gs = np.repeat(g, B)[:n]
+        # the attack eased: each sample averages the gain over the look-ahead before it, still under every peak's need
+        c = np.concatenate([gs[-A:] if cyclic else np.zeros(A), gs])
+        cs = np.concatenate([[0.0], np.cumsum(c)])
+        sm = (cs[A + 1:] - cs[:-A - 1]) / (A + 1)
+        y *= 10 ** (sm / 20)
+        deepest = min(deepest, float(sm.min()))
+    return y.astype(np.float32), deepest
+
+
 def level_slow(x: np.ndarray, sr: int, win: float = 0.15, strength: float = 0.8, limit_db: float = 9.0) -> np.ndarray:
     """Even out a loop body's slow swells (a growl's breath effort) and keep its fast pulsing: the phone band's
     level in a `win` Hann window is pulled `strength` of the way to the body's mean, at most `limit_db` either

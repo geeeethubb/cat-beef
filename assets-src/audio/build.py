@@ -231,11 +231,26 @@ TAIL_PLAYED = ('tail', 0.3)
 # Mango's held growl (bsb-0658). The loops: the steady middle of five long growls (s), each inside the growl's
 # plateau (no 20 ms frame more than 10 dB under its median in the phone band before the crossfade).
 GROWL_LOOPS = [(0.30, 1.80), (5.50, 7.30), (10.97, 12.50), (20.48, 21.97), (35.25, 36.90)]
+# ...and the onsets: growls that start hard in the band a phone plays (s, each with its start inside). The second
+# was 14.7-16.0 s, a growl with next to nothing under 250 Hz (70-350 Hz 14 dB under its phone band, where the
+# others sit 5-7 dB under): lifted to the others' weight it carried its breath's low thump (holds 8.6 dB lighter
+# after the handoff than at 0.15 s, over 48 holds; 6.5 dB with this one).
+GROWL_ONSETS = [(10.95, 12.7), (44.85, 46.3), (41.7, 43.1), (48.7, 50.1)]
 GROWL_LOOP_XF = 0.2
 # Phone-band RMS (dBFS) of every growl take: a loop over all of it, an onset over its body after the lifted
 # bite and before its fade (GROWL_ON_BODY, s: where the loop takes over in the game, 0.26-0.36 s).
 GROWL_PHONE_DB = -21.0
 GROWL_ON_BODY = (0.2, 0.36)
+# ...and their low end (70-350 Hz, the weight headphones and laptops carry), shelved (catdsp.level_low) to sit this
+# far under the phone band over the same part. Levelled on the phone band alone, the deep loops (1, 3, 4) carried
+# 8 dB more low end than the phone band and the onsets 5-15 dB less: a hold turned heavier 0.3 s in, at the handoff
+# (+5.9 dB median, +14.6 dB worst over 48 holds), and some presses were heavier than others.
+GROWL_LOW_UNDER = 6.5
+# ...and their peaks as the game plays them (catdsp.GROWL_CHAIN: the 1.5 kHz lift raises a growl's throat pulses),
+# trimmed (catdsp.trim_peaks) to this far over the phone band (dB): a loop at most 14.2 dB, -6.8 dBFS at its
+# level, which the hold's swell, gain, pan and the master bring to -8.9 dBFS, under the master limiter's -8 dBFS
+# (it had peaked at -2.7 dBFS, compressing the whole mix by itself). An onset plays without the swell: 15.6 dB.
+GROWL_CREST = {'loop': 14.2, 'on': 15.6}
 # The sleeper's purr loop (bsb-0436, s): a stretch whose breath turns are short (the old one held a 55 ms turn).
 PURR_LOOP = (5.30, 9.15)
 
@@ -326,21 +341,26 @@ def build_clips() -> list[dict]:
     # that takes over from an onset carries its level on; the game's envelope then swells the hold.
     noise_0658 = seg('bsb-0658', 26.6, 27.6)
     rms = lambda a: float(np.sqrt(np.mean(a ** 2)) + 1e-9)  # noqa: E731
-    onsets = [(10.95, 12.7), (14.7, 16.0), (41.7, 43.1), (48.7, 50.1)]
-    for k, (a, b) in enumerate(onsets):
+    for k, (a, b) in enumerate(GROWL_ONSETS):
         y = D.clean(seg('bsb-0658', a, b), SR, hp_hz=70, gate_db=8, noise_from=noise_0658)
         on = onset_index(y, -24)
         # the press bites: start 20 ms before the growl's 20 ms level is within 8 dB of full voice
         t20, r20 = D.frame_rms(y[on:on + int(0.6 * SR)], SR, 0.02, 0.002)
         d20 = 20 * np.log10(r20 + 1e-9)
         o2 = on + max(0, int(t20[int(np.argmax(d20 >= d20.max() - 8.0))] * SR) - int(0.02 * SR))
+        # its low end shelved to the phone band's level over the body (GROWL_LOW_UNDER), as every loop's
+        y, low = D.level_low(y, SR, (o2 + int(GROWL_ON_BODY[0] * SR), o2 + int(GROWL_ON_BODY[1] * SR)), GROWL_LOW_UNDER, lift_db=9.0)
+        print(f'  mango.growl.on.{k}: low end {low:+.1f} dB')
         g = y[o2:o2 + int(0.42 * SR)].copy()
         # ...and on a phone: lift a soft first 100 ms (as heard above 350 Hz) up to the growl's body, so
-        # every take answers the press as the synthesized growl did (at most +12 dB, gone by 200 ms)
-        pw = D.phone_weight(g, SR)
+        # every take answers the press as the synthesized growl did (at most +12 dB, gone by 200 ms). Only the
+        # band above 350 Hz is lifted: the bite's low end lifted with it set the onsets' full-band peak.
+        pw = D.phone_weight(y, SR)[o2:o2 + len(g)]
         lift = float(np.clip(rms(pw[int(0.1 * SR):]) / rms(pw[:int(0.06 * SR)]), 1.0, 4.0))
         t = np.arange(len(g)) / SR
-        g *= np.interp(t, [0.0, 0.1, 0.2], [lift, lift, 1.0]).astype(np.float32)
+        g = (g - pw + pw * np.interp(t, [0.0, 0.1, 0.2], [lift, lift, 1.0])).astype(np.float32)
+        g, cut = D.trim_peaks(g, SR, (int(GROWL_ON_BODY[0] * SR), int(GROWL_ON_BODY[1] * SR)), GROWL_CREST['on'], False)
+        print(f'  mango.growl.on.{k}: peaks {cut:+.1f} dB')
         # its body up to where the loop takes over (0.26-0.36 s in the game) sets its level
         add(f'mango.growl.on.{k}', g, 'mango.growl.on', fout=0.06, phone_on=GROWL_ON_BODY, target=GROWL_PHONE_DB)
         # short frustrated growls (bap blocked): the same hard starts, a quick swell and cut-off
@@ -358,7 +378,16 @@ def build_clips() -> list[dict]:
         body = y[int(0.3 * SR):len(y) - int(0.3 * SR)]
         # a held growl holds: its slow breath swells (7-13 dB over 200 ms in these takes) evened out round the
         # loop, its throat pulsing kept, so no stretch of a hold sags wherever the loop starts
-        loop = D.level_slow(matched_loop(body, GROWL_LOOP_XF), SR)
+        # Its low end is shelved to the phone band's level (GROWL_LOW_UNDER; circular, so the seam stays whole)
+        # before the evening and trimmed after it (the evening lifts the deep moments, low end and all).
+        loop, low = D.level_low(matched_loop(body, GROWL_LOOP_XF), SR, (0, None), GROWL_LOW_UNDER)
+        trims = []
+        for _ in range(3):
+            loop = D.level_slow(loop, SR)
+            loop, trim = D.level_low(loop, SR, (0, None), GROWL_LOW_UNDER, cut_db=6.0, lift_db=6.0)
+            trims.append(trim)
+        loop, cut = D.trim_peaks(loop, SR, (0, None), GROWL_CREST['loop'], True)
+        print(f'  mango.growl.loop.{k}: low end {low:+.1f} dB, then ' + ', '.join(f'{t:+.1f}' for t in trims) + f'; peaks {cut:+.1f} dB')
         add(f'mango.growl.loop.{k}', loop, 'mango.growl.loop', fin=0, fout=0, loop=True, phone_on=(0.0, None), target=GROWL_PHONE_DB,
             src='bsb-0658')
 
@@ -554,16 +583,21 @@ def write_levels(entries: list[dict], kbps: int) -> None:
             holes = D.level_holes(db, cyclic=True)
             if holes:
                 raise SystemExit(f"{e['id']} drops out after the codec: {holes}")
-        lines.append(f'  "{e["id"]}": {{"dur": {e["dur"]:.5f}, "loop": {"true" if loop else "false"}, "db": [{", ".join(f"{v:.1f}" for v in db)}]}}')
+        # a growl take's peak as the game plays it (catdsp.GROWL_CHAIN; a loop round its wrap)
+        peak = ''
+        if e['group'].startswith('mango.growl.'):
+            peak = f', "chainPeakDb": {20 * np.log10(np.abs(D.through_chain(y, SR, loop)).max() + 1e-12):.2f}'
+        lines.append(f'  "{e["id"]}": {{"dur": {e["dur"]:.5f}, "loop": {"true" if loop else "false"}{peak}, "db": [{", ".join(f"{v:.1f}" for v in db)}]}}')
     data = open(OUT_MP3, 'rb').read()
     head = {
-        'note': 'GENERATED by assets-src/audio/build.py: the phone-band level of the held voices as decoded from the sprite '
-                '(tests/audio-loops.test.ts). Do not edit.',
+        'note': 'GENERATED by assets-src/audio/build.py: the phone-band level of the held voices as decoded from the sprite, '
+                'and the growl takes\' peaks through the game\'s chain (tests/audio-loops.test.ts). Do not edit.',
         'sprite': {'file': os.path.basename(OUT_MP3), 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'kbps': kbps},
         'sampleRate': SR,
         'decoderDelayMs': round(delay * 1000, 4),
         'frames': {'win': int(round(SR * D.FRAME_WIN)), 'hop': int(round(SR * D.FRAME_HOP)), 'unit': 'samples at sampleRate',
                    'band': '2nd-order Butterworth high-pass at 350 Hz', 'loops': 'measured round the wrap'},
+        'chain': [list(f) for f in D.GROWL_CHAIN],
     }
     body = ',\n'.join(f' {json.dumps(k)}: {json.dumps(v)}' for k, v in head.items())
     with open(OUT_LEVELS, 'w', encoding='utf-8', newline='\n') as f:

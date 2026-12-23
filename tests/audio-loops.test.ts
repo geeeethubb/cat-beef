@@ -21,10 +21,18 @@ import { fileURLToPath } from 'node:url'
 import { createAudio } from '../src/audio/engine.ts'
 import { findMarker, groupClips, setSampleBankForTest } from '../src/audio/samples.ts'
 import { BANK } from '../src/audio/samples/bank.ts'
+import { CUES } from '../src/audio/cues.ts'
+import { dbToGain } from '../src/audio/dsp.ts'
+import { BUS_DB, LIMITER } from '../src/audio/mix.ts'
+import { GROWL_ONSET, GROWL_PAN } from '../src/audio/synth/creatures.ts'
+import { BITE, GROWL_GAIN, GROWL_HOLD, PRESENCE } from '../src/audio/synth/sampled.ts'
+import { audio as audioTuning } from '../src/tuning.ts'
 
 interface ClipLevels {
   dur: number
   loop: boolean
+  /** a growl take's peak (dBFS) through the game's chain (`chain`); a loop round its wrap */
+  chainPeakDb?: number
   db: number[]
 }
 interface Levels {
@@ -32,6 +40,8 @@ interface Levels {
   sampleRate: number
   /** frame length and hop, in samples at sampleRate */
   frames: { win: number; hop: number }
+  /** the growl's filters as build.py applies them to measure its peaks: [type, Hz, Q, dB] */
+  chain: Array<[string, number, number, number]>
   clips: Record<string, ClipLevels>
 }
 
@@ -137,6 +147,29 @@ describe('loop continuity (the decoded sprite)', () => {
         for (let j = 0; j < 20; j++) acc += p[(i + j) % p.length]!
         const d = dB(acc / 20) - ref
         assert.ok(Math.abs(d) <= 3, `${c.id}: 100 ms at ${(i * HOP).toFixed(3)} s sits ${d.toFixed(1)} dB off its median`)
+      }
+    }
+  })
+
+  test('a held growl alone stays under the master limiter: every take, at its loudest moment in a hold', () => {
+    // build.py measures each take's peak through the growl's filters (sampled.ts: the low-pass at its open 6 kHz,
+    // then presence(): the 70 Hz high-pass and the lift), which must be the game's own
+    assert.deepEqual(LEVELS.chain, [['lowpass', 6000, 0.5, 0], ['highpass', 70, 0.7, 0], ['peaking', PRESENCE.hz, PRESENCE.q, PRESENCE.db]])
+    // then the hold's gains on the louder channel: the growl's level and cue, its bus, the master and its pan
+    const panL = Math.cos(((GROWL_PAN + 1) / 2) * (Math.PI / 2))
+    const path = 20 * Math.log10(GROWL_GAIN * dbToGain(CUES.growl.gainDb + BUS_DB.voice) * audioTuning.master * panL)
+    // a loop plays under the swell; an onset at most at full voice (its bite is under 1, and it has handed over
+    // to the loop before the hold builds to 1 at GROWL_HOLD.full)
+    assert.ok(Math.min(1, GROWL_ONSET.body * BITE) <= 1 && GROWL_HOLD.handoff[1] <= GROWL_HOLD.full)
+    const at = { loop: 20 * Math.log10(GROWL_HOLD.swell), on: 0 }
+    for (const [kind, group] of [['loop', 'mango.growl.loop'], ['on', 'mango.growl.on']] as const) {
+      for (const i of groupClips(group)) {
+        const id = BANK.clips[i]!.id
+        const peak = LEVELS.clips[id]!.chainPeakDb
+        assert.ok(peak !== undefined, `${id}: no chain peak in levels.json`)
+        const out = peak + path + at[kind]
+        // 0.5 dB to spare for a hold's pitch (rate 1.04 and the cue's pitch spread)
+        assert.ok(out <= LIMITER.thresholdDb - 0.5, `${id}: peaks at ${out.toFixed(2)} dBFS in a hold, over the limiter's ${LIMITER.thresholdDb} dBFS threshold`)
       }
     }
   })

@@ -274,7 +274,7 @@ function groupOf(index: number, base: string): string {
 // ── growl, reactions, hurt, crowd, purr ──────────────────────────────────────
 
 /** The growl's level (it sits about 7 dB under the chew, as the synthesized growl did), and its rasp's. */
-const GROWL_GAIN = dbToGain(1)
+export const GROWL_GAIN = dbToGain(1)
 const RASP_GAIN = dbToGain(7)
 /** A recorded growl swells more slowly than the synth: its first instant gets a bigger bite (× GROWL_ONSET). */
 export const BITE = 1.5

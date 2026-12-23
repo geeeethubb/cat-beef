@@ -23,6 +23,8 @@ export interface GrowlParams extends PanParams {}
 
 /** Growl onset (linear gains): the envelope's bite at 12 ms, where it settles at 70 ms, and the rasp burst. */
 export const GROWL_ONSET = { body: 0.66, settle: 0.5, rasp: 0.8 } as const
+/** Mango's growl sits left of centre (equal-power pan). */
+export const GROWL_PAN = -0.25
 
 /**
  * Mango's held growl: two slightly detuned saws at 70→96 Hz (the charge builds over 400 ms), irregular
@@ -30,7 +32,7 @@ export const GROWL_ONSET = { body: 0.66, settle: 0.5, rasp: 0.8 } as const
  * and an /ə/-/o/ formant set. Release drops the pitch as it fades.
  */
 export const growl: Synth<GrowlParams> = (s, p) => {
-  const rec = sampledGrowl(s, p.pan ?? -0.25, GROWL_ONSET)
+  const rec = sampledGrowl(s, p.pan ?? GROWL_PAN, GROWL_ONSET)
   if (rec) return rec
   const { g, t, ctx } = s
   const k = st(s.semis)
@@ -104,7 +106,7 @@ export const growl: Synth<GrowlParams> = (s, p) => {
   rn.connect(rbp)
   rbp.connect(rg)
   rg.connect(outG)
-  toOut(s, outG, p.pan ?? -0.25)
+  toOut(s, outG, p.pan ?? GROWL_PAN)
   return {
     end: Infinity,
     release: (at) => {
