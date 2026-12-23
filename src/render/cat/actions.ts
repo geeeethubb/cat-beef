@@ -557,22 +557,34 @@ const defs = {
     },
   },
   boop: {
-    dur: 900,
+    dur: actingV2.lesson.boopMs,
     group: 'react',
     exclusive: true,
     snap: true,
     fn(p, t, a) {
-      // The lesson's playful bap lands: his cheek wobbles (a damped jiggle, no hit), a blink, an indignant brow
+      // The lesson's playful bap lands, and it is the first laugh (cycle 2, C2R1-06: the jiggle alone was too small at
+      // phone size): his head whips round toward the lens, the cheek wobbles, eyes squeezed and ears flat; a beat of
+      // stunned stillness; then he turns his head back slowly, chin up, and stares Mango down from under flat lids and
+      // an angry brow, the paw still up at his mouth (the lens is on his face: director-v2 playBap). No damage.
       const dir = a.lensSide
+      const D = actingV2.lesson.boopMs
       const w = Math.exp(-t / 220) * Math.sin(t * 0.045) * ramp(t, 0, 20, 'snap')
       const sq = envelope(t, 10, 40, 160)
-      p.rot('head', -3 * sq, 6 * w * dir, 9 * w * dir).rot('neck', 0, 2 * w * dir, 3 * w * dir)
+      // the whip: out in 60 ms, held stunned, then the slow turn back (300-760 ms)
+      const whip = ramp(t, 0, 60, 'snap') * (1 - ramp(t, 300, 760, 'inOut'))
+      const stare = ramp(t, 420, 820, 'inOut') * (1 - ramp(t, D - 200, D, 'inOut'))
+      p.rot('head', -3 * sq - 8 * whip - 10 * stare, (6 * w + 26 * whip) * dir, (9 * w + 14 * whip) * dir).rot('neck', -4 * whip - 8 * stare, (2 * w + 12 * whip) * dir, 3 * w * dir)
       p.morph('cheek_puff_L', 0.9 * sq + 0.4 * Math.abs(w)).morph('cheek_puff_R', 0.3 * Math.abs(w))
-      p.lids(envelope(t, 25, 50, 90, 'snap'))
-      const huh = ramp(t, 160, 300, 'out') * (1 - ramp(t, 650, 900))
-      p.morph('brow_up', 0.7 * huh).morph('brow_angry', -0.3 * huh).ears(-0.15 * huh, 0.3 * huh, 10 * huh)
-      p.whisker.fan += 10 * sq
+      // eyes squeezed shut on the hit, wide in the stunned beat, then the flat-lidded glare
+      p.lids(envelope(t, 25, 90, 120, 'snap') - 0.25 * ramp(t, 160, 260) * (1 - ramp(t, 380, 480)) + 0.2 * stare)
+      p.ears(1.0 * whip + 0.7 * stare, 0.6 * whip + 0.8 * stare, 0)
+      const huh = ramp(t, 160, 300, 'out') * (1 - ramp(t, 420, 560))
+      p.morph('brow_up', 0.8 * huh).morph('brow_angry', -0.3 * huh + 0.9 * stare).morph('snarl', 0.25 * stare)
+      p.whisker.fan += 10 * sq - 10 * stare
       p.whisker.lift += 8 * w
+      // the glare holds his eyes on Mango
+      p.look = Math.max(p.look, stare)
+      p.headAim = Math.max(p.headAim, 0.6 * stare)
     },
   },
   lick: {

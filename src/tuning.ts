@@ -387,8 +387,13 @@ export const actingV2 = {
    * the rear-up's lean back keeps his head inside the tighter duel lens through the windup.
    */
   big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.09 },
-  /** Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. */
-  lesson: { lickMs: 520, contactMs: 110 },
+  /**
+   * Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. The first laugh: the
+   * lens cuts in on his face punchInMs after the contact for punchHoldMs (shorter if the lesson's warning would come
+   * within homeLeadMs of the cut back; never in reduced motion or the replay), while he whips his head round, ears
+   * flat, then slowly turns back to stare Mango down (boop clip, dur boopMs).
+   */
+  lesson: { lickMs: 520, contactMs: 110, punchInMs: 40, punchHoldMs: 520, homeLeadMs: 380, boopMs: 1150 },
   /**
    * Eyes in the fight stance (both modes; the cats4 eyes): resting lids cashLids / mangoLids (0 open .. 1 shut). Outside a
    * blink and an expressive clip (actor.ts LID_ACCENTS) the lids never close past lidMax, so the iris and the slit pupil

@@ -251,6 +251,11 @@ export class V2Director {
     this.tellT = t
     this.dodged = false
     this.strikeT = Number.NaN
+    // the warning is always on the still duel lens (a punch-in still out comes home at once)
+    if (this.away && !d.replay && !d.attract && !d.ended) {
+      this.away = false
+      d.cam.cut('duel', d.show(t))
+    }
     d.silence(t)
     d.act(cash, 'warn', t, { held, swipe })
     this.warn = { from: t, until: held ? Infinity : t + windowMs - REACH, swipe }
@@ -578,6 +583,23 @@ export class V2Director {
       d.chainKick(0.4)
       this.lookAtFight()
       d.spectatorsOoh(0.5)
+      // the first laugh (cycle 2, C2R1-06): the lens punches in on his offended face for the whip and the stare, and
+      // is back on the still duel lens well before the lesson's warning (bapBeatMs after the bap), never during it
+      const P = AV.lesson
+      const hold = Math.min(P.punchHoldMs, BG.lesson.bapBeatMs - P.contactMs - P.punchInMs - P.homeLeadMs)
+      if (!d.reducedMotion && !d.replay && !d.attract && hold > 150 && !this.away) {
+        const cut = c + P.punchInMs
+        d.at(cut, () => {
+          if (d.ended) return
+          this.away = true
+          d.cam.cut('boop', d.show(cut))
+        })
+        d.at(cut + hold, () => {
+          if (d.ended || !this.away) return
+          this.away = false
+          d.cam.cut('duel', d.show(cut + hold))
+        })
+      }
     })
   }
 }
