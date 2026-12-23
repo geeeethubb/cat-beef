@@ -141,6 +141,8 @@ export const PHRASE_TIMING = {
   /** Mango's grumble length and the space he leaves before Cash answers. */
   mangoMs: 320,
   answerMs: 70,
+  /** Mango grumbles at his own time, or earlier (down to this far into the chew) if Cash's whole phrase needs the room. */
+  tauntEarliestMs: 80,
   /** A whole take that would leave more than silenceMs starts at most this much late. */
   maxDelayMs: 300,
   /**
@@ -244,11 +246,16 @@ export function phrasePlan(startMs: number, durationMs: number, seed: number, ta
   let mango: MangoGrumble | null = null
   let from = startMs + T.leadMs
   if (o.tauntAt != null && Number.isFinite(o.tauntAt)) {
-    const m = { t: Math.max(startMs, o.tauntAt), durMs: T.mangoMs }
-    // Mango only grumbles if a whole phrase of Cash's still fits after him (else Cash keeps the chew to himself)
-    if (fits(m.t + m.durMs + T.answerMs, true)) {
-      mango = m
-      from = m.t + m.durMs + T.answerMs
+    // Mango grumbles at his time, or as much earlier as a whole phrase of Cash's after him needs (down to
+    // tauntEarliestMs into the chew); if none fits even then, he keeps quiet and Cash has the chew to himself
+    const at = Math.max(startMs, o.tauntAt)
+    const earliest = Math.min(at, startMs + T.tauntEarliestMs)
+    for (let t = at; t >= earliest - 1e-9; t -= 10) {
+      if (fits(t + T.mangoMs + T.answerMs, true)) {
+        mango = { t, durMs: T.mangoMs }
+        from = t + T.mangoMs + T.answerMs
+        break
+      }
     }
   }
   const longest = Math.max(...all.map((k) => k.d))

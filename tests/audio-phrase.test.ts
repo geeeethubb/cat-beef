@@ -99,6 +99,21 @@ describe('phrasePlan', () => {
     assert.equal(faded, 8 * 5 * 8, `${faded} of ${n} faded`)
   })
 
+  test("Mango's taunt moves earlier rather than leave Cash a faded phrase, and stays quiet only when even that fails", () => {
+    // loss seed 7's last chew (10350 ms, 1428 ms long): Mango at 412 ms left Cash 616 ms, short of every take
+    const p = phrasePlan(10350, 1428, 1, PHRASE_LENGTHS, { tauntAt: 10762 })
+    assert.ok(p.mango, 'Mango still taunts')
+    assert.ok(p.mango!.t < 10762 && p.mango!.t >= 10350 + T.tauntEarliestMs, `earlier: at ${p.mango!.t}`)
+    assert.equal(p.phrases[0]!.fadeMs, 0, "Cash's phrase whole")
+    // a taunt that already leaves room stays where it was
+    const q = phrasePlan(0, 1900, 1, PHRASE_LENGTHS, { tauntAt: 300 })
+    assert.equal(q.mango!.t, 300)
+    // too short a chew for both: Cash alone
+    const r = phrasePlan(0, 900, 1, PHRASE_LENGTHS, { tauntAt: 300 })
+    assert.equal(r.mango, null)
+    assert.equal(r.phrases[0]!.fadeMs, 0)
+  })
+
   test('C: the second phrase is whole too, and fills the rest after a short breath (it once played 48 % of a take)', () => {
     for (let d = R.chewMinMs; d <= R.chewMaxMs; d += 25)
       for (const seed of [1, 2, 3, 7, 11]) {
