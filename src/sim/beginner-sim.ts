@@ -131,7 +131,15 @@ export class BeginnerHarness {
     return this
   }
 
+  /** Everything up to and including t has happened, a window closing at exactly t included (BeginnerRound.settle). */
   advanceTo(t: number): this {
+    this.round.settle(t)
+    this.pull()
+    return this
+  }
+
+  /** A browser frame at t (BeginnerRound.advanceTo): a window closing at exactly t stays open for a press at t. */
+  frame(t: number): this {
     this.round.advanceTo(t)
     this.pull()
     return this

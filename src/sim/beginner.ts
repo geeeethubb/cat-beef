@@ -5,7 +5,8 @@
 //
 // * The driver surface is Round's: start(t), input(i), advanceTo(t), peekDeadline(), drain(), state. Each input is
 //   processed at its own timestamp (input() first runs every deadline before it); advanceTo(t) runs every deadline up
-//   to and including t, in time order. peekClose() names the next deadline a late-delivered press could still
+//   to and including t, in time order, except a window closing at exactly t (the reply's close), which waits for
+//   the next frame or press after t; settle(t) runs that one too (scripted tests). peekClose() names the next deadline a late-delivered press could still
 //   change (the chew's end, the warning's end, the reply's close), for the browser's late-input hold.
 // * Equal timestamps: the timeout, then a phase deadline (the chew ends, the swat lands: a DUCK stamped exactly at the
 //   warning's end is too late, the lab's 2250), then inputs, then the reply's close (a BAP stamped exactly at the
@@ -207,14 +208,31 @@ export class BeginnerRound {
     else this.onDuck(te)
   }
 
-  /** Run every deadline and transition up to and including t. Ignored unless t is a finite number. */
+  /**
+   * A frame at t: run every deadline and transition up to and including t, except a window that closes at exactly t
+   * (the reply's close): that one waits for the next frame or press after t, so a press stamped at that same ms and
+   * delivered after this frame is still judged inside it (R3-02: a BAP at exactly the close counts in the browser
+   * as in the lab). Ignored unless t is a finite number.
+   */
   advanceTo(t: number): void {
+    this.advanceThrough(t, false)
+  }
+
+  /**
+   * Run every deadline up to and including t, a window closing at exactly t included: scripted tests stepping from
+   * deadline to deadline (BeginnerHarness). Frame-driven drivers use advanceTo.
+   */
+  settle(t: number): void {
+    this.advanceThrough(t, true)
+  }
+
+  private advanceThrough(t: number, inclusiveClose: boolean): void {
     if (!Number.isFinite(t)) return
     if (this.phase === 'idle') {
       if (t > this.now) this.now = t
       return
     }
-    this.advance(t, true)
+    this.advance(t, inclusiveClose)
   }
 
   /** Time of the next scheduled transition, NaN if none (the lesson's held steps wait for input). */

@@ -136,6 +136,32 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
       assert.equal(h.last('whiff')?.at, 'air')
     }
   })
+  test('R3-02: a frame landing on the reply close leaves it open for a BAP stamped at that ms (browser order)', () => {
+    {
+      const { h, c } = firstChew()
+      // the browser: a frame advances to exactly the close, then the press stamped at that ms is delivered
+      h.duck(c + 1500).frame(c + 2450)
+      assert.equal(h.all('replyMiss').length, 0, 'the frame at the close does not close the reply')
+      h.bap(c + 2450)
+      assert.equal(h.last('doubleSlap')?.t, c + 2450, 'judged inside the reply, as in the lab')
+    }
+    {
+      // no press: the next frame after the close closes it at the close's own time
+      const { h, c } = firstChew()
+      h.duck(c + 1500).frame(c + 2450).frame(c + 2450 + 1000 / 60)
+      assert.equal(h.last('replyMiss')?.t, c + 2450)
+    }
+    {
+      // the same presses at 30, 60 and 120 Hz and on integer steps that put a frame exactly on the close: one outcome
+      const { c } = firstChew()
+      const close = c + 1500 + RULES.reply
+      assert.equal(close % 10, 0, 'the 10 and 25 ms steps land a frame on the close')
+      for (const stepMs of [1000 / 30, 1000 / 60, 1000 / 120, 10, 25]) {
+        const r = simulate({ controls: 'beginner', seed: LAB_SEED, stepMs, endT: c + 4000, inputs: [{ kind: 'duck', t: c + 1500, g: 1 }, { kind: 'bap', t: close, g: 2 }] } as never) as { events: GameEvent[] }
+        assert.equal(r.events.filter((e) => e.type === 'doubleSlap').length, 1, `step ${stepMs}`)
+      }
+    }
+  })
   test('a DUCK in the reply: Mango stays down and the opening is gone', () => {
     const { h, c } = firstChew()
     h.duck(c + 1500).duck(c + 1900)
