@@ -13,7 +13,7 @@ import type { GameEvent, HintId, LessonStep } from '../sim/types.ts'
 import type { HudHandlers, HudPad, HudView } from './types.ts'
 import { button, div, svg, txt } from './dom.ts'
 import { pawSvg } from './art.ts'
-import { CROWN_SVG, THUMB_SVG, V2_ICONS, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
+import { BAP_MARK_SVG, CROWN_SVG, DUCK_MARK_SVG, THUMB_SVG, V2_ICONS, bapSvg, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
 
 /** What the HUD needs from createHud. */
 export interface V2Ctx {
@@ -103,7 +103,25 @@ interface PadEls {
   face: HTMLDivElement
   glow: HTMLDivElement
   icon: HTMLDivElement
+  /** The brightness pop over the face (its opacity animates). */
+  flash: HTMLDivElement
+  /** The corner mark: DUCK's check on a perfect duck, BAP's star on a landed slap. */
+  mark: HTMLDivElement
+  /** The pointer that pressed this pad and is still down (null: none, or the press came from a key or the arena). */
+  holder: number | null
+  /** performance.now() of the last press: the pressed look stays at least PRESS_HOLD_MS from it. */
+  downAt: number
+  /** The pending release of the pressed look. */
+  upTimer: ReturnType<typeof setTimeout> | null
 }
+
+/**
+ * The pressed look holds at least this long after each press (V3, 02-Duck "Flash the pad on every press"): a tap
+ * that lifts before the next paint still shows its press. A held finger keeps it until the lift.
+ */
+export const PRESS_HOLD_MS = 140
+/** How long a pad's corner mark stays up after the press it rewards. */
+export const MARK_MS = 900
 
 /** The lost-point hints whose answer is the DUCK pad (it pops once, R1-06). */
 const DUCK_HINTS: ReadonlySet<HintId> = new Set<HintId>(['duck-back', 'twice', 'too-early'])
@@ -126,22 +144,36 @@ export function createV2(ctx: V2Ctx): V2Part {
   // ------------------------------------------------------------------ bottom box: pads, hint line, callouts
   const box = div('cbh-v2b')
 
+  /** The pointer whose pointerdown on a pad is being handled now (the driver answers it with pad() at once). */
+  let pressing: { kind: HudPad; pointer: number } | null = null
+  /**
+   * A pad (V3, after 02-Duck): the button is the whole visible plate, a plain rectangle, so its bevel presses too; the
+   * slanted sheen across the face is decoration only. Every child is decorative and never hit-tested (the glow and
+   * the corner mark reach past the plate, and a touch there is the street's). Icon over label, both centred well
+   * inside the bevel.
+   */
   function makePad(kind: HudPad, label: string, key: string): PadEls {
     const el = document.createElement('button')
     el.type = 'button'
     el.tabIndex = -1
     el.className = `cbh-pad cbh-pad--${kind}`
     el.dataset.hudUi = ''
+    el.dataset.down = '0'
     el.setAttribute('aria-label', kind === 'duck' ? 'Duck (A key)' : 'Bap (Space)')
     const body = div('cbh-pad__body')
     const glow = div('cbh-pad__glow')
     const edge = div('cbh-pad__edge')
     const face = div('cbh-pad__face')
+    const sheen = div('cbh-pad__sheen')
+    const flash = div('cbh-pad__flash')
     const icon = div('cbh-pad__icon')
-    icon.append(kind === 'duck' ? svg('0 0 140 100', 'cbh-pad__svg', duckSvg(`${id}dk`)) : svg('0 0 100 100', 'cbh-pad__svg', pawSvg(`${id}pb`)))
+    icon.append(svg('0 0 140 100', 'cbh-pad__svg', kind === 'duck' ? duckSvg(`${id}dk`) : bapSvg(`${id}pb`)))
     const t = txt('cbh-pad__t', label)
     const k = div('cbh-pad__key', key)
-    body.append(glow, edge, face, icon, t, k)
+    const mark = div(`cbh-pad__mark cbh-pad__mark--${kind}`)
+    mark.append(svg('0 0 100 100', 'cbh-pad__marksvg', kind === 'duck' ? DUCK_MARK_SVG : BAP_MARK_SVG))
+    mark.setAttribute('aria-hidden', 'true')
+    body.append(glow, edge, face, sheen, flash, icon, t, k, mark)
     el.append(body)
     // A press is the pointerdown (the driver decides, src/sim/pads.ts). preventDefault keeps the compatibility mouse
     // events (and the focus they would give the button) away; the click that follows a tap is never a press.
@@ -152,7 +184,12 @@ export function createV2(ctx: V2Ctx): V2Part {
       } catch {
         // a pointer that is already gone
       }
-      handlers.onPad?.(kind, e)
+      pressing = { kind, pointer: e.pointerId }
+      try {
+        handlers.onPad?.(kind, e)
+      } finally {
+        pressing = null
+      }
     })
     el.addEventListener('click', (e) => {
       e.preventDefault()
@@ -160,12 +197,39 @@ export function createV2(ctx: V2Ctx): V2Part {
     })
     el.addEventListener('contextmenu', (e) => e.preventDefault())
     box.append(el)
-    return { el, body, face, glow, icon }
+    return { el, body, face, glow, icon, flash, mark, holder: null, downAt: -Infinity, upTimer: null }
   }
   const pads: Record<HudPad, PadEls> = {
     duck: makePad('duck', 'Duck', 'A'),
     bap: makePad('bap', 'Bap', 'Space'),
   }
+  /** The pressed look ends PRESS_HOLD_MS after the press, or at the lift if the finger stays down longer. */
+  function release(p: PadEls): void {
+    p.holder = null
+    if (p.upTimer !== null) clearTimeout(p.upTimer)
+    const left = p.downAt + PRESS_HOLD_MS - performance.now()
+    if (!(left > 0)) {
+      p.upTimer = null
+      p.el.dataset.down = '0'
+      return
+    }
+    p.upTimer = setTimeout(() => {
+      p.upTimer = null
+      if (p.holder === null) p.el.dataset.down = '0'
+    }, left)
+  }
+  // a lift anywhere (the pad captured its pointer, but a cancel or a lost capture can land elsewhere)
+  const lift = (e: PointerEvent): void => {
+    for (const p of Object.values(pads)) if (p.holder === e.pointerId) release(p)
+  }
+  for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, lift, { capture: true, passive: true })
+  for (const p of Object.values(pads)) p.el.addEventListener('lostpointercapture', lift)
+  // blur or a hidden page: every pad lets go (the driver frees the zones too)
+  const letGo = (): void => {
+    for (const p of Object.values(pads)) if (p.holder !== null) release(p)
+  }
+  window.addEventListener('blur', letGo)
+  document.addEventListener('visibilitychange', letGo)
 
   // The lesson's ghost paw (hits the BAP pad once when Cash is stuck) and ghost thumb (demonstrates the tap on the
   // lit pad after ~4 s without a press).
@@ -545,6 +609,11 @@ export function createV2(ctx: V2Ctx): V2Part {
         lessonLine = ''
         return
     }
+    // the pads' marks: a check on DUCK for every perfect duck, the star on BAP for every slap that lands
+    if (!attract) {
+      if (e.type === 'dodge') mark('duck')
+      else if (e.type === 'quickSlap' || e.type === 'doubleSlap' || e.type === 'bigSlap' || (e.type === 'playBap' && e.first)) mark('bap')
+    }
     const c = callFor(e, gap)
     if (e.type === 'dodge' && e.reply === false) gap = true
     // the title reel plays its fight under the title text: no callouts there, nor announcements of them (C3-01)
@@ -585,15 +654,48 @@ export function createV2(ctx: V2Ctx): V2Part {
     play(pads.duck.glow, [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0.8, offset: 0.6 }, { opacity: 0 }], { duration: 900, easing: 'ease-out' })
   }
 
-  /** An accepted press: the pad squashes from this frame on (the first keyframe is the squash itself). */
+  /**
+   * An accepted press (pointer, arena tap or key; every one of a mash): the pressed look is on from the next paint
+   * (data-down: a lit face, a brighter bevel) and holds at least PRESS_HOLD_MS, or while the finger stays down; the
+   * pad squashes and pops back (its first keyframe is the squash) and its face flashes bright. Reduced motion keeps
+   * the pressed look and the flash, without the squash.
+   */
   function pad(kind: HudPad): void {
     const p = pads[kind]
+    p.downAt = performance.now()
+    p.el.dataset.down = '1'
+    if (p.upTimer !== null) clearTimeout(p.upTimer)
+    p.upTimer = null
+    if (pressing && pressing.kind === kind) p.holder = pressing.pointer
+    else release(p)
     if (ctx.rm()) {
       play(p.face, [{ opacity: 0.55 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
+      play(p.flash, [{ opacity: 0.6 }, { opacity: 0 }], { duration: 200, easing: 'ease-out' })
       return
     }
-    play(p.body, [{ transform: 'scale(1.06, .84)' }, { transform: 'scale(.97, 1.04)', offset: 0.45 }, { transform: 'none' }], { duration: 210, easing: 'ease-out' })
-    play(p.glow, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out' })
+    play(p.body, [{ transform: 'scale(1.05, .86)' }, { transform: 'scale(.96, 1.05)', offset: 0.4 }, { transform: 'scale(1.01)', offset: 0.7 }, { transform: 'none' }], { duration: 230, easing: 'ease-out' })
+    play(p.flash, [{ opacity: 0.75 }, { opacity: 0 }], { duration: 220, easing: 'ease-out' })
+    play(p.glow, [{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: 'ease-out' })
+  }
+
+  /** The pad's corner mark pops in: DUCK's check on a perfect duck, BAP's star on a landed slap (never otherwise). */
+  function mark(kind: HudPad): void {
+    const m = pads[kind].mark
+    if (ctx.rm()) {
+      play(m, [{ opacity: 1 }, { opacity: 1, offset: 0.75 }, { opacity: 0 }], { duration: MARK_MS })
+      return
+    }
+    play(
+      m,
+      [
+        { opacity: 0, transform: 'scale(.3) rotate(-30deg)', easing: 'cubic-bezier(.2,.8,.3,1)' },
+        { opacity: 1, transform: 'scale(1.25) rotate(6deg)', offset: 0.16 },
+        { opacity: 1, transform: 'scale(1) rotate(0deg)', offset: 0.28 },
+        { opacity: 1, transform: 'scale(1)', offset: 0.78, easing: 'ease-in' },
+        { opacity: 0, transform: 'scale(.9)' },
+      ],
+      { duration: MARK_MS },
+    )
   }
 
   // ------------------------------------------------------------------ per-frame view

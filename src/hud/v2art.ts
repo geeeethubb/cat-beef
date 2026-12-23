@@ -5,8 +5,9 @@
 /**
  * DUCK (C3-04, decided for Zuyu): the pad stays cyan, the colour of the swipe you duck under, and its picture says
  * "Mango ducks": Mango himself, orange with dark tabby stripes and his gold chain, pancaked flat (facing right, towards
- * Cash: ears pinned back, eyes squeezed shut, chin and paws on the metal), under a cyan swoosh arc. Bold shapes and a
- * dark outline so it reads at arm's length (about 73 x 52 CSS px on the pad at 390). viewBox 0 0 140 100.
+ * Cash: ears pinned back, eyes squeezed shut, chin and paws on the metal), under a curved cyan arrow (V3, 02-Duck: the
+ * swipe's path, sweeping over him from Cash's side). Bold shapes and a dark outline so it reads at arm's length.
+ * viewBox 0 0 140 100.
  */
 export function duckSvg(id: string): string {
   return `<defs>
@@ -18,8 +19,8 @@ export function duckSvg(id: string): string {
 </linearGradient>
 </defs>
 <ellipse cx="72" cy="96" rx="68" ry="4" fill="#000000" fill-opacity="0.45"/>
-<path fill="url(#${id}d)" stroke="#03323a" stroke-width="2.6" stroke-linejoin="round" d="M139 30 C112 -1 42 -3 2 33 C42 13 106 12 131 39 Z"/>
-<path fill="none" stroke="#bff9ff" stroke-width="2.4" stroke-linecap="round" d="M120 9 L136 13 M108 4 L122 5"/>
+<path fill="url(#${id}d)" stroke="#03323a" stroke-width="2.6" stroke-linejoin="round" d="M136 40 C118 4 52 -2 18 30 L26 33 L4 50 L8 22 L12 27 C50 -4 122 6 136 40 Z"/>
+<path fill="none" stroke="#bff9ff" stroke-width="2.4" stroke-linecap="round" d="M118 13 L132 21 M104 7 L118 9"/>
 <g stroke="#2a1405" stroke-width="3" stroke-linejoin="round">
 <path fill="url(#${id}o)" d="M18 84 C8 85 2 79 4 72 C6 67 12 68 12 73 C12 77 16 79 22 78 Z"/>
 <path fill="url(#${id}o)" d="M14 92 C8 88 10 78 20 74 L42 67 C58 63 78 63 94 67 L102 72 L102 94 L24 95 Z"/>
@@ -39,6 +40,48 @@ export function duckSvg(id: string): string {
 <ellipse cx="99" cy="80" rx="7" ry="14" fill="none" stroke="#ffc21a" stroke-width="4.6"/>
 <ellipse cx="99" cy="80" rx="7" ry="14" fill="none" stroke="#a86f00" stroke-width="1.6" stroke-dasharray="3.5 3.5"/>`
 }
+
+/**
+ * BAP (V3, after 02-Duck): a gold paw swung up on its forearm, toe beans out, into a jagged impact star. Bold shapes
+ * and a dark outline, the same 140 x 100 box as DUCK so both pads lay out alike.
+ */
+export function bapSvg(id: string): string {
+  return `<defs>
+<linearGradient id="${id}g" x1="0" y1="0" x2="0.3" y2="1">
+<stop offset="0" stop-color="#fff2a6"/><stop offset="0.36" stop-color="#ffcb2e"/><stop offset="0.72" stop-color="#e9a106"/><stop offset="1" stop-color="#b47205"/>
+</linearGradient>
+<radialGradient id="${id}s" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#fff3b0"/><stop offset="1" stop-color="#ffb31a"/></radialGradient>
+</defs>
+<ellipse cx="60" cy="96" rx="54" ry="4" fill="#000000" fill-opacity="0.45"/>
+<path fill="url(#${id}s)" stroke="#6a4200" stroke-width="2.4" stroke-linejoin="round" d="M122 6 L126 22 L139 14 L133 29 L140 36 L128 40 L132 54 L120 46 L113 58 L110 44 L98 46 L106 35 L97 26 L111 26 L110 12 L117 21 Z"/>
+<g stroke="#5a3800" stroke-width="2.8" stroke-linejoin="round">
+<path fill="url(#${id}g)" d="M2 98 C8 86 24 72 42 58 L62 76 C50 85 38 94 30 99 L2 99 Z"/>
+<path fill="url(#${id}g)" d="M40 56 C38 34 56 20 76 22 C96 24 104 42 98 60 C92 76 72 82 56 76 C46 72 40 66 40 56 Z"/>
+<ellipse fill="url(#${id}g)" cx="46" cy="30" rx="8.5" ry="10" transform="rotate(-30 46 30)"/>
+<ellipse fill="url(#${id}g)" cx="62" cy="15" rx="9" ry="10.5" transform="rotate(-12 62 15)"/>
+<ellipse fill="url(#${id}g)" cx="82" cy="13" rx="9" ry="10.5" transform="rotate(10 82 13)"/>
+<ellipse fill="url(#${id}g)" cx="98" cy="26" rx="8.5" ry="10" transform="rotate(32 98 26)"/>
+</g>
+<g fill="#d9826a" stroke="#5a3800" stroke-width="1.6">
+<path d="M56 56 C58 46 68 42 76 45 C84 48 86 58 81 65 C76 71 66 71 60 67 C56 64 55 60 56 56 Z"/>
+<ellipse cx="47" cy="31" rx="4" ry="5" transform="rotate(-30 47 31)"/>
+<ellipse cx="62" cy="17" rx="4.2" ry="5.2" transform="rotate(-12 62 17)"/>
+<ellipse cx="81" cy="15" rx="4.2" ry="5.2" transform="rotate(10 81 15)"/>
+<ellipse cx="96" cy="28" rx="4" ry="5" transform="rotate(32 96 28)"/>
+</g>
+<path fill="none" stroke="#fff6cf" stroke-opacity="0.75" stroke-width="2.2" stroke-linecap="round" d="M10 88 C20 77 30 68 40 61 M48 38 C52 31 59 27 66 27"/>`
+}
+
+/**
+ * The marks on a pad's top corner (V3, 02-Duck): a check in a cyan disc on the DUCK pad when a duck is perfect, an
+ * impact star with a check on the BAP pad when a slap lands. viewBox 0 0 100 100.
+ */
+export const DUCK_MARK_SVG =
+  '<circle cx="50" cy="50" r="44" fill="#06262c" stroke="#7ff4ff" stroke-width="8"/>' +
+  '<path d="M27 52 L43 68 L74 34" fill="none" stroke="#9ff8ff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>'
+export const BAP_MARK_SVG =
+  '<path d="M50 2 L60 30 L88 14 L74 42 L98 50 L74 58 L88 86 L60 70 L50 98 L40 70 L12 86 L26 58 L2 50 L26 42 L12 14 L40 30 Z" fill="#2b1a00" stroke="#ffd34a" stroke-width="6" stroke-linejoin="round"/>' +
+  '<path d="M31 52 L45 65 L70 37" fill="none" stroke="#ffe27a" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>'
 
 /** A ghost thumb (lesson demo): pad of a thumb from above, pressing down. viewBox 0 0 100 140. */
 export const THUMB_SVG =

@@ -3,11 +3,12 @@
    (1u = width / 941); B = above the bottom safe inset. Only transform and opacity animate. */
 
 .cbh {
-  /* the pads: B 26 up, at least 76 CSS px tall (228u is 87 px at 360 wide, 95 at 390, 104 at 430) */
+  /* the pads: B 26 up, at least 76 CSS px tall (228u is 87 px at 360 wide, 95 at 390, 104 at 430), 410u wide (157 px
+     at 360) with a 61u gap of street between them */
   --padb: calc(var(--u) * 26);
   --padh: max(76px, calc(var(--u) * 228));
-  --padw: calc(var(--u) * 376);
-  --padx: calc(var(--u) * 28);
+  --padw: calc(var(--u) * 410);
+  --padx: calc(var(--u) * 30);
   --padtop: calc(var(--padb) + var(--padh));
 }
 .cbh:not([data-controls='beginner']) .cbh-v2,
@@ -85,6 +86,9 @@
 }
 
 /* ------------------------------------------------------------------ pads */
+/* V3 (after 02-Duck): each pad is a rounded plate with a coloured bevel, the picture over the word, both centred well
+   inside the bevel. The button is the plate's own rectangle: the bevel presses too, and no decorative child (the
+   glow, the corner mark) is ever hit-tested. The slanted sheen is decoration. */
 .cbh-pad {
   position: absolute;
   bottom: var(--padb);
@@ -106,12 +110,19 @@
   pointer-events: none;
   transition: opacity 0.16s ease-out, visibility 0s linear 0.16s;
 }
+.cbh-pad * {
+  pointer-events: none !important;
+}
 .cbh-pad--duck {
   --pc: var(--cash);
+  --pc-hi: #b8fbff;
+  --pc-lo: #0a8fa3;
   left: var(--padx);
 }
 .cbh-pad--bap {
   --pc: var(--gold);
+  --pc-hi: #fff0b0;
+  --pc-lo: #a8740a;
   left: calc(var(--u) * 941 - var(--padx) - var(--padw));
 }
 .cbh[data-mirror='1'] .cbh-pad--duck {
@@ -132,19 +143,50 @@
   transform-origin: 50% 100%;
 }
 .cbh-pad__edge,
-.cbh-pad__face {
+.cbh-pad__face,
+.cbh-pad__sheen,
+.cbh-pad__flash {
   position: absolute;
-  clip-path: polygon(8% 0, 100% 0, 92% 100%, 0 100%);
+  border-radius: calc(var(--u) * 34);
 }
 .cbh-pad__edge {
   inset: 0;
-  background: var(--pc);
-  box-shadow: 0 0 calc(var(--u) * 10) var(--pc);
+  background: linear-gradient(180deg, var(--pc-hi) 0%, var(--pc) 38%, var(--pc-lo) 100%);
+  box-shadow: 0 0 calc(var(--u) * 12) var(--pc), 0 calc(var(--u) * 6) calc(var(--u) * 10) rgba(0, 0, 0, 0.55);
 }
 .cbh-pad__face {
-  inset: calc(var(--u) * 5);
-  background: linear-gradient(180deg, rgba(44, 38, 31, 0.94) 0%, rgba(16, 13, 10, 0.94) 58%, rgba(8, 6, 4, 0.95) 100%);
-  box-shadow: inset 0 calc(var(--u) * 3) 0 rgba(255, 255, 255, 0.12);
+  inset: calc(var(--u) * 7);
+  border-radius: calc(var(--u) * 28);
+  background: linear-gradient(180deg, rgba(44, 38, 31, 0.95) 0%, rgba(16, 13, 10, 0.95) 58%, rgba(8, 6, 4, 0.96) 100%);
+  box-shadow: inset 0 calc(var(--u) * 3) 0 rgba(255, 255, 255, 0.14), inset 0 calc(var(--u) * -6) calc(var(--u) * 10) rgba(0, 0, 0, 0.5);
+}
+.cbh-pad--duck .cbh-pad__face {
+  background: linear-gradient(180deg, rgba(26, 42, 44, 0.95) 0%, rgba(11, 17, 18, 0.95) 58%, rgba(5, 8, 9, 0.96) 100%);
+}
+/* the slant, decoration only: one diagonal band of light across the face */
+.cbh-pad__sheen {
+  inset: calc(var(--u) * 7);
+  border-radius: calc(var(--u) * 28);
+  background: linear-gradient(115deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0) 14%, rgba(255, 255, 255, 0.09) 15%, rgba(255, 255, 255, 0.09) 27%, rgba(255, 255, 255, 0) 28%);
+}
+/* the brightness pop of a press: a wash of the pad's colour over the face, faded by WAAPI */
+.cbh-pad__flash {
+  inset: calc(var(--u) * 7);
+  border-radius: calc(var(--u) * 28);
+  background: radial-gradient(ellipse 70% 80% at 50% 45%, var(--pc-hi) 0%, var(--pc) 55%, var(--pc-lo) 100%);
+  opacity: 0;
+}
+/* pressed (data-down, from the next paint, at least PRESS_HOLD_MS): the bevel lights, the face sinks and glows */
+.cbh-pad[data-down='1'] .cbh-pad__edge {
+  background: linear-gradient(180deg, #ffffff 0%, var(--pc-hi) 40%, var(--pc) 100%);
+  box-shadow: 0 0 calc(var(--u) * 26) var(--pc), 0 calc(var(--u) * 2) calc(var(--u) * 4) rgba(0, 0, 0, 0.55);
+}
+.cbh-pad[data-down='1'] .cbh-pad__face {
+  box-shadow: inset 0 calc(var(--u) * 10) calc(var(--u) * 18) rgba(0, 0, 0, 0.6), inset 0 0 calc(var(--u) * 30) var(--pc);
+}
+.cbh-pad[data-down='1'] .cbh-pad__icon,
+.cbh-pad[data-down='1'] .cbh-pad__t {
+  translate: 0 calc(var(--u) * 5);
 }
 .cbh-pad__glow {
   position: absolute;
@@ -158,12 +200,13 @@
 .cbh-pad--bap .cbh-pad__glow {
   background: radial-gradient(closest-side, rgba(255, 194, 26, 0.62), rgba(255, 194, 26, 0.2) 60%, rgba(255, 194, 26, 0) 100%);
 }
+/* picture over word, centred: at least 13 % of the plate's width from each side, clear of the bevel */
 .cbh-pad__icon {
   position: absolute;
-  left: 5%;
-  top: 8%;
-  width: 47%;
-  height: 84%;
+  left: 24%;
+  width: 52%;
+  top: 7%;
+  height: 54%;
 }
 .cbh-pad__svg {
   position: absolute;
@@ -173,24 +216,28 @@
   filter: drop-shadow(0 calc(var(--u) * 4) calc(var(--u) * 3) rgba(0, 0, 0, 0.6));
 }
 .cbh-pad__t {
-  left: 53%;
-  right: 4%;
-  top: 50%;
+  left: 12%;
+  right: 12%;
+  bottom: 9%;
   height: 1em;
-  margin-top: -0.52em;
-  font-size: calc(var(--u) * 82);
-  text-align: left;
-  letter-spacing: 0.02em;
+  font-size: calc(var(--u) * 74);
+  text-align: center;
+  letter-spacing: 0.06em;
   color: #fbfaf6;
 }
-.cbh-pad--duck .cbh-pad__t > span {
-  --sx: 1.04;
+.cbh-pad--duck .cbh-pad__t {
+  color: #c6fbff;
+  text-shadow: 0 calc(var(--u) * 4) 0 #00313a, 0 0 calc(var(--u) * 14) rgba(30, 230, 255, 0.55);
+}
+.cbh-pad--bap .cbh-pad__t {
+  color: #ffe9a8;
+  text-shadow: 0 calc(var(--u) * 4) 0 #3a2200, 0 0 calc(var(--u) * 14) rgba(255, 194, 26, 0.45);
 }
 .cbh-pad__key {
   display: none;
   position: absolute;
-  right: 11%;
-  top: 9%;
+  left: 7%;
+  top: 10%;
   padding: 0.12em 0.42em;
   font-size: calc(var(--u) * 24);
   font-weight: 800;
@@ -202,6 +249,21 @@
 }
 .cbh-v2[data-keys='1'] .cbh-pad__key {
   display: block;
+}
+/* the corner mark (DUCK's check on a perfect duck, BAP's star on a landed slap): on the plate's top corner, over the
+   bevel, popped by WAAPI; never hit-tested */
+.cbh-pad__mark {
+  position: absolute;
+  right: calc(var(--u) * -10);
+  top: calc(var(--u) * -34);
+  width: calc(var(--u) * 92);
+  height: calc(var(--u) * 92);
+  opacity: 0;
+  filter: drop-shadow(0 0 calc(var(--u) * 10) var(--pc));
+}
+.cbh-pad__marksvg {
+  width: 100%;
+  height: 100%;
 }
 /* the lesson (and the reply) light a pad: its face warms and its glow breathes */
 .cbh-v2[data-lit='duck'] .cbh-pad--duck .cbh-pad__face {
