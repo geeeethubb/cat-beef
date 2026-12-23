@@ -43,10 +43,11 @@ export const CONFIG = {
   look: { scale: 2, quality: 82 },
   /** /step defaults. quality is ffmpeg's JPEG qscale (2 best .. 31 worst). */
   step: { ms: 400, minMs: 1, maxMs: 6000, strip: 4, maxStrip: 8, crop: 'duel', quality: 6, maxW: 900, maxH: 320, label: true },
-  /** View crops, fractions of the viewport (x, y, w, h). duel: the hood with both cats whole and the pads' glow. */
+  /** View crops, fractions of the viewport (x, y, w, h). duel: the hood with both cats whole and the pads' glow.
+   * labelY: where a cell's time label sits (fraction of the cell height): full keeps it below the nerve bars and clock. */
   crops: {
-    duel: { x: 0, y: 0.27, w: 1, h: 0.72 },
-    full: { x: 0, y: 0, w: 1, h: 1 },
+    duel: { x: 0, y: 0.27, w: 1, h: 0.72, labelY: 0 },
+    full: { x: 0, y: 0, w: 1, h: 1, labelY: 0.075 },
   },
   press: { holdMs: 60, maxHoldMs: 3000, inputTimeoutMs: 4000 },
   tap: { holdMs: 40, clickWaitMs: 400 },
@@ -496,7 +497,8 @@ export class Session {
     this.font ??= this.cfg.fonts.find((f) => existsSync(f)) ?? ''
     const font = this.font.replace(/:/g, '\\:')
     const parts = shots.map((sh, i) => {
-      const lab = this.cfg.step.label && font ? `,drawtext=fontfile='${font}':text='${((sh.t - t0) >= 0 ? '+' : '') + (sh.t - t0)} ms':x=4:y=4:fontsize=${Math.max(11, Math.round(oh / 18))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=3` : ''
+      const ly = 4 + Math.round(oh * (crop.labelY ?? 0))
+      const lab = this.cfg.step.label && font ? `,drawtext=fontfile='${font}':text='${((sh.t - t0) >= 0 ? '+' : '') + (sh.t - t0)} ms':x=4:y=${ly}:fontsize=${Math.max(11, Math.round(oh / 18))}:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=3` : ''
       const padR = i < n - 1 ? `,pad=${ow + gap}:${oh}:0:0:black` : ''
       return `[${i}:v]crop=${cw}:${ch}:${cx}:${cy},scale=${ow}:${oh}:flags=area${lab}${padR}[c${i}]`
     })
