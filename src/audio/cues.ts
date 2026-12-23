@@ -263,9 +263,11 @@ export const CUES: Registry = {
   mangoTaunt: { synth: mangoTaunt, bus: 'voice', gainDb: 10, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 420, needs: 'bank', duck: VOICE_DUCK, yieldsTo: ['growl'] },
   // beginner mode: the blocked bap, paw meeting paw (a hollow woody knock), not a slap
   clack: { synth: clack, bus: 'sfx', gainDb: -3, cooldownMs: 60, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 200 },
-  // beginner mode: the double swat's shoulder pumps (soft, under the chew; gone before the tell) and Mango dizzy
+  // beginner mode: the double swat's shoulder pumps (soft, under the chew; gone before the tell) and Mango dizzy. The
+  // dizzy whistle is Mango's own mistake (an early duck, a press while wobbling), which nearly always falls in Cash's
+  // warning: choked by the tell it was never heard (V2 review R2-07: -90 dBFS), so it plays through it, soft
   pulseThump: { synth: pulseThump, bus: 'sfx', gainDb: 2, cooldownMs: 120, maxVoices: 2, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 220 },
-  dizzy: { synth: dizzy, bus: 'sfx', gainDb: -12, cooldownMs: 500, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, renderMs: 500 },
+  dizzy: { synth: dizzy, bus: 'sfx', gainDb: -11, cooldownMs: 500, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 500 },
   paperCrunch: { synth: paperCrunch, bus: 'sfx', gainDb: 2, cooldownMs: 80, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 300 },
 }
 
