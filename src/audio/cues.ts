@@ -1,7 +1,7 @@
 // Cue registry: every game sound, its synth, bus, level, cooldown, voice limit and pitch variation.
 // This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
 import type { Bus } from './mix.ts'
-import { charged, boxCrash, collarTick, dizzy, duckSwish, finisherSlap, finisherWhiff, finisherWindup, pawSlap, pulseThump, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
+import { charged, boxCrash, collarTick, dizzy, duckSwish, finisherSlap, finisherWhiff, finisherWindup, paperCrunch, pawSlap, pulseThump, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
 import { CAT_VOICE, cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
 import type { Who } from './synth/sampled.ts'
 import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
@@ -57,6 +57,8 @@ export interface CueParamMap {
   // V2: Cash's two shoulder pumps before a double swat, and Mango dizzy (the wobble)
   pulseThump: SlapParams
   dizzy: PanParams
+  // the loss gag's deli bag: Mango lands in it, then each bite
+  paperCrunch: PanParams & { soft?: boolean }
 }
 
 export type CueName = keyof CueParamMap
@@ -264,6 +266,7 @@ export const CUES: Registry = {
   // beginner mode: the double swat's shoulder pumps (soft, under the chew; gone before the tell) and Mango dizzy
   pulseThump: { synth: pulseThump, bus: 'sfx', gainDb: 2, cooldownMs: 120, maxVoices: 2, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 220 },
   dizzy: { synth: dizzy, bus: 'sfx', gainDb: -12, cooldownMs: 500, maxVoices: 1, pitchVar: 0.5, held: false, chokeOnTell: true, renderMs: 500 },
+  paperCrunch: { synth: paperCrunch, bus: 'sfx', gainDb: 2, cooldownMs: 80, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 300 },
 }
 
 export const CUE_NAMES = Object.keys(CUES) as CueName[]

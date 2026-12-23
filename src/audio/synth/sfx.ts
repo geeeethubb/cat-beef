@@ -455,3 +455,25 @@ export const dizzy: Synth<PanParams> = (s, p) => {
   g.connect(out)
   return { end: s.t + d + 0.03 }
 }
+
+/**
+ * The deli bag (the loss gag): a paper crunch, about twenty 4-9 ms crackles of band-passed noise (2-6 kHz, scattered
+ * over 150 ms, seeded) over a short 1.2 kHz rustle. `soft` (the bites) is thinner and quieter than the landing.
+ */
+export const paperCrunch: Synth<PanParams & { soft?: boolean }> = (s, p) => {
+  const k = st(s.semis)
+  const soft = p.soft === true
+  const out = s.g.gain(soft ? 0.2 : 1)
+  toOut(s, out, p.pan ?? -0.4)
+  const n = soft ? 12 : 22
+  const span = soft ? 0.11 : 0.15
+  for (let i = 0; i < n; i++) {
+    const at = s.t + span * Math.pow(s.rng(), 1.4)
+    const f = (2000 + 4000 * s.rng()) * k
+    const a = 2.2 + 2.6 * s.rng()
+    const len = 0.004 + 0.005 * s.rng()
+    band(s, out, 'white', 'bandpass', 1.2, [[0, f]], [[0, 0], [0.0005, a], [len, a * 0.3], [len + 0.005, 0]], at)
+  }
+  band(s, out, 'pink', 'bandpass', 0.9, [[0, 1200 * k], [span, 800 * k]], [[0, 0], [0.01, 1.4], [span * 0.6, 0.5], [span + 0.04, 0]])
+  return { end: s.t + span + 0.1 }
+}

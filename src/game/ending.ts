@@ -591,11 +591,17 @@ export class Ending {
     })
     this.host.at(hitT + G.landAtMs, () => {
       this.host.cue('struck', hitT + G.landAtMs, { pan: -0.4 })
+      // the paper takes him: a crunch on the landing
+      this.host.cue('paperCrunch', hitT + G.landAtMs + 10, { pan: -0.4 })
     })
     this.host.at(hitT + G.earsAtMs, () => this.host.cue('collarTick', hitT + G.earsAtMs + 40))
     for (let i = 0; i < G.chews; i++) {
       const ct = hitT + G.chewAtMs + i * G.chewBeatMs
-      this.host.at(ct, () => this.host.cue('smack', ct + 60, { intensity: 0.9, pan: -0.4 }))
+      this.host.at(ct, () => {
+        this.host.cue('smack', ct + 60, { intensity: 0.9, pan: -0.4 })
+        // the bag's rim folding shut on each bite crinkles
+        this.host.cue('paperCrunch', ct + 50, { pan: -0.4, soft: true })
+      })
       // Mango's muffled protest under every other bite
       if (i % 2 === 1) this.host.at(ct + 120, () => this.host.cue('catGrumble', ct + 120, { who: 'mango' }))
     }
