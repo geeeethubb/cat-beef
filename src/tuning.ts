@@ -836,7 +836,7 @@ export const ending = {
    * on the sidewalk under the judge's paw from the cut (lieYawDeg: turned toward the judge's right; lieM: its face
    * over the ground) and swings up in the paw over the lift's first pickMs.
    */
-  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, pickMs: 220, lieYawDeg: -60, lieM: 0.003, backAtMs: 2300, judgeYawDeg: -12 },
+  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, pickMs: 220, lieYawDeg: -30, lieM: 0.003, backAtMs: 2300, judgeYawDeg: -12 },
   /**
    * The winner's sit on the hood (ms after the victory starts): tracked from the sit's start until it has settled with
    * the fist up (the haunches and folding hind feet went 17 mm under the metal mid-sit), then fitted once. The body
