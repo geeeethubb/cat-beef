@@ -4,7 +4,7 @@
 // the lesson on a fresh visit (not on a repeat visit; Help > Practice runs it again) and the Classic controls switch.
 // Paths name their controls (?controls=beginner), so boot() leaves them alone; the classic specs run ?controls=classic.
 import type { Page } from '@playwright/test'
-import { beginner as B } from '../src/tuning.ts'
+import { beginner as B, flow as F } from '../src/tuning.ts'
 import {
   test,
   expect,
@@ -434,15 +434,25 @@ test.describe('V2 instant replay (plan v2loss, paused page clock)', () => {
     const plate = await seen(page, '.cbh-replay', 'the Replay plate')
     await touch.tap(mid(plate).x, mid(plate).y)
     await expect.poll(() => page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode()), { message: 'Replay starts the instant replay' }).toBe('replay')
-    // let the silent catch-up land, then watch: no pads, the callouts play again
-    let sawCallout = false
-    for (let k = 0; k < 40; k++) {
+    // let the silent catch-up land (with the page clock paused it lands in one task), then watch
+    await expect.poll(async () => (await renderInfo(page)).pacing.catchUp, { message: "the replay's catch-up lands" }).toBe(null)
+    // C3-02: the live round's KO "Ouch!" is a wall-clock fade that may still run (this test reaches the Replay plate in
+    // well under its 800 ms): it must not come back over the replay (it used to, and it was the only callout this loop
+    // ever saw, so the check passed or failed with the machine's speed)
+    await clock.by(16)
+    expect(await box(page, '.cbh-v2call__t'), "the live round's last callout is gone when the replay cuts in").toBeNull()
+    // no pads, and the replay plays its own callouts: plan v2loss shows none until the replayed KO's "Ouch!", which
+    // lands flow.replayLeadMs into the replay at flow.replaySpeed (about 3.5 s of clock), so watch the whole replay
+    let sawCallout = ''
+    const frames = Math.ceil((F.replayLeadMs + F.replayTailMs) / F.replaySpeed / 50)
+    for (let k = 0; k < frames && !sawCallout; k++) {
       await clock.by(50)
       if ((await page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode())) !== 'replay') break
       expect(await box(page, '.cbh-pad--bap'), 'no pads during the replay').toBeNull()
-      if ((await box(page, '.cbh-v2call__t')) !== null) sawCallout = true
+      if ((await box(page, '.cbh-v2call__t')) !== null) sawCallout = (await page.locator('.cbh-v2call__t').textContent()) ?? '?'
     }
-    expect(sawCallout, 'the replay shows its callouts').toBe(true)
+    expect(sawCallout, "the replay shows its callouts (the replayed KO's)").toBe('Ouch!')
+    expect((await gameEvents(page, { mode: 'replay' })).some((e) => e.type === 'struck'), 'seen after the replayed KO').toBe(true)
     const pressesBefore = (await presses(page)).length
     const a = gamePoint(page, 0.5, 0.42)
     if ((await page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode())) === 'replay') await touch.tap(a.x, a.y)

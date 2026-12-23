@@ -576,6 +576,9 @@ export async function startApp(): Promise<void> {
             growlShown.event(e)
             bapShown.event(e)
           }
+          // V2: the replay's own round start resets the HUD's fight layer, so a callout of the live round still
+          // running (its "Ouch!" at the KO) never shows again over the replay's first frames
+          else if (e.type === 'roundStart') hud.event(e)
           director.handle(e)
         }
       },
