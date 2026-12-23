@@ -1,35 +1,43 @@
 // Vector art for the V2 (beginner) HUD: original drawings in the HUD's language (faceted shapes, gold and cyan
-// accents, dark plates). Static strings, never user data. Pictograms read without words: the paw for BAP, the
-// flattening cat for DUCK, Cash's paw pulled BACK (the warning) and his paw stuck in the air (the reply).
+// accents, dark plates). Static strings, never user data. Pictograms read without words: the paw for BAP, Mango
+// flattening under the swipe for DUCK, Cash's paw pulled BACK (the warning) and his paw stuck in the air (the reply).
 
 /**
- * DUCK: Mango pancaked flat (facing right, towards Cash), ears pinned back, a paw swooshing over his head.
- * viewBox 0 0 140 100.
+ * DUCK (C3-04, decided for Zuyu): the pad stays cyan, the colour of the swipe you duck under, and its picture says
+ * "Mango ducks": Mango himself, orange with dark tabby stripes and his gold chain, pancaked flat (facing right, towards
+ * Cash: ears pinned back, eyes squeezed shut, chin and paws on the metal), under a cyan swoosh arc. Bold shapes and a
+ * dark outline so it reads at arm's length (about 73 x 52 CSS px on the pad at 390). viewBox 0 0 140 100.
  */
 export function duckSvg(id: string): string {
   return `<defs>
 <linearGradient id="${id}d" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="#d4fcff"/><stop offset="0.4" stop-color="#46ebff"/><stop offset="1" stop-color="#0aa9c2"/>
+<stop offset="0" stop-color="#e4fdff"/><stop offset="0.45" stop-color="#46ebff"/><stop offset="1" stop-color="#0aa9c2"/>
 </linearGradient>
-<linearGradient id="${id}w" gradientUnits="userSpaceOnUse" x1="138" y1="0" x2="4" y2="0">
-<stop offset="0" stop-color="#ffffff" stop-opacity="0"/><stop offset="0.22" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.1"/>
+<linearGradient id="${id}o" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#ffb04a"/><stop offset="0.55" stop-color="#f07a18"/><stop offset="1" stop-color="#c2560a"/>
 </linearGradient>
 </defs>
-<path fill="url(#${id}w)" d="M138 22 C108 2 46 2 4 30 C48 12 104 12 136 30 Z"/>
-<path fill="none" stroke="#ffffff" stroke-opacity="0.8" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" d="M52 38 L62 46 L72 38"/>
-<g fill="url(#${id}d)" stroke="#052f37" stroke-width="2.6" stroke-linejoin="round">
-<path d="M2 80 L6 72 L14 76 L24 66 L44 61 L68 60 L88 62 L98 60 L98 92 L60 94 L22 94 L8 90 Z"/>
-<path d="M92 72 L96 60 L106 53 L120 52 L131 57 L138 66 L139 78 L131 87 L114 91 L100 88 Z"/>
-<path d="M105 54 L84 46 L110 53 Z"/>
-<path d="M117 52 L99 41 L124 53 Z"/>
-<path d="M118 85 L138 84 L140 92 L116 94 Z"/>
+<ellipse cx="72" cy="96" rx="68" ry="4" fill="#000000" fill-opacity="0.45"/>
+<path fill="url(#${id}d)" stroke="#03323a" stroke-width="2.6" stroke-linejoin="round" d="M139 30 C112 -1 42 -3 2 33 C42 13 106 12 131 39 Z"/>
+<path fill="none" stroke="#bff9ff" stroke-width="2.4" stroke-linecap="round" d="M120 9 L136 13 M108 4 L122 5"/>
+<g stroke="#2a1405" stroke-width="3" stroke-linejoin="round">
+<path fill="url(#${id}o)" d="M18 84 C8 85 2 79 4 72 C6 67 12 68 12 73 C12 77 16 79 22 78 Z"/>
+<path fill="url(#${id}o)" d="M14 92 C8 88 10 78 20 74 L42 67 C58 63 78 63 94 67 L102 72 L102 94 L24 95 Z"/>
+<path fill="url(#${id}o)" d="M94 74 C96 63 106 56 118 56 C130 56 139 64 139 76 C139 87 130 94 117 94 C105 94 95 87 94 74 Z"/>
+<path fill="url(#${id}o)" d="M104 62 L84 55 L102 70 Z"/>
+<path fill="url(#${id}o)" d="M114 57 L97 46 L109 64 Z"/>
+<path fill="#ffe7c4" d="M106 91 L136 89 L139 96 L104 97 Z"/>
 </g>
-<g fill="none" stroke="#f0feff" stroke-opacity="0.75" stroke-width="1.5" stroke-linejoin="round">
-<path d="M24 66 L40 78 L68 60 M40 78 L22 94 M40 78 L70 94 M68 60 L84 78 L98 62 M84 78 L98 92"/>
-<path d="M106 53 L112 68 L131 57 M112 68 L100 88 M112 68 L139 78"/>
+<g fill="#7a3206">
+<path d="M40 68 L48 66 L43 80 Z"/><path d="M58 64 L66 64 L61 78 Z"/><path d="M76 64 L84 65 L80 77 Z"/>
+<path d="M112 57 L118 57 L115 64 Z"/><path d="M8 72 L12 71 L11 77 Z"/>
 </g>
-<path fill="#052f37" d="M119 64 L129 63 L121 68 Z"/>
-<path fill="#052f37" d="M136 70 L140 71 L137 74 Z"/>`
+<path fill="#ffe7c4" stroke="#2a1405" stroke-width="2" d="M124 80 C129 76 137 77 139 81 C138 88 131 91 125 89 Z"/>
+<path fill="#e8697a" d="M135 77 L140 78 L137 81 Z"/>
+<path fill="none" stroke="#2a1405" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M115 72 L121 69 L127 72"/>
+<ellipse cx="99" cy="80" rx="7" ry="14" fill="none" stroke="#3d2400" stroke-width="8"/>
+<ellipse cx="99" cy="80" rx="7" ry="14" fill="none" stroke="#ffc21a" stroke-width="4.6"/>
+<ellipse cx="99" cy="80" rx="7" ry="14" fill="none" stroke="#a86f00" stroke-width="1.6" stroke-dasharray="3.5 3.5"/>`
 }
 
 /** A ghost thumb (lesson demo): pad of a thumb from above, pressing down. viewBox 0 0 100 140. */
