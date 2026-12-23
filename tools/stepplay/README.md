@@ -24,11 +24,12 @@ package or test files change, so the folder cherry-picks onto any build that kee
 
 ## Serve a build
 
-Use your own Vite config (cache dir) and your own ports. From the checkout root:
+Use your own Vite config (cache dir) and your own ports. From the checkout root (`--bypass-lock` where other
+agents share the checkout, as here):
 
 ```
 npx vite build --config vite.<you>.config.ts --outDir captures/<you>/dist --emptyOutDir
-npx vite preview --config vite.<you>.config.ts --outDir captures/<you>/dist --port <port> --strictPort --host 127.0.0.1
+npx vite preview --config vite.<you>.config.ts --outDir captures/<you>/dist --port <port> --strictPort --bypass-lock --host 127.0.0.1
 ```
 
 ## Stepped play (agents)
@@ -147,6 +148,9 @@ would tap where the pad was; `/press` still finds the button's box, and its answ
 node tools/stepplay/bots.mjs --url http://127.0.0.1:<port>/ --profile all --matches 3 --out captures/<you>/bots
      [--video] [--seed 101] [--viewport 390x844] [--dpr 2] [--lesson]
 ```
+
+All seven profiles at 3 matches each took about 6 minutes of wall time here. `--report` rebuilds the summaries
+from the `<profile>.json` files already in `--out`.
 
 | Profile | Presses |
 |---|---|
