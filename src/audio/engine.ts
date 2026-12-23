@@ -147,7 +147,10 @@ interface DuckEvent {
   readonly play: number
   readonly at: number
   /** End of the hold: the release starts here. */
-  readonly end: number
+  end: number
+  /** A duck held to its voice's end (`ContactDuck.untilEnd`): that voice, and the release (ms) its end allows for. */
+  readonly owner: number | null
+  readonly releaseMs: number
   readonly gain: number
   /** For a voice that began at `freshFrom`..`at` (its onset is still sounding): deeper. */
   readonly freshGain: number
@@ -294,19 +297,33 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       v.out.gain.setValueAtTime(0, v.start)
       v.g.stop(v.start)
       v.end = v.start + 0.01
-      return
-    }
-    if (v.res.release && fade === undefined) {
+    } else if (v.res.release && fade === undefined) {
       const silent = v.res.release(at)
       v.g.stop(silent + 0.02)
       v.end = Math.min(v.end, silent + 0.02)
-      return
+    } else {
+      const f = fade ?? v.res.cut ?? 0.012
+      v.out.gain.setValueAtTime(v.level, at)
+      v.out.gain.linearRampToValueAtTime(0, at + f)
+      v.g.stop(at + f + 0.005)
+      v.end = Math.min(v.end, at + f + 0.005)
     }
-    const f = fade ?? v.res.cut ?? 0.012
-    v.out.gain.setValueAtTime(v.level, at)
-    v.out.gain.linearRampToValueAtTime(0, at + f)
-    v.g.stop(at + f + 0.005)
-    v.end = Math.min(v.end, at + f + 0.005)
+    endDucks(v, at)
+  }
+
+  /**
+   * A voice cut early (`stopVoice`): a duck held to its end (`ContactDuck.untilEnd`: the street under Cash's phrase)
+   * releases from its new end, not the end it was planned to have (V2 review: a bap that cut the phrase left the street
+   * down until the yowl's planned end).
+   */
+  function endDucks(v: Voice, at: number): void {
+    for (const d of ducks) {
+      if (d.owner !== v.id) continue
+      const end = Math.max(d.at + 0.05, v.end - d.releaseMs / 2000, at + 0.001)
+      if (end >= d.end) continue
+      d.end = end
+      for (const o of voices) if (dips(d, o) && o.end > at && o.start < d.end + 1) applyDucks(o, Math.max(at, o.start))
+    }
   }
 
   function sweep(t: number): void {
@@ -367,6 +384,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   function addDuck(v: Voice, spec: ContactDuck): void {
     const d: DuckEvent = {
       play: v.play,
+      owner: spec.untilEnd ? v.id : null,
+      releaseMs: spec.releaseMs,
       at: v.start,
       end: spec.untilEnd && Number.isFinite(v.end) ? Math.max(v.start + 0.05, v.end - spec.releaseMs / 2000) : v.start + spec.holdMs / 1000,
       gain: dbToGain(-Math.abs(spec.db)),

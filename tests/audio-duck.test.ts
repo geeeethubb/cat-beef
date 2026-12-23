@@ -462,6 +462,30 @@ describe('contact ducks', () => {
     assert.ok(wait >= 300 && wait <= 30 + after.maxMs + 1e-6, `the grumble starts ${wait.toFixed(0)} ms after the hurt`)
   })
 
+  test("the street comes back when Cash's phrase is cut early (a bap), not at the phrase's planned end", () => {
+    const pb = { duration: PHRASES.seconds, sampleRate: 44100, length: Math.round(PHRASES.seconds * 44100), numberOfChannels: 1, getChannelData: () => new Float32Array(1) } as unknown as AudioBuffer
+    setPhraseBankForTest({ buffer: pb, delay: 0.001 })
+    try {
+      const street = (s: FakeNode): boolean => s.buffer !== SPRITE && s.buffer !== pb && s.loop === true
+      const run = (cut: boolean): { on: FakeNode[]; off: FakeNode[] } =>
+        twice((e) => {
+          e.startAmbience()
+          const h = e.play('cashPhrase', 1000, { take: 5 }) // 1737 ms: planned to end at 2737
+          if (cut) e.stop(h, 1500)
+        }, ['cashPhrase'])
+      const whole = run(false)
+      const cut = run(true)
+      near(duckDb(whole, street, 1400), -VOICE_DUCK.db, 0.1, 'under the phrase')
+      near(duckDb(cut, street, 1400), -VOICE_DUCK.db, 0.1, 'under the phrase, before the cut')
+      near(duckDb(whole, street, 2400), -VOICE_DUCK.db, 0.1, 'held to the end of a whole phrase')
+      // cut at 1500 (a 25 ms fade): back within 0.4 dB one release later, as after a phrase that ends there
+      assert.ok(duckDb(cut, street, 1530 + VOICE_DUCK.releaseMs) > -0.4, `the street back after the cut (${duckDb(cut, street, 1530 + VOICE_DUCK.releaseMs).toFixed(2)} dB)`)
+      near(duckDb(cut, street, 2400), 0, 0.05, 'whole again long before the planned end')
+    } finally {
+      setPhraseBankForTest(null)
+    }
+  })
+
   test('a rematch (stopAll) clears the ducks', () => {
     const r = twice((e) => {
       e.play('bapHit', 1000, { n: 2 })
