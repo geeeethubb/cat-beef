@@ -107,6 +107,18 @@ export class PhraseQueue {
     this.owed = null
   }
 
+  /** The next phrase not played yet, if it starts in [from, to) (sim ms). */
+  upcoming(from: number, to: number): ChewPhrase | null {
+    const p = this.list[this.ix]
+    return p && !this.owed && p.t >= from && p.t < to ? p : null
+  }
+
+  /** Replace the phrases not played yet with `phrases` (a re-plan of the rest of the chew); the played ones stay. */
+  replaceRest(phrases: readonly ChewPhrase[]): void {
+    this.list = [...this.list.slice(0, this.ix), ...phrases]
+    this.owed = null
+  }
+
   /** The phrase owed a voice, if any (tests). */
   get pending(): ChewPhrase | null {
     return this.owed

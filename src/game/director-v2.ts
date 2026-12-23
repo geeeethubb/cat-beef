@@ -50,6 +50,11 @@ export interface V2Port {
   silence(t: number): void
   /** A cat voice (Cash's planned phrase or Mango's taunt) sounds somewhere in [from, to) (sim ms): one mouth at a time. */
   voiceBusy(from: number, to: number): boolean
+  /**
+   * Cash's reaction yelp at r (ms long) runs into his own next phrase: re-plan the rest of his chew to start after it,
+   * every phrase still ending before the tell. True when the yelp may sound (Director.reactRoom).
+   */
+  reactRoom(r: number, ms: number): boolean
   spectatorsOoh(chance: number): void
   chainKick(k: number): void
   bounceKick(k: number): void
@@ -370,9 +375,13 @@ export class V2Director {
     })
   }
 
-  /** Cash's reaction yelp at r, unless a cat voice overlaps it (REACT_MS). */
+  /**
+   * Cash's reaction yelp at r, unless a cat voice overlaps it (REACT_MS). When only his own next phrase is in the way,
+   * the rest of his chew moves after the yelp if it still fits before the tell (cycle 3: most quick slaps used to land
+   * without his voice).
+   */
   private react(r: number, params?: Record<string, unknown>): void {
-    if (!this.d.voiceBusy(r - 30, r + REACT_MS)) this.d.cue('cashReact', r, params)
+    if (!this.d.voiceBusy(r - 30, r + REACT_MS) || this.d.reactRoom(r, REACT_MS)) this.d.cue('cashReact', r, params)
   }
 
   /** Cash's forward shield from t (cause: after a quick slap, a flinch he saw, or his guard choice). */

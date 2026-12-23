@@ -126,6 +126,9 @@ interface BoxBody {
   rest: boolean
 }
 
+/** V2: the breath between Cash's reaction yelp and the phrase re-planned after it (Director.reactRoom), ms. */
+const REACT_GAP_MS = 40
+
 export class Director {
   readonly cast: Cast
   readonly cam: CameraRig
@@ -289,6 +292,7 @@ export class Director {
         const m = d.tauntSpan
         return m !== null && m.t < to && m.end > from
       },
+      reactRoom: (r, ms) => d.reactRoom(r, ms),
       spectatorsOoh: (k) => d.spectatorsOoh(k),
       chainKick: (k) => d.chainKick(k),
       bounceKick: (k) => d.bounceKick(k),
@@ -906,6 +910,29 @@ export class Director {
     if (plan.phrases.length) this.lastTakes = plan.phrases.map((p) => p.take)
     this.cast.cash.chew = { start: t, end: t + durationMs, beats: [], ex, voice: plan.phrases.map(jawTrack) }
     return plan.mango
+  }
+
+  /**
+   * V2: Cash's reaction yelp at sim r (`ms` long) would run into his own next phrase (one mouth at a time), so a quick
+   * slap landed without his voice. The rest of his chew is re-planned from after the yelp (pattern.ts phrasePlan: whole
+   * takes that end before the tell, the silence before it no longer than before) and his jaw follows the new plan.
+   * False, and nothing changes, when Mango's taunt is in the way or no phrase fits after the yelp.
+   */
+  reactRoom(r: number, ms: number): boolean {
+    const cash = this.cast.cash
+    const chew = cash.chew
+    if (!chew?.voice || chewMode() === 'A') return false
+    const next = this.voice.upcoming(r - 30, r + ms)
+    if (!next) return false
+    const from = r + ms + REACT_GAP_MS
+    const m = this.tauntSpan
+    if (m && m.t < from && m.end > r - 30) return false
+    const plan = phrasePlan(from, chew.end - from, this.seed * 13 + Math.round(r), PHRASE_LENGTHS, { mode: chewMode() === 'C' ? 'C' : 'B', avoid: this.lastTakes })
+    if (!plan.phrases.length) return false
+    this.voice.replaceRest(plan.phrases)
+    this.lastTakes = plan.phrases.map((p) => p.take)
+    cash.chew = { ...chew, voice: [...chew.voice.filter((tr) => tr.t < next.t), ...plan.phrases.map(jawTrack)] }
+    return true
   }
 
   /**
