@@ -12,11 +12,8 @@
 //   warning's end is too late, the lab's 2250), then inputs, then the reply's close (a BAP stamped exactly at the
 //   close still counts, the lab's 2450). An input stamped before the current phase started (delivered late across a
 //   transition) is handled in the current phase at its start; nothing already emitted is rewritten.
-// * Off balance (an early duck, a whiff, a bounce off the shield): DUCK is not accepted, a bap thrown then falls
-//   short, and any press while off balance keeps him off balance at least beginner.extend after it, so mashing (or
-//   tapping at random) never keeps Mango invulnerable or lands slaps. An early duck during a chew also raises Cash's
-//   shield for the rest of that chew (he saw the flinch), any press while he recovers between exchanges raises it
-//   for the whole next chew, and a DUCK in the reply ends it (Mango stays down). The big slap needs perfect ducks in
+// * Off balance affects attacks only. Every fresh duck is eligible during a warning.
+//   A repeated duck in reply neither scores twice nor cancels the counter. The big slap needs perfect ducks in
 //   a row: a landed swat resets the count.
 // * Cash's schedule (swat, guard, double) and every chew length are seeded per seed and round index (rematches),
 //   each from its own stream, so inputs never shift them.
@@ -649,18 +646,8 @@ export class BeginnerRound {
           this.emit({ type: 'shield', t, ex: this.ex, cause: 'flinch', ms: clamp0(this.chewEnd - t) })
         }
         return
-      case 'wobble': {
-        this.offUntil = Math.max(this.offUntil, t + RULES.extend)
-        if (this.phase === 'warning') this.warnNote = this.offCause === 'early' ? 'too-early' : this.offCause === 'clack' ? 'shield' : this.offCause === 'pulse' ? 'wait' : 'not-now'
-        this.emit({ type: 'wobble', t, ex: this.ex, untilT: this.offUntil })
-        return
-      }
       default:
-        // 'down': a duck in the reply: Mango stays down and the opening is gone
-        if (this.phase === 'reply') {
-          this.emit({ type: 'replyMiss', t, ex: this.ex, by: 'duck' })
-          this.endExchange(t, T.recoverMissMs)
-        }
+        // During reply Mango is already down. Preserve its original expiry and award no extra dodge.
         return
     }
   }
@@ -677,7 +664,7 @@ export class BeginnerRound {
    * A DUCK on the double's pulse beat (R3C2-02): the pulse cocks the paw like the warning, so the duck is forgiven.
    * Mango pancakes and is up again after beginner.pulseDuckMs: no pounce and no long wobble. In the chew his flinch
    * shield still comes up for the rest of it (a duck is not a free opening) and the first such duck of the exchange
-   * shows the "wait" hint; between the swipes, neither. A press inside that short wobble is a wobble as usual.
+   * shows the "wait" hint; between the swipes, neither. A new duck is always eligible.
    */
   private pulseDuck(t: number): void {
     this.setOff(t + T.pulseDuckMs, 'pulse', true)
@@ -698,7 +685,7 @@ export class BeginnerRound {
   /**
    * He saw the flinch and pounces (R3C2-01): after an early duck in a swat's or a guard's chew, or behind a guard's
    * shield, the warning starts at the latest beginner.pounceMs later (seeded per flinch, its own stream), so the paw
-   * comes back while Mango is still off balance and the swipe lands before he is up. A guard's first chew cut this way
+   * comes back while Mango is still off balance but Mango may immediately duck again. A guard's first chew cut this way
    * skips the shield and swipes at once (the exchange stays a guard's). A double's chew is never cut: its pulses keep
    * their timing. The warning itself never changes. A thumb on a blind beat ducks early in nearly every chew, so it
    * meets the paw on the way up; a player who watches waits for the paw.
@@ -756,6 +743,7 @@ export class BeginnerRound {
   private perfectDuck(t: number): void {
     const swipe = this.swipe === 2 ? 2 : 1
     const first = this.attack === 'double' && swipe === 1
+    this.offUntil = t // successful defense ends attack recovery too
     this.dodges += 1
     this.emit({ type: 'dodge', t, dodgeMs: t - this.warnStart, swipe, reply: !first })
     this.emit({ type: 'swat', t, ex: this.ex, swipe, ducked: true })

@@ -47,8 +47,8 @@ describe('beginnerMove (combat.mjs) reproduces the control lab', () => {
             assert.equal(beginnerMove(t, action, { chew: 1400, jabbed, dodged, open: 1500 }), lab, `${t} ${action} ${jabbed} ${dodged}`)
           }
   })
-  test('off balance: no duck, a bap falls short; the shield blocks; the big slap replaces the double', () => {
-    assert.equal(beginnerMove(1500, 'duck', { chew: 1400, off: true }), 'wobble')
+  test('off balance: duck remains available, a bap falls short; the shield blocks; the big slap replaces the double', () => {
+    assert.equal(beginnerMove(1500, 'duck', { chew: 1400, off: true }), 'perfect duck')
     assert.equal(beginnerMove(300, 'bap', { chew: 1400, off: true }), 'whiff')
     assert.equal(beginnerMove(300, 'bap', { chew: 1400, guard: true }), 'blocked')
     assert.equal(beginnerMove(300, 'bap', { chew: 1400, exposed: false }), 'whiff')
@@ -74,7 +74,7 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
       [['slap', 1400]],
     )
   })
-  test('BAP at 200 after it: clack, no damage, the stagger refuses a DUCK for 350 ms, one shield hint', () => {
+  test('BAP at 200 after it: clack, no damage, attack stagger for 350 ms, one shield hint', () => {
     const { h, c } = firstChew()
     h.bap(c).bap(c + 200)
     const k = h.last('clack')!
@@ -111,15 +111,14 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
       assert.equal(h.all('dodge').length, 0)
     }
   })
-  test('BAP at 1500 (the lab\'s "duck now"): whiff, the paw holds 130 ms, no DUCK for 300 ms', () => {
+  test('BAP at 1500 (the lab\'s "duck now"): whiff, the paw holds 130 ms, DUCK can interrupt attack recovery', () => {
     const { h, c } = firstChew()
     h.bap(c + 1500)
     const w = h.last('whiff')!
     assert.deepEqual([w.at, w.holdMs, w.untilT], ['warning', T.whiffHoldMs, c + 1500 + RULES.whiffLock])
     h.duck(c + 1700)
-    assert.equal(h.last('wobble')?.untilT, c + 1700 + RULES.extend, 'refused, and he stays off balance')
-    h.advanceTo(c + 2300)
-    assert.equal(h.last('hint')?.id, 'not-now')
+    assert.equal(h.last('dodge')?.t, c + 1700)
+    assert.equal(h.all('struck').length, 0)
   })
   test('a duck at 1500 then BAP at 2450: double slap (Cash -2); at 2451 the reply had run out', () => {
     {
@@ -162,11 +161,12 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
       }
     }
   })
-  test('a DUCK in the reply: Mango stays down and the opening is gone', () => {
+  test('repeat DUCK preserves the counter without a free second dodge', () => {
     const { h, c } = firstChew()
-    h.duck(c + 1500).duck(c + 1900)
-    const m = h.last('replyMiss')!
-    assert.deepEqual([m.t, m.by], [c + 1900, 'duck'])
+    h.duck(c + 1500).duck(c + 1900).bap(c + 2000)
+    assert.equal(h.all('dodge').length, 1)
+    assert.equal(h.all('replyMiss').length, 0)
+    assert.equal(h.all('doubleSlap').length, 1)
   })
   test('the audit passes on every scripted case', () => {
     const { h, c } = firstChew()
@@ -222,15 +222,14 @@ describe('early duck and mashing', () => {
     h.duck(Math.max(w.t, end - T.pulseLeadMs[0] - 300 + RULES.early) + 10)
     assert.equal(h.last('dodge')?.swipe, 1)
   })
-  test('an early duck just before the warning outlasts it (R3-01): the swat lands, too early', () => {
-    const { h, c } = firstChew()
-    h.duck(c + 1300) // 100 ms before the warning: off balance until 2300, past the warning's 2250
-    h.duck(c + 1950)
-    h.advanceTo(c + 2300)
-    assert.equal(h.all('dodge').length, 0)
-    assert.equal(h.last('wobble')?.untilT, c + 1950 + RULES.extend)
-    assert.equal(h.last('struck')?.t, c + 2250)
-    assert.equal(h.last('hint')?.id, 'too-early')
+  test('a fresh duck after a flinch works throughout the warning, with a hard close', () => {
+    for (const delta of [0, 1, 550, RULES.warning - 1, RULES.warning]) {
+      const { h, c } = firstChew()
+      h.duck(c + 1300).duck(c + 1400 + delta)
+      assert.equal(h.all('dodge').length, Number(delta < RULES.warning))
+      assert.equal(h.all('wobble').length, 0)
+      assert.equal(h.all('struck').length, Number(delta === RULES.warning))
+    }
   })
   test('an early duck in the chew raises his shield: no quick slap after it', () => {
     const { h, c } = firstChew()
@@ -238,22 +237,20 @@ describe('early duck and mashing', () => {
     assert.equal(h.all('quickSlap').length, 0)
     assert.equal(h.all('clack').length, 1)
   })
-  test('mashing DUCK never keeps Mango invulnerable: struck, too early', () => {
+  test('many ducks cannot award more than one dodge per swipe or deal damage', () => {
     const { h, c } = firstChew()
-    for (let t = c + 200; t < c + 2300; t += 150) h.duck(t)
-    h.advanceTo(c + 2300)
-    const w = h.all('tellStart')[0]!
-    assert.equal(h.all('dodge').length, 0)
-    assert.equal(h.all('struck')[0]?.t, w.t + RULES.warning)
-    assert.equal(h.all('hint')[0]?.id, 'too-early')
+    for (let t = c + 200; t < c + 1200; t += 150) h.duck(t)
+    assert.equal(h.all('dodge').length, 1)
+    assert.equal(h.all('doubleSlap').length, 0)
+    assert.equal(h.all('bigSlap').length, 0)
   })
-  test('mashing BAP: one quick slap, then clacks and whiffs, and no duck gets through', () => {
+  test('a fresh dodge works after repeated baps', () => {
     const { h, c } = firstChew()
-    for (let t = c; t < c + 2300; t += 160) h.bap(t)
+    for (let t = c; t < c + 1700; t += 160) h.bap(t)
     h.duck(c + 1700)
     assert.equal(h.all('quickSlap').length, 1)
     assert.ok(h.all('clack').length >= 3)
-    assert.equal(h.all('dodge').length, 0)
+    assert.equal(h.all('dodge').length, 1)
   })
 })
 
@@ -319,14 +316,13 @@ describe("Cash's choices", () => {
     h.duck(w2.t + 300)
     assert.deepEqual([h.last('dodge')?.swipe, h.all('struck').length], [2, 0])
   })
-  test('R3C2-02: still down from a pulse duck when the swat lands: the hint is "wait", not "too-early"', () => {
+  test('a second duck after the pulse can dodge the actual attack', () => {
     const h = new BeginnerHarness({ seed: 7, attacks: ['double'] })
     const p = h.until('pulse', (e) => e.n === 2)
     h.duck(p.t + 300)
-    h.duck(p.t + 300 + T.pulseDuckMs - 50) // a second press inside the short wobble: a wobble, as usual
-    const s = h.until('struck')
-    assert.equal(s.swipe, 1)
-    assert.equal(h.last('hint')?.id, 'wait')
+    const w = h.until('tellStart')
+    h.duck(w.t + 1)
+    assert.equal(h.last('dodge')?.swipe, 1)
   })
   test('guard: the shield for 1100 ms, a BAP into it clacks, then he chews again and swats', () => {
     const h = new BeginnerHarness({ seed: 7, attacks: ['guard'] })
