@@ -151,7 +151,8 @@ export class Ending {
   private readonly samplers = new Map<CatActor, BodySampler | null>()
   /** Lift per resting actor, added to its ground every frame (the suspension stays the director's). */
   private readonly lift = new Map<CatActor, number>()
-  private pendingFits: Array<{ a: CatActor; t: number; planted: Planted[] }> = []
+  /** lift false: only the planted soles are put on the metal (a standing cat at a cut: its body stays where it is). */
+  private pendingFits: Array<{ a: CatActor; t: number; planted: Planted[]; lift?: boolean }> = []
   /** Bodies re-fitted every frame while they sit down on the hood (see Track). */
   private tracks: Track[] = []
   readonly fits: FitReport[] = []
@@ -273,7 +274,7 @@ export class Ending {
    * the clearance (lift), then each planted sole on the metal (nudge). Runs once per placement at the placement's own
    * timestamp, so live play, a catch-up and a replay fit the same pose.
    */
-  private fit(a: CatActor, t: number, planted: Planted[]): void {
+  private fit(a: CatActor, t: number, planted: Planted[], lift = true): void {
     const st = this.host.show(t)
     // a lift already riding on the ground this frame (a track's) is in the measurement: the fit adds to it
     const held = this.lift.get(a) ?? 0
@@ -283,7 +284,7 @@ export class Ending {
     const plantedGroups = new Set(planted.map((b) => PLANT_GROUP[b]))
     let bodyMin = Number.NaN
     for (const [g, v] of Object.entries(before) as Array<[ContactGroup, number]>) if (!plantedGroups.has(g) && !(bodyMin <= v)) bodyMin = v
-    const liftM = Number.isNaN(bodyMin) ? 0 : E.clearanceM - bodyMin
+    const liftM = !lift || Number.isNaN(bodyMin) ? 0 : E.clearanceM - bodyMin
     const nudges: Partial<Record<Planted, number>> = {}
     for (const b of planted) {
       const g = before[PLANT_GROUP[b]]
@@ -295,7 +296,7 @@ export class Ending {
     this.lift.set(a, held + liftM)
     a.ground.y += liftM
     // the lift is a placement, not motion: the tail and ears must not read it as a jump
-    a.settle()
+    if (liftM !== 0) a.settle()
     this.fits.push({ name: a.name, t, liftM: held + liftM, nudges, before })
   }
 
@@ -357,7 +358,7 @@ export class Ending {
     if (this.pendingFits.length) {
       const due = this.pendingFits.filter((p) => p.t <= simNow)
       this.pendingFits = this.pendingFits.filter((p) => p.t > simNow)
-      for (const p of due) this.fit(p.a, p.t, p.planted)
+      for (const p of due) this.fit(p.a, p.t, p.planted, p.lift)
     }
     if (!Number.isNaN(this.sleeperAt)) this.updateSleeperGag(now - this.sleeperAt)
     if (!Number.isNaN(this.victoryAt)) this.updateVictoryGag(now - this.victoryAt)
@@ -498,6 +499,8 @@ export class Ending {
     const tr: Track = { a: mango, from: t + VF.fromMs, to: t + VF.settleMs, skip, tiltDeg: 0 }
     this.tracks.push(tr)
     mango.layer = (p) => tipAboutForepaws(p, tr.tiltDeg)
+    // the cut's first frame: the forepaws planted from the fight go on the metal (the left sole was 4.6 mm in it)
+    this.pendingFits.push({ a: mango, t, planted: ['paw_L', 'paw_R'], lift: false })
     this.pendingFits.push({ a: mango, t: t + VF.settleMs, planted: ['paw_L'] })
     // the title reel holds a plain win through the insert (attract.holdMs.win)
     if (this.host.replay() || !this.judge) return
@@ -602,7 +605,11 @@ export class Ending {
     this.bag.root.rotation.y = B.yawDeg * DEG
     this.bag.pose(0, 0, 0)
     this.bag.root.visible = true
-    const { mango } = this.host.cast
+    const { mango, cash } = this.host.cast
+    // the knock-off contact frame: Mango's forepaws still planted from the fight go on the metal (the left sole was
+    // 3.9 mm in it), and Cash's on the cut back to him (his right, 0.8-1.2 mm in it)
+    this.pendingFits.push({ a: mango, t: hitT, planted: ['paw_L', 'paw_R'], lift: false })
+    this.pendingFits.push({ a: cash, t: hitT + G.gloatAtMs, planted: ['paw_L', 'paw_R'], lift: false })
     // the slide goes on past the hood's edge before the drop (the clip alone dropped him through the fender)
     this.host.at(hitT + 240, () => {
       // on Mango's anim time like the knockedOff clip it extends (his hit-pause freezes still stand until the cut)
