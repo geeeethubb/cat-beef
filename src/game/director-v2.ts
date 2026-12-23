@@ -394,6 +394,9 @@ export class V2Director {
       if (local < ((p.data.until as number | undefined) ?? AV.pancake.holdMs)) p.data.until = Math.max(0, local - 60)
     }
     mango.stop('wobble')
+    // Cash yanks the stuck paw back as Mango comes up under it (he rises into the space it leaves instead of through
+    // the arm); the counter's contact then catches him still recovering
+    this.unstick(t, AV.stuck.yankMs)
   }
 
   /** Two rapid swats (the near paw twice, the chest turning into each), contacts hitGap apart. */

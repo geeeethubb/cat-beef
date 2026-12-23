@@ -327,8 +327,9 @@ export const actingV2 = {
   /**
    * Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m); a
    * ducked swipe hangs overM higher than the classic whiff (8.5 cm over the ducked cheek), a gap over the pancake.
+   * A counter yanks it back over yankMs from the press, while Mango pops up from under it.
    */
-  stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03, overM: 0.045 },
+  stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03, overM: 0.045, yankMs: 150 },
   /** The double slap: part way up on the hind legs for the pair (rearK of the full rear-up; the lens keeps his head). */
   double: { rearK: 0.7 },
   /**
