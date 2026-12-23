@@ -89,8 +89,14 @@ test.describe('WebGL context loss', () => {
     await expect(hit).toHaveAttribute('aria-label', 'Graphics stopped. Tap to reload')
     await expect(page.locator('.cbh-pause__tap')).toHaveText('Tap to reload')
     await expect(page.locator('.cbh-pause')).toBeVisible()
+    // the tap's click reloads the page: send it straight through CDP (the touch helper reads the page's input log
+    // after each event, and the reload tears that page down)
+    const cdp = await page.context().newCDPSession(page)
+    const { width, height } = viewport(page)
+    const at = { x: Math.round(width / 2), y: Math.round(height * 0.45), id: 0, radiusX: 3, radiusY: 3, force: 1 }
     const reloaded = page.waitForEvent('load')
-    await tapCentre(page, touch)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     await reloaded
   })
 
