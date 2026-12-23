@@ -763,6 +763,8 @@ export class CatActor {
           const turn = (mango ? E.headCheatMango : E.headCheatCash) * this.crouchK * this.crouchW * this.lensSide
           p.rot('neck', 0, 0.4 * turn, 0).rot('head', 0, 0.6 * turn, 0.2 * turn)
         }
+        // V2: the hackles stand up along the back in the face-off (the GLB morph)
+        if (this.crouchK > 0 && w > 0) p.morph('hackles', (this.style === 'mango' ? actingV2.hackles.mango : actingV2.hackles.cash) * this.crouchK * w)
         if (w > 0) {
           p.tailPuff = Math.max(p.tailPuff, 1 + (F.tailPuff - 1) * w)
           // hackles: the mid-back segment fluffs up; the chest scales back so the shoulders and head keep their size

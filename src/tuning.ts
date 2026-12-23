@@ -416,6 +416,11 @@ export const actingV2 = {
    */
   eyes: { cashLids: 0.2, mangoLids: 0.24, lidMax: 0.4, limitDeg: 28, cheatCash: 0.3, cheatMango: 0.22, headCheatCash: 12, headCheatMango: 8 },
   /**
+   * The GLB's 'hackles' morph (the fur fins along the back stand up) in the V2 face-off, weighted by the face-off: Cash
+   * bristles more than Mango (cycle 3; before, the morph was never driven in a duel and only the spine scale showed).
+   */
+  hackles: { cash: 0.6, mango: 0.35 },
+  /**
    * V2's fighting crouch (WIP, after the stance branch): degrees and metres on the rest skeleton, weighted by the face-off
    * and eased out over easeMs while a strike, the duck, a hit reaction or the ending runs (actor.ts CROUCH_OFF).
    * chestDropDeg: the spine pitches down and the chest back up (the chest sinks between the forelegs); archM: the
