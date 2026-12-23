@@ -344,12 +344,13 @@ export const actingV2 = {
    */
   shield: { raiseMs: 110, lowerMs: 170, afterSlapMs: 190, reachFwd: 0.19, reachUp: 0.07, outM: 0.02, wristDeg: 45, headBackM: 0.022, blockM: 0.022 },
   /**
-   * A double swat's shoulder pulse: one pump over ms, the near shoulder up liftM, the chest heaving heaveM. From the
-   * first pump the near paw is cocked up and back (actions.ts pulseCock) over cockMs to cockK of the warning's pull
-   * (secondK more after the second pump), each pump jerking it pumpUpM / pumpBackM further; any shield is lowered
+   * A double swat's shoulder pulse: one pump over ms, the near shoulder up liftM, the chest heaving heaveM. On each
+   * pump the near paw (actions.ts pulseCock) lifts stampUpM up and stampFwdM toward Mango and stamps the hood (the
+   * second secondK times harder): low and planted, never the warning's paw pulled back nor the shield's paw out
+   * (cycle 2: picture readers ducked at a cocked-back pulse paw on 24 of 24 doubles). Any shield is lowered
    * shieldLeadMs before the first pump, so the forward paw means the shield only.
    */
-  pulse: { ms: 260, liftM: 0.034, heaveM: 0.022, cockMs: 140, cockK: 0.5, secondK: 0.2, pumpUpM: 0.02, pumpBackM: 0.012, shieldLeadMs: 100 },
+  pulse: { ms: 260, liftM: 0.034, heaveM: 0.022, stampUpM: 0.065, stampFwdM: 0.035, secondK: 1.25, shieldLeadMs: 100 },
   /**
    * Mango's V2 paw (BAP fires on press: the paw moves on the input's frame). anticipationMs of shoulder draw, contact
    * at contactMs, holdMs on the cheek (the pose pause is the light preset), retract by retractMs, settled by resumeMs.

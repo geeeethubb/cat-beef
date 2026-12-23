@@ -159,8 +159,8 @@ export class V2Director {
         d.cue('dizzy', e.t)
         return true
       case 'pulse': {
-        // the double swat's shoulder pumps: one soft "hup" each, so the two count out loud; the paw cocks back over
-        // the shoulder on the first and stays cocked (the warning's language: never the shield's forward paw)
+        // the double swat's shoulder pumps: one soft "hup" each, so the two count out loud; on each the near paw
+        // stamps the hood, low and planted (its own shape: the paw pulled back is the warning's, the paw out the shield's)
         d.act(cash, 'pulse', e.t, { n: e.n })
         d.cue('pulseThump', e.t, { n: e.n })
         this.lowerShield(e.t)

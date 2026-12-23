@@ -511,37 +511,49 @@ const defs = {
     exclusive: true,
     blendMs: 110,
     fn(p, t, a, d) {
-      // The double swat's announcement in the warning's own language (R1/R2 review: the pulses read as the shield):
-      // from the first shoulder pump the near paw is cocked up and BACK over the shoulder, half the warning's pull,
-      // the white boot behind his head and never in front of his face (that is the shield's place), and it stays
-      // cocked between the pumps; each pump (d.pumps: local ms of each, the pulse clip times the shoulders) jerks it
-      // further up and back and the head bobs into it. The warning (an arm clip) takes over from wherever it is.
+      // The double swat's announcement, in a shape of its own (cycle 2, C2R1-01 / C2R2-04: cycle 1 cocked this paw up
+      // and BACK like the warning, and players who learned "paw back: duck" ducked at the pumps and took both swats).
+      // The paw pulled back now belongs to the warning alone, and the forward paw to the shield. On each shoulder
+      // pump (d.pumps: local ms of each; the pulse clip times the shoulders) the near paw lifts LOW in front of his
+      // chest and STAMPS the hood, claws out: one stamp for each swat to come, the second harder. Between the stamps
+      // and after them the paw is planted on the metal, the ears stay flat and the head ducks into each stamp. The
+      // warning (an arm clip) takes over from the planted paw.
       if (t < 0) return
       const s: Side = 'L'
       const P = actingV2.pulse
-      const W = actingV2.warn
-      const draw = ramp(t, 0, P.cockMs, 'out')
+      const rival = a.rival
       if (!d.p0) d.p0 = a.rig.worldPos(`socket_paw_${s}`, v())
       const p0 = d.p0 as THREE.Vector3
-      let pump = 0
+      if (!d.fwd) {
+        const f = rival ? rival.rig.worldPos('head', v()).sub(a.rig.worldPos('head', v())) : new THREE.Vector3(-1, 0, 0)
+        d.fwd = f.setY(0).normalize()
+      }
+      const fwd = d.fwd as THREE.Vector3
+      let lift = 0
+      let slam = 0
       const pumps = (d.pumps as number[] | undefined) ?? [0]
       pumps.forEach((at, i) => {
-        pump += curve(t - at, [[0, 0], [P.ms * 0.3, 1, 'snap'], [P.ms * 0.55, 0.85, 'out'], [P.ms, 0, 'inOut']]) * (i === 1 ? 1.25 : 1)
+        const big = i === 1 ? P.secondK : 1
+        const u = t - at
+        // up and a little forward over the first third of the pump, then down hard onto the hood
+        lift = Math.max(lift, curve(u, [[0, 0], [P.ms * 0.34, 1, 'out'], [P.ms * 0.5, 0, 'in'], [P.ms, 0, 'inOut']]) * big)
+        slam = Math.max(slam, envelope(u - P.ms * 0.5, 10, 40, 160, 'snap') * big)
       })
-      // half the warning's pull from the first pump, a little more after the second (the warning then takes it all the way)
-      const k = P.cockK * (1 + P.secondK * (pumps.length - 1))
-      const cock = localPoint(a, `scapula_${s}`, W.pawOut, W.pawUp * k + P.pumpUpM * pump, -(W.pawBack + W.loadBackM) * k - P.pumpBackM * pump)
-      const pos = p0.clone().lerp(cock, draw)
-      // up and over on the way back (never through his own face)
-      pos.y += 0.02 * Math.sin(Math.PI * draw)
+      const on = ramp(t, 0, 90, 'out')
+      const pos = p0.clone().addScaledVector(fwd, P.stampFwdM * lift)
+      pos.y += P.stampUpM * lift
       p.target[s] = { pos, w: 1 }
-      p.plant.pawL = 1 - draw
-      // the warning's arm (elbow forward and up, the forearm folded back so the paw curls over), part way
-      arm(p, s, -100 * draw * k, 104 * draw * k, 46 * draw * k, 1, 16 * draw * k)
-      // the shoulder hunches behind it, the chest coils a little away from Mango, the head bobs on each pump
-      p.off(`scapula_${s}`, 0.003 * draw, 0.012 * draw + 0.01 * pump, -0.006 * draw)
-      p.off('chest', 0, -0.01 * draw, -0.01 * draw).rot('chest', -2 * draw, 5 * draw, 4 * draw)
-      p.rot('head', 7 * pump, 0, -2 * pump).morph('brow_angry', 0.25 * draw)
+      p.plant.pawL = 1 - Math.min(1, lift)
+      // a short foreleg lift (elbow back and out, the wrist hanging, claws out), the pad slapped flat on the stamp
+      arm(p, s, -30 * lift, 40 * lift, 30 * lift - 14 * slam, 1, 0)
+      p.rot(`paw_${s}`, 20 * lift - 10 * slam)
+      // the shoulder hitches up into the lift and drops onto the stamp, the chest jolts down with it, the head ducks in
+      p.off(`scapula_${s}`, 0, 0.016 * lift - 0.008 * slam, 0.004 * lift)
+      p.off('chest', 0, -0.01 * slam, 0.004 * slam).rot('chest', 3 * slam, 0, -3 * lift)
+      p.rot('head', 6 * slam, 0, 0).rot('neck', 4 * slam)
+      // ears flat and a hard glare for the whole announcement
+      p.ears(0.75 * on, 0.55 * on).morph('brow_angry', 0.45 * on).lids(0.12 * on)
+      p.whisker.fan += -10 * on
     },
   },
   boop: {
