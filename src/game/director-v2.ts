@@ -602,7 +602,10 @@ export class V2Director {
       d.bounceKick(0.7)
       d.chainKick(1.2)
       if (!d.reducedMotion) d.cam.kick(1, 0.3, 1)
-      d.at(c + 80, () => d.spectatorsOoh(1, d.spectatorLateDuck(c + 80)))
+      // V3, "on a big hit, one spectator ducks late": a regular the duel lens sees sits through the ooh and dives for
+      // cover once the lens is home from the punch-in (a KO's late ducker is the box pile's, at the crash)
+      const home = !d.reducedMotion && !d.replay && !d.attract ? c + G.punchInMs + G.punchHoldMs : c + 80
+      d.at(c + 80, () => d.spectatorsOoh(1, d.koPending ? null : d.spectatorLateDuck(home)))
       if (d.koPending) return
       d.act(cash, 'hitReact', c, { side: 'L', big: true })
       cash.jolt(-90, -160, 1.2)

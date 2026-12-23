@@ -908,7 +908,9 @@ export const ending = {
    * (the box-pile lens sees the fence regular only from just before the crash, and the boxes the crash throws pass in
    * front of it 200-350 ms after it, so the dive comes first). It must be in the shot: its head within edgeX of the
    * frame's centre (NDC), between topY and bottomY of the frame height (clear of the HUD bands), and not behind a
-   * fighter's body on screen (its bones' screen box, padded by bodyPadX/Y in NDC).
+   * fighter's body on screen (its bones' screen box, padded by bodyPadX/Y in NDC: the box also covers the car between
+   * the two of them). Without a KO the dive waits for the lens to come home from the big slap's punch-in
+   * (director-v2.ts) and comes delayMs after that.
    */
   lateDuck: { delayMs: 200, koDelayMs: 90, edgeX: 0.85, topY: 0.12, bottomY: 0.8, bodyPadX: 0.06, bodyPadY: 0.05 },
   /**
