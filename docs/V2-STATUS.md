@@ -25,9 +25,28 @@ This page tracks the V2 overnight upgrade described in `CatBeef-V2/`. It is upda
 
 Once V2 lands, the classic rules will also stay inside V2 behind `?controls=classic` and a settings toggle.
 
+## Integrated so far
+
+- **cb8909d: cats3 and the V2 art stage.**
+  - **What changed:**
+    - Soft fur masses replace the shards on the tails, bib, cheeks and chest.
+    - Large designed planes replace random triangles.
+    - Cash's muzzle is one wedge. His jaw pivot moved 10 mm toward the ear base, and his white runs continuously from chin to chest.
+    - Every cat has toe grooves, heel points, a tail rooted in the pelvis and a shoulder-blade ridge.
+    - A failed model load is now logged instead of falling back silently.
+  - **Verifier verdict: merge with notes.** Its honest summary: "cleaner, but still not the cats in the pictures". At game size the cats still read as long faceted bodies. It also found two mouth regressions:
+    - a dark bar on Mango's half-open mouth;
+    - a box-shaped gape on Cash in the loss close-up.
+
+    A follow-up pass (cats4) is working on those, plus fuller body volumes and readable eyes.
+  - **Checks:**
+    - `node --test`: 503 of 503 pass.
+    - The typecheck is clean.
+    - e2e on phone-390 (boot, flows, readability, captures, bap): 29 of 29 pass.
+
 ## V2 work in progress
 
-None of this is on `claude/cat-beef` yet. Each track works on its own local branch from 58c9878 and gets an independent review before it is integrated.
+Each track below works on its own local branch from 58c9878 and gets an independent review before it is integrated.
 
 | Track | Branch | Scope |
 |---|---|---|
