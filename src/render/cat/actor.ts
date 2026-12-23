@@ -72,6 +72,15 @@ const LID_CLOSED_DEG = 58
  * Clips whose lids are expression, not the resting glare: a squeeze on a hit, a squint, a smug or dazed half-shut look.
  * While one runs the duel's lid cap (actingV2.eyes.lidMax) is off.
  */
+/**
+ * Clips that stand the fighter up out of V2's fighting crouch (actingV2.crouch) while they run: the strikes, the duck's
+ * own flattening, the hit reactions, the rear-up's counters and the ending's poses. The crouch weight eases toward 0
+ * while one runs and back to 1 after (actingV2.crouch.easeMs), so a hand-off never pops.
+ */
+const CROUCH_OFF: ReadonlySet<string> = new Set([
+  'strike', 'paw', 'slap', 'bap', 'pancake', 'duck', 'hitReact', 'struck', 'finisherWindup', 'finisherSwing', 'finisherWhiff',
+  'launch', 'inBoxes', 'victory', 'smug', 'outraged', 'knockedOff', 'startle', 'dread', 'flee', 'noseIn', 'lick', 'boop',
+])
 const LID_ACCENTS: ReadonlySet<string> = new Set([
   'boop', 'lick', 'duck', 'pancake', 'wobble', 'hitReact', 'struck', 'growl', 'finisherWindup', 'finisherSwing', 'finisherWhiff',
   'launch', 'inBoxes', 'victory', 'smug', 'outraged', 'knockedOff', 'startle', 'dread', 'flinch', 'ooh', 'flee',
@@ -114,6 +123,10 @@ export class CatActor {
   chew: ChewPlan | null = null
   /** Tension 0..1 drives progressive head tilts; set by the director. */
   tension = 0
+  /** V2's fighting crouch (actingV2.crouch) for this round: 1 in a beginner round, 0 in a classic one (the director). */
+  crouchK = 0
+  /** The crouch the running clips allow, eased (CROUCH_OFF). */
+  private crouchW = 1
   /** Face-off intensity of the fight stance (anim time ramp from `from` to `to`); see setFaceOff. */
   private readonly faceOff = { from: 1, to: 1, t0: 0, ms: 1 }
   /** Hit-pause intervals [start, end) in sim ms. */
@@ -372,8 +385,11 @@ export class CatActor {
       }
       def.fn(p, t, this, c.data)
       if (LID_ACCENTS.has(c.name)) p.lidCap = 1
+      if (CROUCH_OFF.has(c.name) && t >= 0) p.crouch = 0
     }
     if (this.layer) this.layer(p, now)
+    // V2's fighting crouch, as far as the clips allow, before the rear-up and the lunges
+    if (this.crouchK > 0 && this.stance === 'fight') this.applyCrouch(p, now, dt)
 
     // stance after clips: rear-up first, then the lunges that depend on it
     applyRear(p)
@@ -785,6 +801,27 @@ export class CatActor {
         Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
         break
     }
+  }
+
+  /**
+   * V2's fighting crouch (actingV2.crouch; art 01, 02, 03, 12, after the stance branch's crouch): the chest sinks
+   * between the forelegs with the shoulder blades standing up out of the back line, the back arches, the neck reaches
+   * low and forward with the head pitched back up on the glare, the elbows bend over the planted paws. Rotations and a
+   * small root shift only: the planted paws and the IK keep the feet on the hood.
+   */
+  private applyCrouch(p: Pose, now: number, dt: number): void {
+    if (this.style !== 'mango' && this.style !== 'cash') return
+    const C = actingV2.crouch[this.style]
+    const target = Math.max(0, Math.min(1, p.crouch))
+    this.crouchW += (target - this.crouchW) * (1 - Math.exp(-dt / actingV2.crouch.easeMs))
+    const k = this.crouchK * this.faceOffAt(now) * this.crouchW * (1 - Math.min(1, p.rear))
+    if (k <= 0.001) return
+    p.root.z -= C.rootBack * k
+    p.rot('spine', C.chestDropDeg * k).rot('chest', -C.chestDropDeg * k)
+    arch(p, C.archM * k)
+    p.rot('neck', C.neckDeg * k).rot('head', C.headDeg * k)
+    for (const s of ['L', 'R'] as const) p.rot(`upperarm_${s}`, 0.5 * C.elbowDeg * k).rot(`forearm_${s}`, -C.elbowDeg * k).rot(`paw_${s}`, 0.5 * C.elbowDeg * k)
+    tailCurve(p, C.tail.map((a) => a * k), 0)
   }
 
   private layerBreath(p: Pose, now: number): void {

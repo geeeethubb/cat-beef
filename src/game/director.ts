@@ -401,6 +401,9 @@ export class Director {
     if (e.type === 'roundStart') {
       this.v2 = e.controls === 'beginner'
       this.v2Lesson = this.v2 && Boolean(e.lesson)
+      // V2's fighting crouch (actingV2.crouch): beginner rounds only, classic keeps V1's stance
+      mango.crouchK = this.v2 ? 1 : 0
+      cash.crouchK = this.v2 ? 1 : 0
     }
     // V2 rounds: the beginner duel's own acting first (director-v2.ts); what it leaves (the chew, the ending) runs below
     if (this.v2 && this.v2a.handle(e)) return

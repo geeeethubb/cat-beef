@@ -363,6 +363,18 @@ export const actingV2 = {
    */
   eyes: { cashLids: 0.2, mangoLids: 0.24, lidMax: 0.4, limitDeg: 28 },
   /**
+   * V2's fighting crouch (WIP, after the stance branch): degrees and metres on the rest skeleton, weighted by the face-off
+   * and eased out over easeMs while a strike, the duck, a hit reaction or the ending runs (actor.ts CROUCH_OFF).
+   * chestDropDeg: the spine pitches down and the chest back up (the chest sinks between the forelegs); archM: the
+   * mid-back rises; neckDeg / headDeg: the neck reaches low and forward, the head pitches back up on the glare;
+   * elbowDeg: the forelegs bend over the planted paws; tail: per-joint pitch added (the plume up).
+   */
+  crouch: {
+    easeMs: 45,
+    mango: { rootBack: 0.004, chestDropDeg: 9, archM: 0.024, neckDeg: 24, headDeg: -18, elbowDeg: 12, tail: [-8, 4, 8, 10, 12, 14] },
+    cash: { rootBack: 0.004, chestDropDeg: 12, archM: 0.03, neckDeg: 28, headDeg: -22, elbowDeg: 16, tail: [10, 2, -2, -2, 8, 16] },
+  },
+  /**
    * KO crash: the open box Cash lands in (box_1) skids and turns under him instead of tumbling. Its random pitch
    * and roll spin is scaled by tumbleK and its turn by turnK (same draws: the rest of the scatter is unchanged).
    * Unscaled, a simulation of the same draws ends it tipped past 45 degrees in about 80% of KOs, and in the v2big

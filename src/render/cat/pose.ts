@@ -71,6 +71,8 @@ export class Pose {
   lidCap = 1
   /** This frame's blink closure (added to both lids; never capped). */
   blink = 0
+  /** How much of V2's fighting crouch the running clips allow (actor.ts CROUCH_OFF), 0..1. */
+  crouch = 1
   /** Lid tilt in degrees; + = angry (inner corners down). */
   lidTilt = 0
   /** Ears: back 0..1 (folded back), flat 0..1 (out sideways), swivel deg (+ = outward). */
@@ -108,6 +110,7 @@ export class Pose {
     this.lid.R = 0
     this.lidCap = 1
     this.blink = 0
+    this.crouch = 1
     this.lidTilt = 0
     for (const s of ['L', 'R'] as const) Object.assign(this.ear[s], { back: 0, flat: 0, swivel: 0 })
     Object.assign(this.plant, { pawL: 1, pawR: 1, footL: 1, footR: 1 })
