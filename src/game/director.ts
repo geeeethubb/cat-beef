@@ -11,7 +11,7 @@ import type { GameEvent } from '../sim/types.ts'
 import type { Cast } from '../render/cat/cast.ts'
 import { CatActor } from '../render/cat/actor.ts'
 import { comWorld, type ClipName } from '../render/cat/actions.ts'
-import type { CameraRig } from '../render/camera.ts'
+import { restPoints, type CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
 import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat } from '../audio/pattern.ts'
 import { PHRASE_LENGTHS, PhraseQueue, chewMode, jawTrack } from '../audio/chew.ts'
@@ -241,6 +241,31 @@ export class Director {
    *  title lens and the instant replay keeps its own angles. V2 keeps the lens still through the decision. */
   private get closeCam(): boolean {
     return !this.replay && !this.attract && !this.v2
+  }
+
+  /**
+   * V2's duel lens framed from the fighters themselves (concept 02, layout.json cameras.duel.fit): both cats' rest
+   * bodies where they stand, with headroom for Cash's cocked paw and Mango's rear-up, fill the frame's safe rectangle
+   * (daylight under the top bar, clear of the callout and the pads, inside both edges) at every aspect. Classic rounds
+   * keep their authored lenses. Recomputed each round, so stockier or longer meshes refit by themselves.
+   */
+  private fitDuel(): void {
+    const f = layout.cameras.duel.fit
+    if (!this.v2) {
+      for (const n of ['duel', 'boop', 'bigSlap'] as const) this.cam.setFit(n, null)
+      return
+    }
+    const pts = restPoints(this.cast.cash.holder, restPoints(this.cast.mango.holder))
+    if (pts.length === 0) return
+    // headroom over the highest point (Cash's cocked paw, Mango's rear-up)
+    let top = pts[0]!
+    for (const p of pts) if (p.y > top.y) top = p
+    pts.push(top.clone().setY(top.y + f.headroomM))
+    this.cam.setFit('duel', pts, f)
+    // the punch-ins on Cash's face (the lesson's boop, the big slap's) frame his head where it now stands
+    const head = restPoints(this.cast.cash.holder, [], (b) => /^(head|jaw|ear_|lid_|eye_|whisker_)/.test(b), 2)
+    this.cam.setFit('boop', head, layout.cameras.boop.fit)
+    this.cam.setFit('bigSlap', head, layout.cameras.bigSlap.fit)
   }
 
   /** What the V2 presentation uses of this director (director-v2.ts). */
@@ -1276,8 +1301,9 @@ export class Director {
       a.holder.rotation.y = (yaw * Math.PI) / 180
       a.plant()
     }
-    place(mango, F.mango.pos, F.mango.yawDeg)
-    place(cash, F.cash.pos, F.cash.yawDeg)
+    place(mango, F.mango.pos, this.v2 ? F.mango.duelYawDeg : F.mango.yawDeg)
+    place(cash, F.cash.pos, this.v2 ? F.cash.duelYawDeg : F.cash.yawDeg)
+    this.fitDuel()
     sleeper.holder.visible = false
     sleeper.clearClips()
     for (const [i, s] of this.cast.spectators.entries()) {

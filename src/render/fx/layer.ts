@@ -57,6 +57,14 @@ export interface FxHeadStat {
   /** World positions (m) of the forepaw and cheek sockets, for contact checks. */
   sockets: Record<'pawL' | 'pawR' | 'cheekL' | 'cheekR', [number, number, number]>
 }
+/** A fighter's whole posed body on screen (CSS px) and whether all of it is inside the frame. */
+export interface FxBodyStat {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+  inFrame: boolean
+}
 export interface FxCast {
   readonly mango: FxActor
   readonly cash: FxActor
@@ -337,6 +345,9 @@ export class ImpactFx {
     stars: FxStarStat[]
     eyes: { mango: Array<{ x: number; y: number }>; cash: Array<{ x: number; y: number }> } | null
     heads: { mango: FxHeadStat | null; cash: FxHeadStat | null } | null
+    /** Each fighter's whole posed body on screen (CSS px: skinned vertices, every 3rd) and the camera now (V3 framing probe). */
+    bodies: { mango: FxBodyStat; cash: FxBodyStat } | null
+    camera: { pos: [number, number, number]; fov: number }
   } {
     const el = this.opts.renderer?.domElement
     const w = el?.clientWidth ?? 0
@@ -377,7 +388,30 @@ export class ImpactFx {
       stars,
       eyes,
       heads: w > 0 ? { mango: this.headStat('mango', w, h), cash: this.headStat('cash', w, h) } : null,
+      bodies: w > 0 ? { mango: this.bodyStat('mango', w, h), cash: this.bodyStat('cash', w, h) } : null,
+      camera: { pos: [this.camPos.x, this.camPos.y, this.camPos.z].map((v) => Math.round(v * 1000) / 1000) as [number, number, number], fov: Math.round(this.camera.fov * 100) / 100 },
     }
+  }
+
+  /** The posed body's screen box (CSS px) from its skinned vertices (every 3rd; stats only). */
+  private bodyStat(who: 'mango' | 'cash', w: number, h: number): FxBodyStat {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    const v = this.v4
+    this.cast[who].holder.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (!m.isSkinnedMesh || !m.visible) return
+      const n = m.geometry.attributes.position?.count ?? 0
+      for (let i = 0; i < n; i += 3) {
+        m.getVertexPosition(i, v)
+        v.applyMatrix4(m.matrixWorld)
+        if (this.toScreen(v.x, v.y, v.z) <= 0.02) continue
+        const x = (0.5 + this.sc.x) * w
+        const y = h / 2 - this.sc.y * w
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+      }
+    })
+    const r = (q: number): number => Math.round(q * 10) / 10
+    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), inFrame: x0 >= 0 && x1 <= w && y0 >= 0 && y1 <= h }
   }
 
   /** The head proxy's screen box (CSS px) for one fighter, from its current bone matrices (stats only). */
