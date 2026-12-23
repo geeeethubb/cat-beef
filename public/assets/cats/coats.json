@@ -8,43 +8,43 @@
   "coats": {
     "mango": {
       "texture": "coat_mango.jpg",
-      "size": 2048,
+      "size": 1536,
       "iris": "#c8d43a",
       "glb": "mango.glb"
     },
     "sleeper": {
       "texture": "coat_sleeper.jpg",
-      "size": 1024,
+      "size": 512,
       "iris": "#b8b040",
       "glb": "cat_base.glb"
     },
     "brownTabby": {
       "texture": "coat_brownTabby.jpg",
-      "size": 1024,
+      "size": 512,
       "iris": "#d2a826",
       "glb": "cat_base.glb"
     },
     "black": {
       "texture": "coat_black.jpg",
-      "size": 1024,
+      "size": 512,
       "iris": "#62c048",
       "glb": "cat_base.glb"
     },
     "calico": {
       "texture": "coat_calico.jpg",
-      "size": 1024,
+      "size": 512,
       "iris": "#d6b62a",
       "glb": "cat_base.glb"
     },
     "grey": {
       "texture": "coat_grey.jpg",
-      "size": 1024,
+      "size": 512,
       "iris": "#e0c02a",
       "glb": "cat_base.glb"
     },
     "cash": {
       "texture": "coat_cash.jpg",
-      "size": 2048,
+      "size": 1536,
       "iris": "#f2c21a",
       "glb": "cash.glb"
     }

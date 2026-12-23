@@ -515,7 +515,7 @@ async function buildView(name: string): Promise<View> {
       pose(c, p)
       const t = framing === 'head' ? headTarget(c, 0.03, 0.0) : c.holder.localToWorld(new THREE.Vector3(0, 0.2, 0.02))
       const cam = framing === 'head' ? frameCam(t, 0, 4, 0.2, 20) : frameCam(t, 0, 10, 0.74, 24)
-      cells.push({ cat: c, rect: grid(2, 3, i), cam, label: lab })
+      cells.push({ cat: c, rect: grid(2, Math.max(3, Math.ceil(list.length / 2)), i), cam, label: lab })
     }
   }
   return { cells, cats }
