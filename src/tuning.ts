@@ -167,11 +167,12 @@ export const attract = {
    * After the payoff, hold this long (show ms) before the next demo: win = the victory pose, loss =
    * CHEWED OUT with Cash back to chewing, tie = the car alarm, sleeper = HOOD STOLEN. The win holds through the
    * judge's scorecard insert (cut 1350, card up by 1800, back on the winner at 2300); HOOD STOLEN through the rivals'
-   * look (locked at about 2390) and their slow blink (2650 to 3070); the loss through the deli bag's chews and the cut
-   * back to Cash chewing (the result is up 900 ms after the knock-off, the cut back 3850 after it: 2950 after the
-   * result; at 1700 the reel left mid-chew), so no gag is cut off in the title reel.
+   * look (locked at about 2390) and their slow blink (2650 to 3070); the loss through the deli bag's chews, the cut
+   * back to Cash and his whole smug chew (the result is up 900 ms after the knock-off, the cut back 3850 after it and
+   * his gloat la-wu runs from 3650 to 6250: 5350 after the result; at 3600 the reel cut it at 4500, R2-08), so no gag
+   * is cut off in the title reel.
    */
-  holdMs: { win: 2600, loss: 3600, tie: 2300, sleeper: 3200 },
+  holdMs: { win: 2600, loss: 5450, tie: 2300, sleeper: 3200 },
   /** The draw and the loss skip ahead silently to the first chew after this (sim ms from the round start). */
   tieSkipMs: 14600,
   lossSkipMs: 5400,
