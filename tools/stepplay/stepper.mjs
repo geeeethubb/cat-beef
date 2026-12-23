@@ -354,7 +354,7 @@ export class Session {
     this.lastShot = null
     this.textTimeline = []
     this.lastTexts = ''
-    this.tap = new EventTap()
+    this.logs = new EventTap()
     this.wall0 = Date.now()
   }
 
@@ -525,7 +525,7 @@ export class Session {
     const res = { step: n, gameMs: this.nowMs, fromMs: t0, view: abs(file), frames: pick.map((p) => p.t - t0), size }
     this.log({ cmd: 'step', gameMs: this.nowMs, params: { ms: dur, strip: nStrip, crop: crop ?? c.crop }, res })
     await this.noteTexts()
-    await this.tap.pull(this.page)
+    await this.logs.pull(this.page)
     return res
   }
 
@@ -542,7 +542,7 @@ export class Session {
     const up = await waitInput(this.page, from2, 'pointerup', this.cfg.press.inputTimeoutMs)
     // a button acts on the click that follows the lift: let it land while time still stands at the lift
     if (click && up) await waitInput(this.page, from2, 'click', this.cfg.tap.clickWaitMs)
-    await this.tap.pull(this.page)
+    await this.logs.pull(this.page)
     return { gameMs: t, x, y, landed: before.on, delivered: !!down, released: !!up, heldMs: Math.round(holdMs), gameMsNow: this.nowMs, what, _down: down }
   }
 
@@ -620,7 +620,7 @@ export class Session {
   /** The referee's read (only now): presses, events, visible text; then the recording and the browser closes. */
   async finish() {
     await this.pose()
-    await this.tap.pull(this.page)
+    await this.logs.pull(this.page)
     const page = await this.page.evaluate(() => {
       const cb = window.__catbeef
       return {
@@ -632,7 +632,7 @@ export class Session {
         lessonDone: localStorage.getItem('catbeef.lessonDone'),
       }
     })
-    const events = this.tap.events
+    const events = this.logs.events
     const result = events.filter((e) => e.type === 'roundEnd').map((e) => ({ t: e.t, outcome: e.outcome, nerve: e.nerve, reason: e.reason ?? null, mode: e.mode }))
     const summary = {
       gameMs: this.nowMs,
@@ -652,7 +652,7 @@ export class Session {
       mode: page.mode,
       lessonDone: page.lessonDone,
       errors: this.errors,
-      gamePresses: this.tap.pressList(),
+      gamePresses: this.logs.pressList(),
       pointerdowns: page.inputs,
       textTimeline: this.textTimeline,
       events,
@@ -687,6 +687,7 @@ export async function serve(session, port, host) {
       switch (u.pathname) {
         case '/':
         case '/help':
+          session.log({ cmd: u.pathname, gameMs: session.nowMs })
           return { help: HELP }
         case '/step':
           return session.step(q)
@@ -702,6 +703,7 @@ export async function serve(session, port, host) {
           done = true
           return session.finish()
         default:
+          session.log({ cmd: u.pathname, gameMs: session.nowMs, params: q, error: 'unknown command' })
           return { error: `unknown command ${u.pathname}`, help: HELP }
       }
     }
