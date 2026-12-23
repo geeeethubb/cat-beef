@@ -577,13 +577,22 @@ export const ending = {
   },
   /**
    * HOOD STOLEN, both rivals seated fully on the hood either side of the sleeper (ART.md step 3's fallback: no real
-   * surface beside the car reaches the hood lip, see docs/V2-ENDING.md). Sit pitch about the forepaws, deg.
+   * surface beside the car reaches the hood lip, about 1 m up, while a cat on the 0.15 m sidewalk stands about 0.75 m
+   * tall even reared up). Sit pitch about the forepaws, deg.
    */
   sitDeg: 26,
+  /** How far the seated rivals' shoulders settle (m) so the straight forelegs reach the hood. */
+  sitShoulderDropM: 0.03,
   /** Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other. */
   sleeperGag: { turnAtMs: 2050, turnMs: 1100, cashLagMs: 90, blinkAtMs: 3350, blinkMs: 420, earsAtMs: 3150 },
   /** Victory gag: a spectator lifts a scorecard with a fish on it (insert shot), then back on the winner. */
   victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, backAtMs: 2300 },
+  /**
+   * The winner's sit on the hood (ms after the victory starts): tracked from the sit's start until it has settled with
+   * the fist up (the haunches and folding hind feet went 17 mm under the metal mid-sit), then fitted once. The body
+   * tips forward about the forepaws by atan(rise / reachM) x tipGain (reachM: the haunch's distance behind them).
+   */
+  victoryFit: { fromMs: 200, settleMs: 1340, reachM: 0.26, tipGain: 1.1 },
   /**
    * Loss gag: Mango slides off into a paper deli bag on the sidewalk, his ears pop out, then the bag angrily chews.
    * Times from the knock-off contact (sim ms).

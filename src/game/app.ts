@@ -993,6 +993,8 @@ export async function startApp(): Promise<void> {
         demo: mode === 'title' && demo ? demo.name : null,
         reelK,
       }),
+      /** The ending's gags and hood fits (probes, the ending e2e); `gaps` adds every cat's hood clearance now. */
+      ending: (gaps = false) => director.ending.info(gaps),
       /** Recent game events (tests): each carries the app mode it happened in. */
       events: () => eventLog.slice(),
       /** Sim time now (pause-excluded). */

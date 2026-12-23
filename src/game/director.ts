@@ -212,6 +212,7 @@ export class Director {
       set: this.set,
       reducedMotion: () => this.reducedMotion,
       replay: () => this.replay,
+      attract: () => this.attract,
       show: (t) => this.show(t),
       at: (t, fn) => this.at(t, fn),
       act: (a, clip, t, data) => this.act(a, clip, t, data),

@@ -19,7 +19,8 @@ import type { CameraRig } from '../render/camera.ts'
 import { envelope, ramp, curve } from '../render/cat/curves.ts'
 import { bakeHoodField, hoodHeight, type HoodField } from '../render/ending/hood.ts'
 import { GROUP_NAMES, bodySampler, groupGaps, type BodySampler, type ContactGroup } from '../render/ending/contact.ts'
-import { BAG, createDeliBag, createScorecard, type DeliBag, type Scorecard } from '../render/ending/props.ts'
+import { BAG, createDeliBag, createPropKit, createScorecard, type DeliBag, type Scorecard } from '../render/ending/props.ts'
+import { blobShadow } from '../render/cat/culling.ts'
 import { ending as E } from '../tuning.ts'
 import layout from '../render/layout.json'
 
@@ -29,6 +30,8 @@ export interface EndingHost {
   readonly set: { named: Map<string, THREE.Object3D> } | null
   reducedMotion(): boolean
   replay(): boolean
+  /** The title reel is playing (its payoff holds are shorter than the victory insert). */
+  attract(): boolean
   show(t: number): number
   at(t: number, fn: () => void): void
   act(a: CatActor, clip: ClipName, t: number, data?: Record<string, unknown>): void
@@ -42,6 +45,7 @@ const DEG = Math.PI / 180
 const SIT_PIVOT = new THREE.Vector3(0, 0.03, 0.13)
 const _sitQ = new THREE.Quaternion()
 const _sitOff = new THREE.Vector3()
+const _sitV = new THREE.Vector3()
 const _rx = new THREE.Vector3(1, 0, 0)
 
 /**
@@ -55,6 +59,9 @@ export function hoodSit(p: Pose, deg: number): void {
   p.root.y += _sitOff.y
   p.root.z += _sitOff.z + 0.05
   p.rot('spine', -6).rot('chest', -12).rot('neck', 6).rot('head', 4)
+  // the shoulders settle between the straight forelegs so the planted forepaws reach the hood (they hung 18-24 mm above
+  // it from the raised chest)
+  p.off('chest', 0, -E.sitShoulderDropM, 0)
   p.scl('chest', 1.02)
   p.plant.footL = 0
   p.plant.footR = 0
@@ -64,6 +71,16 @@ export function hoodSit(p: Pose, deg: number): void {
   }
   p.rot('tail_1', 34, -14, 0)
   for (let i = 2; i <= 6; i++) p.rot(`tail_${i}`, 4, -17, 0)
+}
+
+/** Tip a sitting body forward by `deg` about its planted forepaws (the sit's pivot): the haunch rises, the paws stay. */
+export function tipAboutForepaws(p: Pose, deg: number): void {
+  if (!(deg > 0)) return
+  _sitQ.setFromAxisAngle(_rx, deg * DEG)
+  _sitOff.copy(SIT_PIVOT).sub(_sitV.copy(SIT_PIVOT).applyQuaternion(_sitQ))
+  p.root.pitch += deg
+  p.root.y += _sitOff.y
+  p.root.z += _sitOff.z
 }
 
 /** What the contact solve did to one resting body (diagnostics: the probe and the e2e read it). */
@@ -77,6 +94,32 @@ export interface FitReport {
   before: Partial<Record<ContactGroup, number>>
 }
 
+/**
+ * A sitting body re-fitted every frame of [from, to) (sim ms): wherever its haunch or hind feet would go under the
+ * hood, the body tips forward about its planted forepaws (the sit's own pivot) just enough to clear it. A lift would
+ * carry the forepaws off the metal with it (the forelegs stand straight in the sit: their IK cannot reach down).
+ */
+interface Track {
+  a: CatActor
+  from: number
+  to: number
+  /** Groups the tip does not answer for (the planted forepaws and what rides on them). */
+  skip: Set<ContactGroup>
+  /** The tip applied (deg, + forward); it holds after the window. */
+  tiltDeg: number
+}
+
+export interface EndingInfo {
+  sleeperAt: number
+  victoryAt: number
+  lossAt: number
+  bagVisible: boolean
+  cardVisible: boolean
+  fits: FitReport[]
+  bag: { w: number; d: number; h: number }
+  gaps: Partial<Record<'mango' | 'cash' | 'sleeper', Partial<Record<ContactGroup, number>>>>
+}
+
 export class Ending {
   private readonly host: EndingHost
   private field: HoodField | null = null
@@ -86,13 +129,15 @@ export class Ending {
   /** Lift per resting actor, added to its ground every frame (the suspension stays the director's). */
   private readonly lift = new Map<CatActor, number>()
   private pendingFits: Array<{ a: CatActor; t: number; planted: Planted[] }> = []
+  /** Bodies re-fitted every frame while they sit down on the hood (see Track). */
+  private tracks: Track[] = []
   readonly fits: FitReport[] = []
   /** Show times of the gags' triggers (NaN: not this round). */
   sleeperAt = Number.NaN
   victoryAt = Number.NaN
   lossAt = Number.NaN
-  private bag: DeliBag | null = null
-  private card: Scorecard | null = null
+  private readonly bag: DeliBag
+  private readonly card: Scorecard
   private judge: CatActor | null = null
   private readonly v = new THREE.Vector3()
   private readonly v2 = new THREE.Vector3()
@@ -102,6 +147,11 @@ export class Ending {
     const id = layout.ending.judge
     const i = layout.spectators.findIndex((s) => s.id === id)
     this.judge = host.cast.spectators[i] ?? host.cast.spectators[0] ?? null
+    // built with the scene (hidden), drawing with a program the set already compiled: nothing builds on the cut
+    const kit = createPropKit(this.scene, blobShadow)
+    this.bag = createDeliBag(kit)
+    this.card = createScorecard(kit)
+    this.scene?.add(this.bag.root, this.card.root)
   }
 
   private get scene(): THREE.Object3D | null {
@@ -166,6 +216,8 @@ export class Ending {
    */
   private fit(a: CatActor, t: number, planted: Planted[]): void {
     const st = this.host.show(t)
+    // a lift already riding on the ground this frame (a track's) is in the measurement: the fit adds to it
+    const held = this.lift.get(a) ?? 0
     a.update(st)
     a.solveContacts()
     const before = this.gaps(a)
@@ -181,25 +233,55 @@ export class Ending {
       a.nudgePlant(b, dy)
       nudges[b] = dy
     }
-    this.lift.set(a, liftM)
+    this.lift.set(a, held + liftM)
     a.ground.y += liftM
-    this.fits.push({ name: a.name, t, liftM, nudges, before })
+    this.fits.push({ name: a.name, t, liftM: held + liftM, nudges, before })
+  }
+
+  /**
+   * One frame of a track: pose the body now untipped, find its lowest vertex over the hood outside the forepaws (every
+   * other vertex: ~0.5 ms a cat here) and tip it forward about the forepaws by the angle that clears it (rise over its
+   * reach behind them); never tipped back.
+   */
+  private track(tr: Track, now: number): void {
+    const { a } = tr
+    const f = this.hood()
+    const s = this.sampler(a)
+    if (!f || !s || !this.car || !a.holder.visible) return
+    tr.tiltDeg = 0
+    a.update(now)
+    a.solveContacts()
+    this.car.updateWorldMatrix(true, false)
+    a.holder.updateWorldMatrix(true, true)
+    const g = groupGaps(s, f, this.toCar.copy(this.car.matrixWorld).invert(), 2)
+    let min = Number.NaN
+    GROUP_NAMES.forEach((n, i) => {
+      const v = g[i]!
+      if (!tr.skip.has(n) && !Number.isNaN(v) && !(min <= v)) min = v
+    })
+    const rise = Number.isNaN(min) ? 0 : Math.max(0, E.clearanceM - min)
+    tr.tiltDeg = (Math.atan2(rise, E.victoryFit.reachM) / DEG) * E.victoryFit.tipGain
   }
 
   // ── round ──────────────────────────────────────────────────────────────
   reset(): void {
     this.lift.clear()
     this.pendingFits = []
+    this.tracks = []
     this.fits.length = 0
     this.sleeperAt = Number.NaN
     this.victoryAt = Number.NaN
     this.lossAt = Number.NaN
-    if (this.bag) this.bag.root.visible = false
-    if (this.card) this.card.root.visible = false
+    this.bag.root.visible = false
+    this.card.root.visible = false
   }
 
   /** Per frame, after the director set every grounded cat's suspension offset and before the cats pose. */
   update(simNow: number, now: number): void {
+    if (this.tracks.length) {
+      for (const tr of this.tracks) if (simNow >= tr.from && simNow < tr.to) this.track(tr, now)
+      this.tracks = this.tracks.filter((tr) => simNow < tr.to)
+    }
     for (const [a, dy] of this.lift) if (a.stance !== 'free') a.ground.y += dy
     if (this.pendingFits.length) {
       const due = this.pendingFits.filter((p) => p.t <= simNow)
@@ -218,7 +300,7 @@ export class Ending {
     const st = this.host.show(t)
     this.sleeperAt = st
     this.victoryAt = Number.NaN
-    if (this.card) this.card.root.visible = false
+    this.card.root.visible = false
     const sl = layout.sleeper
     sleeper.clearClips()
     sleeper.holder.visible = true
@@ -237,6 +319,7 @@ export class Ending {
       a.peekPaws = null
       a.holder.visible = true
       this.lift.delete(a)
+      this.tracks = this.tracks.filter((tr) => tr.a !== a)
       const x = s.pos[0]!
       const z = s.pos[1]!
       a.holder.position.set(x, this.hoodY(x, z), z)
@@ -296,14 +379,22 @@ export class Ending {
   // ── victory ────────────────────────────────────────────────────────────
   /** The winner's sit (sim time t): a spectator lifts a scorecard with a fish on it, in an insert. */
   victory(t: number, sleeperNext: boolean): void {
-    if (this.host.replay() || !this.judge) return
+    // the sit's contact (live, replay and title alike): the haunches fold onto the hood through the sit, so the body is
+    // tracked every frame and tipped forward about the forepaws wherever it would go under; once settled (fist up), one
+    // fit puts the haunch and the planted forepaw on the metal
+    const VF = E.victoryFit
+    const { mango } = this.host.cast
+    this.tracks = this.tracks.filter((tr) => tr.a !== mango)
+    const tr: Track = { a: mango, from: t + VF.fromMs, to: t + VF.settleMs, skip: new Set<ContactGroup>(['pawL', 'pawR', 'armL', 'armR']), tiltDeg: 0 }
+    this.tracks.push(tr)
+    mango.layer = (p) => tipAboutForepaws(p, tr.tiltDeg)
+    this.pendingFits.push({ a: mango, t: t + VF.settleMs, planted: ['paw_L'] })
+    // the title reel moves on 1.5 s after a plain win: the insert would flash and cut away (HOOD STOLEN demos keep it)
+    if (this.host.replay() || !this.judge || (this.host.attract() && !sleeperNext)) return
     const G = E.victoryGag
     const st = this.host.show(t)
     this.victoryAt = st
-    if (!this.card) {
-      this.card = createScorecard()
-      this.scene?.add(this.card.root)
-    }
+    if (!this.card.root.parent) this.scene?.add(this.card.root)
     const judge = this.judge
     this.host.at(t + G.cutAtMs, () => {
       if (!Number.isNaN(this.sleeperAt)) return
@@ -312,6 +403,7 @@ export class Ending {
       judge.clearClips()
       judge.stance = 'sit'
       judge.lookAt = new THREE.Vector3(...(layout.cameras.scorecard.pos as [number, number, number]))
+      // clearClips dropped the judge's hit-pause freezes, so its anim time is show time again
       judge.layer = (p, n) => this.judgeLayer(p, n - st)
     })
     this.host.at(t + G.liftAtMs, () => {
@@ -348,7 +440,7 @@ export class Ending {
   private updateVictoryGag(ms: number): void {
     const card = this.card
     const judge = this.judge
-    if (!card || !judge) return
+    if (!judge) return
     const G = E.victoryGag
     const show = ms >= G.liftAtMs && Number.isNaN(this.sleeperAt) && judge.holder.visible
     card.root.visible = show
@@ -371,10 +463,7 @@ export class Ending {
     const G = E.lossGag
     const st = this.host.show(hitT)
     this.lossAt = st
-    if (!this.bag) {
-      this.bag = createDeliBag()
-      this.scene?.add(this.bag.root)
-    }
+    if (!this.bag.root.parent) this.scene?.add(this.bag.root)
     const B = layout.ending.bag
     this.bag.root.position.set(B.pos[0]!, B.pos[1]!, B.pos[2]!)
     this.bag.root.rotation.y = B.yawDeg * DEG
@@ -383,9 +472,10 @@ export class Ending {
     const { mango } = this.host.cast
     // the slide goes on past the hood's edge before the drop (the clip alone dropped him through the fender)
     this.host.at(hitT + 240, () => {
+      // on Mango's anim time like the knockedOff clip it extends (his hit-pause freezes still stand until the cut)
+      const t0 = mango.animTime(this.host.show(hitT + 240))
       mango.layer = (p, n) => {
-        const t = n - this.host.show(hitT + 240)
-        const slide = ramp(t, 60, 520, 'in')
+        const slide = ramp(n - t0, 60, 520, 'in')
         p.root.z += -0.5 * slide
       }
     })
@@ -398,8 +488,8 @@ export class Ending {
       mango.gaze = null
       mango.lookAt = new THREE.Vector3(...(layout.cameras.lossBag.pos as [number, number, number]))
       this.lift.delete(mango)
-      const bagQ = this.bag!.root.quaternion
-      const inBag = this.v.set(0, 0, -0.06).applyQuaternion(bagQ).add(this.bag!.root.position)
+      const bagQ = this.bag.root.quaternion
+      const inBag = this.v.set(0, 0, -0.06).applyQuaternion(bagQ).add(this.bag.root.position)
       mango.holder.position.set(inBag.x, B.pos[1]! - 0.3, inBag.z)
       mango.holder.rotation.y = (B.yawDeg + 8) * DEG
       mango.plant()
@@ -450,7 +540,6 @@ export class Ending {
 
   private updateLossGag(ms: number): void {
     const bag = this.bag
-    if (!bag) return
     const G = E.lossGag
     const rm = this.host.reducedMotion()
     // the landing: a squash and a rebound wobble
@@ -462,16 +551,25 @@ export class Ending {
     bag.pose(chew, squash, lean)
   }
 
-  /** Diagnostics for the probe and the e2e: the gags on this round and the fits. */
-  info(): { sleeperAt: number; victoryAt: number; lossAt: number; bagVisible: boolean; cardVisible: boolean; fits: FitReport[]; bag: { w: number; d: number; h: number } } {
+  /**
+   * Diagnostics for the probe and the e2e: the gags on this round, the fits and, with `withGaps`, every visible cat's
+   * lowest signed gap to the hood as posed now (m, per contact group; skins every vertex on the CPU, so probes only).
+   */
+  info(withGaps = false): EndingInfo {
+    const gaps: EndingInfo['gaps'] = {}
+    if (withGaps) {
+      const { mango, cash, sleeper } = this.host.cast
+      for (const [k, a] of [['mango', mango], ['cash', cash], ['sleeper', sleeper]] as const) gaps[k] = this.gaps(a)
+    }
     return {
       sleeperAt: this.sleeperAt,
       victoryAt: this.victoryAt,
       lossAt: this.lossAt,
-      bagVisible: Boolean(this.bag?.root.visible),
-      cardVisible: Boolean(this.card?.root.visible),
+      bagVisible: this.bag.root.visible,
+      cardVisible: this.card.root.visible,
       fits: this.fits.slice(),
       bag: { ...BAG },
+      gaps,
     }
   }
 }

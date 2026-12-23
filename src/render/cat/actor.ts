@@ -768,6 +768,12 @@ export class CatActor {
     const t = now + this.phase
     const period = this.stance === 'curl' ? acting.breathMs * 1.9 : acting.breathMs
     const b = Math.sin((t / period) * Math.PI * 2)
+    if (this.stance === 'curl') {
+      // asleep on the hood: the ribcage swells and settles, nothing lifts off the metal (the standing breath's chest
+      // rise and tilt carried the folded forepaws 8 mm up off the hood)
+      p.scl('chest', 1 + 0.016 * b).scl('spine', 1 + 0.006 * b).rot('head', -0.3 * b)
+      return
+    }
     p.off('chest', 0, 0.0025 * b, 0).rot('chest', -0.9 * b).rot('neck', 0.5 * b).rot('head', -0.35 * b)
     p.scl('spine', 1 + 0.012 * b)
   }

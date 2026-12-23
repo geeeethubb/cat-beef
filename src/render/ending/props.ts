@@ -1,12 +1,88 @@
 // Ending props, authored here as original geometry (no textures from anywhere else, no text, no logos):
-//  * a plain brown paper deli bag (the loss gag): flat-bottomed, side gussets, a zigzag-cut mouth, flat shaded
-//    like the street props. Its walls deform on the CPU (about 300 vertices) so the bag can swallow, puff and chew.
+//  * a plain brown paper deli bag (the loss gag): flat-bottomed, side gussets, a zigzag-cut mouth, flat facets like the
+//    street props. Its walls deform on the CPU (about 300 vertices) so the bag can swallow, puff and chew.
 //  * a scorecard with a fish drawn on it (the victory gag): a thin card whose face is a canvas drawing made here.
-// Both are hidden until their gag; nothing here allocates per frame.
+// Both draw with one material cloned from the set's own baked, vertex-coloured unlit material, so they reuse a shader
+// program the boot precompile already built (a program of their own compiled on the first loss: a 235 ms frame), with
+// the light baked into their vertex colours like the set's. They share one small canvas texture: the fish card on top,
+// a plain white strip below it that the bag's and the card back's vertex colours tint. Hidden until their gag; nothing
+// here allocates per frame.
 import * as THREE from 'three'
 
 const KRAFT = new THREE.Color('#9a7752')
-const KRAFT_DARK = new THREE.Color('#5c3c20')
+const KRAFT_DARK = new THREE.Color('#4f341c')
+const CARD_BACK = new THREE.Color('#6f5d42')
+/** The baked key light the facets are shaded from (bag frame: up, toward the street, a little from the left). */
+const KEY = new THREE.Vector3(-0.35, 0.8, 0.5).normalize()
+
+/** Canvas size (px, square) and the rows the fish card fills; the rows below it are plain white. */
+const TEX = 256
+const FISH_ROWS = 188
+/** UV of the middle of the white strip (the texture is not flipped: canvas row 0 is v = 0). */
+const WHITE_UV: [number, number] = [0.5, (FISH_ROWS + (TEX - FISH_ROWS) / 2) / TEX]
+
+export interface PropKit {
+  readonly material: THREE.Material
+  /** Components of the colour attribute the borrowed program was built for (3: RGB, 4: RGBA). */
+  readonly colorSize: 3 | 4
+  /** The borrowed program was built for geometry with normals (part of the program key, unused by the unlit shader). */
+  readonly normals: boolean
+  /** The shared texture (null without a DOM: node tests). */
+  readonly texture: THREE.Texture | null
+  /** A soft contact shadow quad (1 x 1 m, lying flat) sharing an existing material, or null. */
+  shadow(): THREE.Mesh | null
+}
+
+/**
+ * The material for the props: a clone of the first visible set mesh drawn with an unlit, vertex-coloured, mapped,
+ * single-sided material and no other maps (same program key, so no compile), its map swapped for the props' canvas.
+ * Without such a mesh (the placeholder set) a plain material of the same kind.
+ */
+export function createPropKit(scene: THREE.Object3D | null, shadow: (() => THREE.Mesh) | null = null): PropKit {
+  let base: THREE.MeshBasicMaterial | null = null
+  let colorSize: 3 | 4 = 3
+  let normals = true
+  scene?.traverseVisible((o) => {
+    const m = o as THREE.Mesh
+    if (base || !m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh || (m as THREE.InstancedMesh).isInstancedMesh || Array.isArray(m.material)) return
+    const mat = m.material as THREE.MeshBasicMaterial
+    const col = m.geometry.getAttribute('color')
+    if (!mat.isMeshBasicMaterial || mat.vertexColors !== true || !mat.map || mat.map.channel !== 0 || !col) return
+    if (mat.side !== THREE.FrontSide || mat.transparent || mat.alphaTest > 0 || mat.alphaMap || mat.aoMap || mat.lightMap || mat.envMap || mat.specularMap) return
+    if (m.geometry.morphAttributes.position || mat.wireframe) return
+    base = mat
+    colorSize = col.itemSize === 4 ? 4 : 3
+    normals = !!m.geometry.getAttribute('normal')
+  })
+  // The drawing is read back once here into a plain data texture: uploading a (GPU) 2D canvas made the first frame
+  // that drew it wait about 100 ms on the canvas's own rasterization.
+  let texture: THREE.Texture | null = null
+  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null
+  const ctx = canvas ? ((canvas.width = TEX), (canvas.height = TEX), canvas.getContext('2d', { willReadFrequently: true })) : null
+  if (ctx) {
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, TEX, TEX)
+    drawFishCard(ctx, TEX, FISH_ROWS)
+    const img = ctx.getImageData(0, 0, TEX, TEX)
+    const tex = new THREE.DataTexture(new Uint8Array(img.data.buffer), TEX, TEX, THREE.RGBAFormat)
+    tex.colorSpace = THREE.SRGBColorSpace
+    tex.magFilter = THREE.LinearFilter
+    tex.minFilter = THREE.LinearMipmapLinearFilter
+    tex.generateMipmaps = true
+    // anisotropy stays 1 like every set texture: the first texture asking for more made three query the GPU's limit,
+    // a synchronous round trip that cost the frame 54 ms (the card faces the lens anyway)
+    tex.needsUpdate = true
+    texture = tex
+  }
+  let material: THREE.MeshBasicMaterial
+  if (base) {
+    material = (base as THREE.MeshBasicMaterial).clone()
+    material.color.set(0xffffff)
+    material.map = texture
+    material.name = 'ending_props'
+  } else material = new THREE.MeshBasicMaterial({ vertexColors: true, map: texture, name: 'ending_props' })
+  return { material, colorSize, normals, texture, shadow: () => (shadow ? shadow() : null) }
+}
 
 /** Bag dimensions (m): width (x), depth (z), height (y). */
 export const BAG = { w: 0.4, d: 0.33, h: 0.4 } as const
@@ -25,7 +101,7 @@ export interface DeliBag {
 const ROWS = 9
 const PER_SIDE = 8
 
-export function createDeliBag(): DeliBag {
+export function createDeliBag(kit: PropKit): DeliBag {
   const root = new THREE.Group()
   root.name = 'deli_bag'
   const cols = PER_SIDE * 4
@@ -51,7 +127,7 @@ export function createDeliBag(): DeliBag {
   const nBottom = cols + 1
   const pos = new Float32Array((nWall + nBottom) * 3)
   const rest = new Float32Array(pos.length)
-  const idx: number[] = []
+  const outerIdx: number[] = []
   for (let r = 0; r <= ROWS; r++)
     for (let c = 0; c < cols; c++) {
       const [x, z] = ring[c]!
@@ -67,7 +143,7 @@ export function createDeliBag(): DeliBag {
       const b = r * cols + ((c + 1) % cols)
       const a2 = a + cols
       const b2 = b + cols
-      idx.push(a, b, b2, a, b2, a2)
+      outerIdx.push(a, b, b2, a, b2, a2)
     }
   // bottom: a fan from the centre (faces down)
   const bc = nWall + cols
@@ -77,47 +153,66 @@ export function createDeliBag(): DeliBag {
     rest[o] = x
     rest[o + 1] = 0.001
     rest[o + 2] = z
-    idx.push(bc, nWall + ((c + 1) % cols), nWall + c)
+    outerIdx.push(bc, nWall + ((c + 1) % cols), nWall + c)
   }
   rest[bc * 3 + 1] = 0.001
   pos.set(rest)
-  // flat-shaded facets need unshared corners: expand to a non-indexed geometry, keeping a map to the shared verts
-  const map = Uint16Array.from(idx)
+  // the inside: the same faces wound the other way (single-sided like the set; each side draws only its own skin)
+  const innerIdx: number[] = []
+  for (let f = 0; f < outerIdx.length; f += 3) innerIdx.push(outerIdx[f]!, outerIdx[f + 2]!, outerIdx[f + 1]!)
+  const nOuter = outerIdx.length / 3
+  // flat facets need unshared corners: a non-indexed geometry, keeping a map to the shared verts
+  const map = Uint16Array.from([...outerIdx, ...innerIdx])
   const flat = new Float32Array(map.length * 3)
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(flat, 3))
-  // per-face paper tone: slight variation, darker creases near the bottom and on the gussets
-  const col = new Float32Array(map.length * 3)
-  const tmp = new THREE.Color()
-  for (let f = 0; f < map.length / 3; f++) {
+  const uv = new Float32Array(map.length * 2)
+  for (let i = 0; i < map.length; i++) uv.set(WHITE_UV, i * 2)
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+  const cs = kit.colorSize
+  const col = new Float32Array(map.length * cs)
+  if (cs === 4) for (let i = 3; i < col.length; i += 4) col[i] = 1
+  geo.setAttribute('color', new THREE.BufferAttribute(col, cs))
+  if (kit.normals) {
+    // the unlit shader never reads them; they only keep the program key the set's
+    const nrm = new Float32Array(map.length * 3)
+    for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1
+    geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3))
+  }
+  // per-face paper tone (fixed): slight variation, darker creases near the bottom and on the gussets; the light is
+  // baked per pose from the facet's normal
+  const tone = new Float32Array(map.length / 3)
+  for (let f = 0; f < tone.length; f++) {
     const a = map[f * 3]!
     const r = a < nWall ? Math.floor(a / cols) : 0
     const c = a < nWall ? a % cols : 0
     const g = a < nWall ? ring[c]![2] : 0
-    const n = Math.sin(f * 12.9898) * 43758.5453
+    const n = Math.sin((f % nOuter) * 12.9898) * 43758.5453
     const jitter = (n - Math.floor(n)) * 0.08 - 0.04
-    tmp.copy(KRAFT).multiplyScalar(0.9 + jitter + 0.04 * (r / ROWS) - 0.12 * g)
-    for (let k = 0; k < 3; k++) tmp.toArray(col, (f * 3 + k) * 3)
+    tone[f] = f < nOuter ? 0.9 + jitter + 0.04 * (r / ROWS) - 0.12 * g : 0.55 + 0.45 * (r / ROWS) + jitter
   }
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
-  const outer = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.FrontSide }))
-  const inner = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: KRAFT_DARK, side: THREE.BackSide }))
-  outer.castShadow = false
-  outer.receiveShadow = false
-  outer.frustumCulled = false
-  inner.frustumCulled = false
-  // soft contact shadow on the sidewalk
-  const blob = new THREE.Mesh(
-    new THREE.CircleGeometry(1, 20),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }),
-  )
-  blob.rotation.x = -Math.PI / 2
-  blob.scale.set(BAG.w * 0.78, BAG.d * 0.9, 1)
-  blob.position.y = 0.002
-  root.add(blob, outer, inner)
+  const mesh = new THREE.Mesh(geo, kit.material)
+  mesh.name = 'deli_bag_paper'
+  mesh.castShadow = false
+  mesh.receiveShadow = false
+  // the walls move on the CPU: no stale bounding sphere culls the bag
+  mesh.frustumCulled = false
+  root.add(mesh)
+  // soft contact shadow on the sidewalk (the spectators' blob)
+  const blob = kit.shadow()
+  if (blob) {
+    blob.scale.set(BAG.w * 1.5, 1, BAG.d * 1.6)
+    blob.position.y = 0.003
+    root.add(blob)
+  }
   root.visible = false
 
   const posAttr = geo.getAttribute('position') as THREE.BufferAttribute
+  const colAttr = geo.getAttribute('color') as THREE.BufferAttribute
+  const e1 = new THREE.Vector3()
+  const e2 = new THREE.Vector3()
+  const nrm = new THREE.Vector3()
+  const tmp = new THREE.Color()
   function pose(chew: number, squash: number, lean: number): void {
     const k = Math.max(0, Math.min(1, chew))
     for (let r = 0; r <= ROWS; r++) {
@@ -130,7 +225,7 @@ export function createDeliBag(): DeliBag {
         const o = (r * cols + c) * 3
         const g = ring[c]![2]
         let x = rest[o]! * bulge
-        let z = rest[o + 2]! * bulge * (1 - 0.92 * pinch)
+        const z = rest[o + 2]! * bulge * (1 - 0.92 * pinch)
         // the gussets fold in as the mouth closes (a paper bag collapses on its side folds)
         x -= Math.sign(rest[o]!) * g * (0.05 * pinch + 0.012 * v)
         let y = rest[o + 1]! * hY
@@ -155,8 +250,25 @@ export function createDeliBag(): DeliBag {
       flat[i * 3 + 1] = pos[s + 1]!
       flat[i * 3 + 2] = pos[s + 2]!
     }
+    // baked light per facet: outside lit by the key, inside in the bag's own shade (lighter toward the mouth)
+    for (let f = 0; f < tone.length; f++) {
+      const o = f * 9
+      e1.set(flat[o + 3]! - flat[o]!, flat[o + 4]! - flat[o + 1]!, flat[o + 5]! - flat[o + 2]!)
+      e2.set(flat[o + 6]! - flat[o]!, flat[o + 7]! - flat[o + 1]!, flat[o + 8]! - flat[o + 2]!)
+      nrm.crossVectors(e1, e2)
+      const len = nrm.length()
+      const lit = len > 1e-12 ? Math.max(0, nrm.dot(KEY) / len) : 0
+      if (f < nOuter) tmp.copy(KRAFT).multiplyScalar(tone[f]! * (0.62 + 0.5 * lit))
+      else tmp.copy(KRAFT_DARK).multiplyScalar(tone[f]! * (0.85 + 0.3 * lit))
+      for (let q = 0; q < 3; q++) {
+        const c = (f * 3 + q) * cs
+        col[c] = tmp.r
+        col[c + 1] = tmp.g
+        col[c + 2] = tmp.b
+      }
+    }
     posAttr.needsUpdate = true
-    geo.computeVertexNormals()
+    colAttr.needsUpdate = true
   }
   pose(0, 0, 0)
   return {
@@ -164,10 +276,6 @@ export function createDeliBag(): DeliBag {
     pose,
     dispose() {
       geo.dispose()
-      ;(outer.material as THREE.Material).dispose()
-      ;(inner.material as THREE.Material).dispose()
-      blob.geometry.dispose()
-      ;(blob.material as THREE.Material).dispose()
     },
   }
 }
@@ -175,7 +283,7 @@ export function createDeliBag(): DeliBag {
 /** Card size (m). */
 export const CARD = { w: 0.15, h: 0.11 } as const
 
-/** The fish, drawn on a 256 x 188 canvas: an off-white card, a thick ink outline, a happy fish. */
+/** The fish, drawn on a w x h canvas region: an off-white card, a thick ink outline, a happy fish. */
 export function drawFishCard(ctx: CanvasRenderingContext2D, w: number, h: number): void {
   ctx.fillStyle = '#f4efe2'
   ctx.fillRect(0, 0, w, h)
@@ -231,40 +339,57 @@ export interface Scorecard {
   dispose(): void
 }
 
-export function createScorecard(): Scorecard {
+/** The card: its face shows the fish region of the kit's canvas, its thin back and edges a flat card-stock brown. */
+export function createScorecard(kit: PropKit): Scorecard {
   const root = new THREE.Group()
   root.name = 'scorecard'
-  const cw = 256
-  const ch = Math.round((256 * CARD.h) / CARD.w)
-  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null
-  let tex: THREE.Texture | null = null
-  if (canvas) {
-    canvas.width = cw
-    canvas.height = ch
-    const ctx = canvas.getContext('2d')
-    if (ctx) drawFishCard(ctx, cw, ch)
-    tex = new THREE.CanvasTexture(canvas)
-    tex.colorSpace = THREE.SRGBColorSpace
-    tex.anisotropy = 2
-  }
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(CARD.w, CARD.h), new THREE.MeshBasicMaterial({ map: tex, color: tex ? 0xffffff : 0xf4efe2 }))
-  // card stock: a thin dark back so the edge reads against the shopfront
-  const back = new THREE.Mesh(new THREE.BoxGeometry(CARD.w + 0.006, CARD.h + 0.006, 0.004), new THREE.MeshLambertMaterial({ color: '#7d6a4c' }))
-  back.position.z = -0.0025
-  face.position.z = 0.0001
-  // the card's bottom edge sits in the paw: the group origin is there
-  face.position.y = CARD.h / 2
-  back.position.y = CARD.h / 2
-  root.add(back, face)
+  // the face, a hair in front of the back block; the group origin is the card's bottom edge (it sits in the paw)
+  const face = new THREE.PlaneGeometry(CARD.w, CARD.h).translate(0, CARD.h / 2, 0.0001)
+  const fuv = face.getAttribute('uv') as THREE.BufferAttribute
+  // canvas rows run down from v = 0: the card's top edge shows row 0
+  for (let i = 0; i < fuv.count; i++) fuv.setY(i, (1 - fuv.getY(i)) * (FISH_ROWS / TEX))
+  const back = new THREE.BoxGeometry(CARD.w + 0.006, CARD.h + 0.006, 0.004).translate(0, CARD.h / 2, -0.0025)
+  const buv = back.getAttribute('uv') as THREE.BufferAttribute
+  for (let i = 0; i < buv.count; i++) buv.setXY(i, WHITE_UV[0], WHITE_UV[1])
+  const parts = [face.toNonIndexed(), back.toNonIndexed()]
+  face.dispose()
+  back.dispose()
+  const n = parts[0]!.getAttribute('position').count + parts[1]!.getAttribute('position').count
+  const cs = kit.colorSize
+  const P = new Float32Array(n * 3)
+  const N = new Float32Array(n * 3)
+  const U = new Float32Array(n * 2)
+  const C = new Float32Array(n * cs)
+  let at = 0
+  parts.forEach((g, gi) => {
+    const p = g.getAttribute('position') as THREE.BufferAttribute
+    const u = g.getAttribute('uv') as THREE.BufferAttribute
+    const nm = g.getAttribute('normal') as THREE.BufferAttribute
+    for (let i = 0; i < p.count; i++, at++) {
+      P.set([p.getX(i), p.getY(i), p.getZ(i)], at * 3)
+      N.set([nm.getX(i), nm.getY(i), nm.getZ(i)], at * 3)
+      U.set([u.getX(i), u.getY(i)], at * 2)
+      // the face shows the drawing as is; the back block is card stock, its edges a shade darker
+      const k = gi === 0 ? 1 : Math.abs(nm.getZ(i)) > 0.5 ? 1 : 0.75
+      const c = gi === 0 ? [1, 1, 1] : [CARD_BACK.r * k, CARD_BACK.g * k, CARD_BACK.b * k]
+      C.set(cs === 4 ? [...c, 1] : c, at * cs)
+    }
+    g.dispose()
+  })
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3))
+  geo.setAttribute('uv', new THREE.BufferAttribute(U, 2))
+  geo.setAttribute('color', new THREE.BufferAttribute(C, cs))
+  if (kit.normals) geo.setAttribute('normal', new THREE.BufferAttribute(N, 3))
+  geo.computeBoundingSphere()
+  const mesh = new THREE.Mesh(geo, kit.material)
+  mesh.name = 'scorecard_card'
+  root.add(mesh)
   root.visible = false
   return {
     root,
     dispose() {
-      face.geometry.dispose()
-      back.geometry.dispose()
-      ;(face.material as THREE.Material).dispose()
-      ;(back.material as THREE.Material).dispose()
-      tex?.dispose()
+      geo.dispose()
     },
   }
 }

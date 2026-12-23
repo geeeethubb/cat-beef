@@ -956,6 +956,9 @@ const defs = {
       p.off('pelvis', 0, -0.006 * settle, 0)
       // the quarter turn to the lens is a twist up the spine, so the planted front paws stay under the shoulders
       p.rot('spine', -6 * k, -8 * k, 0).rot('chest', -12 * k, -10 * k, 0)
+      // the shoulders settle between the straight forelegs, so the planted paws stay on the hood (V1 left the near paw
+      // 13 mm in the air: the leg could not reach down from the raised chest)
+      p.off('chest', 0, -0.014 * k, 0)
       // the body pitches up ~44 deg: neck stays long (the chain shows on the chest), chin high, and the
       // head aim (director sets gaze to the lens) brings the eyes down onto the viewer
       p.rot('neck', 6 * k, -6 * k, 0).rot('head', 4 * k + 4 * f, -6 * k, -7 * k)
