@@ -656,6 +656,12 @@ export const audio = {
    * old (ms) when it starts still sound, moved up to it (engine.ts replayPending). Older ones are dropped.
    */
   unlockKeepMs: 1000,
+  /**
+   * The recorded voices (cats.mp3, phrases.mp3) when their load fails (a dropped connection, a truncated download):
+   * fetched again on a later press (engine.ts unlock), at most every `everyMs` and `tries` times in all. Until then a
+   * cat's cue plays nothing (SOUND.md: no synthetic creature takes over); the pads, contacts and street still sound.
+   */
+  voiceRetry: { everyMs: 3000, tries: 4 },
   /** Rate the title screen pre-builds the procedural buffers at (phones run 48 kHz); another live rate builds its own. */
   prewarmRate: 48000,
   /**

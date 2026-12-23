@@ -83,7 +83,10 @@ function decode(ctx: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> 
   })
 }
 
-/** Fetch and decode the phrases once (every call shares the first load); null if this browser cannot or it failed. */
+/**
+ * Fetch and decode the phrases once (every call shares the load in flight or done); null if this browser cannot or it
+ * failed. After a failure the next call fetches again.
+ */
 export function loadPhrases(ctx?: BaseAudioContext | null): Promise<PhraseBank | null> {
   if (pending) return pending
   const g = globalThis as unknown as Ctors & { fetch?: typeof fetch; document?: Document; performance?: Performance }
@@ -123,11 +126,14 @@ export function loadPhrases(ctx?: BaseAudioContext | null): Promise<PhraseBank |
       info.sampleRate = buffer.sampleRate
       info.seconds = buffer.duration
       bank = { buffer, delay }
+      delete info.error
       if (info.state !== 'off') info.state = 'ready'
       return bank
     } catch (e) {
       info.error = e instanceof Error ? e.message : String(e)
       if (info.state !== 'off') info.state = 'failed'
+      // a later call loads again (engine.ts unlock retries on a later press: tuning audio.voiceRetry)
+      pending = null
       return null
     }
   })()

@@ -637,6 +637,24 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     return true
   }
 
+  let voiceTries = 0
+  let voiceTryAt = -Infinity
+  /**
+   * A recorded voice file whose load failed is fetched again on this press, at most every voiceRetry.everyMs and
+   * voiceRetry.tries times in all (a phone that drops the network for a moment gets its cats back mid-session).
+   */
+  function retryVoices(): void {
+    const s = samplesInfo().state
+    const p = phrasesInfo().state
+    if (s !== 'failed' && p !== 'failed') return
+    const t = globalThis.performance?.now() ?? Date.now()
+    if (voiceTries >= tuning.voiceRetry.tries || t - voiceTryAt < tuning.voiceRetry.everyMs) return
+    voiceTries++
+    voiceTryAt = t
+    if (s === 'failed') void loadSamples(live)
+    if (p === 'failed') void loadPhrases(live)
+  }
+
   const engine: AudioEngine = {
     prewarm() {
       if (!offline && !unsupported) {
@@ -670,7 +688,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         warm(live)
         void loadSamples(live)
         void loadPhrases(live)
-      }
+      } else retryVoices()
       if (live.state !== 'running') {
         resuming = true
         live.resume().catch(() => undefined)

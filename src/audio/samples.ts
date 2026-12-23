@@ -89,7 +89,8 @@ function decode(ctx: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> 
 /**
  * Fetch and decode the bank once; resolves to it, or null if this browser cannot (no fetch, no
  * decoder, a network error). `ctx` decodes when no offline context can be made (old WebKit after
- * unlock). Safe to call any number of times: every call shares the first load.
+ * unlock). Safe to call any number of times: every call shares the load in flight or done. After a failure the next
+ * call fetches again (engine.ts unlock: tuning audio.voiceRetry).
  */
 export function loadSamples(ctx?: BaseAudioContext | null): Promise<SampleBank | null> {
   if (pending) return pending
@@ -131,12 +132,15 @@ export function loadSamples(ctx?: BaseAudioContext | null): Promise<SampleBank |
       info.markerScore = m.score
       info.sampleRate = buffer.sampleRate
       bank = { buffer, delay }
+      delete info.error
       info.totalMs = now() - t0
       if (info.state !== 'off') info.state = 'ready'
       return bank
     } catch (e) {
       info.error = e instanceof Error ? e.message : String(e)
       if (info.state !== 'off') info.state = 'failed'
+      // a later call loads again (engine.ts unlock retries on a later press: tuning audio.voiceRetry)
+      pending = null
       return null
     }
   })()
