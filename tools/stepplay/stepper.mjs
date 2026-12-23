@@ -355,6 +355,9 @@ export class Session {
     this.textTimeline = []
     this.lastTexts = ''
     this.logs = new EventTap()
+    /** What the page said about each touch (the control under the finger, how the pad was found, its computed
+     * visibility, the pointerdown record): read from the DOM, so it is the referee's, written only by /finish. */
+    this.referee = []
     this.wall0 = Date.now()
   }
 
@@ -561,8 +564,10 @@ export class Session {
     const holdMs = clamp(Math.round(Number(hold ?? this.cfg.press.holdMs) || 0), 0, this.cfg.press.maxHoldMs)
     const r = await this.touchAt(where.x, where.y, holdMs, kind)
     const n = ++this.presses
-    const res = { press: n, pad: kind, gameMs: r.gameMs, x: r.x, y: r.y, landed: r.landed, found: where.how, padVisible: where.visible, delivered: r.delivered, released: r.released, heldMs: r.heldMs, gameMsNow: r.gameMsNow }
-    this.log({ cmd: 'press', gameMs: r.gameMs, params: { pad: kind, hold: holdMs }, res, pointerdown: r._down })
+    // the player's answer holds only what the player chose and when; what the page said goes to the referee
+    const res = { press: n, pad: kind, gameMs: r.gameMs, x: r.x, y: r.y, delivered: r.delivered, released: r.released, heldMs: r.heldMs, gameMsNow: r.gameMsNow }
+    this.referee.push({ cmd: 'press', press: n, gameMs: r.gameMs, landed: r.landed, found: where.how, padVisible: where.visible, pointerdown: r._down })
+    this.log({ cmd: 'press', gameMs: r.gameMs, params: { pad: kind, hold: holdMs }, res })
     return res
   }
 
@@ -573,8 +578,9 @@ export class Session {
     const holdMs = clamp(Math.round(Number(hold ?? this.cfg.tap.holdMs) || 0), 0, this.cfg.press.maxHoldMs)
     const r = await this.touchAt(px, py, holdMs, 'tap', { click: true })
     const n = ++this.taps
-    const res = { tap: n, gameMs: r.gameMs, x: px, y: py, landed: r.landed, delivered: r.delivered, released: r.released, heldMs: r.heldMs, gameMsNow: r.gameMsNow }
-    this.log({ cmd: 'tap', gameMs: r.gameMs, params: { x: px, y: py, hold: holdMs }, res, pointerdown: r._down })
+    const res = { tap: n, gameMs: r.gameMs, x: px, y: py, delivered: r.delivered, released: r.released, heldMs: r.heldMs, gameMsNow: r.gameMsNow }
+    this.referee.push({ cmd: 'tap', tap: n, gameMs: r.gameMs, landed: r.landed, pointerdown: r._down })
+    this.log({ cmd: 'tap', gameMs: r.gameMs, params: { x: px, y: py, hold: holdMs }, res })
     return res
   }
 
@@ -582,7 +588,9 @@ export class Session {
     const want = String(text ?? '').trim()
     if (!want) throw new Error('tapText needs ?text=<visible label>')
     await this.pose()
-    const found = await this.page.evaluate((t) => window.__stepplay.findText(t), want)
+    // a whole visible text only (case and spacing aside), as a person reads a button: a part of a word would let the
+    // answer name texts the player never typed
+    const found = await this.page.evaluate((t) => window.__stepplay.findText(t).filter((f) => f.exact), want)
     if (!found.length) {
       const res = { error: `no visible text "${want}" on screen`, gameMs: this.nowMs }
       this.log({ cmd: 'tapText', gameMs: this.nowMs, params: { text: want }, res })
@@ -592,8 +600,9 @@ export class Session {
     const holdMs = clamp(Math.round(Number(hold ?? this.cfg.tap.holdMs) || 0), 0, this.cfg.press.maxHoldMs)
     const r = await this.touchAt(f.x, f.y, holdMs, `text ${want}`, { click: true })
     const n = ++this.taps
-    const res = { tap: n, text: f.text, gameMs: r.gameMs, x: r.x, y: r.y, landed: r.landed, delivered: r.delivered, released: r.released, heldMs: r.heldMs, gameMsNow: r.gameMsNow }
-    this.log({ cmd: 'tapText', gameMs: r.gameMs, params: { text: want, hold: holdMs }, res, pointerdown: r._down })
+    const res = { tap: n, text: want, gameMs: r.gameMs, x: r.x, y: r.y, delivered: r.delivered, released: r.released, heldMs: r.heldMs, gameMsNow: r.gameMsNow }
+    this.referee.push({ cmd: 'tapText', tap: n, gameMs: r.gameMs, text: f.text, landed: r.landed, pointerdown: r._down })
+    this.log({ cmd: 'tapText', gameMs: r.gameMs, params: { text: want, hold: holdMs }, res })
     return res
   }
 
@@ -654,6 +663,7 @@ export class Session {
       errors: this.errors,
       gamePresses: this.logs.pressList(),
       pointerdowns: page.inputs,
+      referee: this.referee,
       textTimeline: this.textTimeline,
       events,
     }
@@ -672,7 +682,7 @@ const HELP = `Cat Beef stepper. GET, JSON answers. Game time stands still betwee
 /step?ms=400&strip=4&crop=duel|full  advance game time, save a view strip (Read the returned view path)
 /press?pad=duck|bap|arena&hold=60    one real touch on a pad's visible box (or the arena), held hold ms of game time
 /tap?x=195&y=420&hold=40             one real touch at CSS px
-/tapText?text=Rematch                tap the visible text (the title's "Tap to fight", "Rematch")
+/tapText?text=Rematch                tap a whole visible text (the title's "Tap to fight", "Rematch")
 /look?crop=full|duel                 one full-resolution frame now, time does not move
 /finish                              write match.mp4 and summary.json, close the browser`
 

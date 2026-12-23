@@ -49,9 +49,9 @@ A fresh browser profile is a fresh device, so the first fight runs the lesson (`
 | Command | What it does |
 |---|---|
 | `/step?ms=400&strip=4&crop=duel` | Advance game time by `ms` (1-6000) in 1/30 s slices, recording a frame at each 1/30 s. Writes `view/<n>.jpg`: `strip` frames (1-8) spaced evenly across the step, the last at its end, each labelled with its ms into the step. Answers `{ step, gameMs, fromMs, view, frames, size }`. |
-| `/press?pad=duck\|bap\|arena&hold=60` | One real touch: touchStart at the centre of the pad's box (arena: a spot on the scene off every HUD control), `hold` ms of game time (recorded), touchEnd. Answers the game ms of the press, `x`, `y` and what the finger `landed` on (the control's label). |
+| `/press?pad=duck\|bap\|arena&hold=60` | One real touch: touchStart at the centre of the pad's box (arena: a spot on the scene off every HUD control), `hold` ms of game time (recorded), touchEnd. Answers the game ms of the press, `x`, `y` and the hold. Where the finger landed is the referee's (see below). |
 | `/tap?x=195&y=420&hold=40` | One real touch at CSS px. |
-| `/tapText?text=Rematch` | Tap the centre of the visible text (`Tap to fight` on the title, `Rematch` on the result card). |
+| `/tapText?text=Rematch` | Tap the centre of a whole visible text, case and spacing aside (`Tap to fight` on the title, `Rematch` on the result card). It finds the text's box in the page, so it is a convenience for a button the picture shows; `/tap` with coordinates read off a look is the picture-only way. |
 | `/look?crop=full` | One frame at device resolution (780x1688), time does not move: read the HUD, a banner, the pads after a press. |
 | `/finish` | Write `match.mp4` (all frames at 30 fps = real speed) and `summary.json`, close the browser, exit. |
 
@@ -60,7 +60,10 @@ Crops: `duel` is the hood with both cats whole, the hint line and the pads (view
 KB. The top bars (nerve, clock) are only in `full` and `/look`.
 
 Nothing before `/finish` hands out game state: no phase, timer, nerve or position, only pictures, the game ms
-(time since the session began) and where a finger landed. `summary.json` is for the referee: the game's
+(time since the session began) and the press's own x, y and hold. What the page says about a touch (the control
+under the finger, how the pad was found, its computed visibility, the pointerdown record) is read from the DOM and
+can run ahead of the picture (the pads stop taking touches the instant a round ends, while they are still drawn),
+so it stays out of the answers and of `log.jsonl` and goes to `summary.json` `referee`. `summary.json` is for the referee: the game's
 `__catbeef.presses()` and `events()`, the round ends, the visible texts after each step (in memory until `/finish`),
 the game ms played, the step, press, tap and look counts, the trusted pointerdowns, and console errors.
 `log.jsonl` logs every command with its game ms, its wall-clock cost and its answer.
@@ -139,7 +142,8 @@ rematch fight while its button still takes touches (see the bots' "pads not show
 harness too (plain real-time Playwright, no init scripts, no fake clock): the pad body's computed `visibility`
 reads `hidden` under a visible button, and writing any inline style on the body brings it back at once, so the
 engine is holding a stale style; a bare page with the same CSS and animations did not reproduce it. A person
-would tap where the pad was; `/press` still finds the button's box, and its answer says what the finger landed on.
+would tap where the pad was; `/press` still finds the button's box, and the referee's `summary.json` says what the
+finger landed on.
 `session.json` records the browser version.
 
 ## Real-time scripted players (bots)
