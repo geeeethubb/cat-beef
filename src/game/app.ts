@@ -1145,12 +1145,12 @@ export async function startApp(): Promise<void> {
   function grabHead(who: 'mango' | 'cash', size: number, dx: number, dy: number): boolean {
     const p = cast[who].rig.worldPos('head').project(stage.camera)
     if (!(p.z < 1) || Math.abs(p.x) > 0.92 || Math.abs(p.y) > 0.92) return false
-    const cw = canvas.width
-    const ch = canvas.height
-    const side = Math.min(cw, ch, Math.round(size * cw))
+    const fw = canvas.width
+    const fh = canvas.height
+    const side = Math.min(fw, fh, Math.round(size * fw))
     if (side < 8) return false
-    const sx = Math.max(0, Math.min(cw - side, ((p.x + 1) / 2) * cw - side / 2 + dx * side))
-    const sy = Math.max(0, Math.min(ch - side, ((1 - p.y) / 2) * ch - side / 2 + dy * side))
+    const sx = Math.max(0, Math.min(fw - side, ((p.x + 1) / 2) * fw - side / 2 + dx * side))
+    const sy = Math.max(0, Math.min(fh - side, ((1 - p.y) / 2) * fh - side / 2 + dy * side))
     const out = hud.portrait(who)
     const g = out.getContext('2d')
     if (!g) return false
