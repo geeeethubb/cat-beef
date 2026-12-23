@@ -14,6 +14,7 @@ import {
   only,
   trace,
   waitEvent,
+  waitUntil,
   isPaused,
   hudScreen,
   faces,
@@ -418,6 +419,42 @@ test.describe('V2 pads and HUD (beginner controls, real touch, paused page clock
     expect(exit.y + exit.h, 'Exit sits in the top half, away from the thumbs').toBeLessThan(H * 0.5)
     await touch.tap(mid(exit).x, mid(exit).y)
     await expect.poll(() => page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode()), { message: 'Exit goes to the title' }).toBe('title')
+  })
+})
+
+test.describe('V2 instant replay (plan v2loss, paused page clock)', () => {
+  test('the Replay plate replays the V2 round to the same KO with its callouts and no pads; a tap skips it, not a press; Rematch then plays', async ({ page, clock, touch }) => {
+    test.setTimeout(180_000)
+    const rs = await fight(page, clock, touch, DONE, '&plan=v2loss')
+    const end = await waitEvent(page, clock, 'roundEnd', { since: rs.t, step: 50, maxMs: 30_000 })
+    const live = (await gameEvents(page, { since: rs.t })).filter((e) => e.t <= end.t)
+    await untilRematchOpen(page, clock, end, B.resultLockMs)
+    const plate = await seen(page, '.cbh-replay', 'the Replay plate')
+    await touch.tap(mid(plate).x, mid(plate).y)
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode()), { message: 'Replay starts the instant replay' }).toBe('replay')
+    // let the silent catch-up land, then watch: no pads, the callouts play again
+    let sawCallout = false
+    for (let k = 0; k < 40; k++) {
+      await clock.by(50)
+      if ((await page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode())) !== 'replay') break
+      expect(await box(page, '.cbh-pad--bap'), 'no pads during the replay').toBeNull()
+      if ((await box(page, '.cbh-v2call__t')) !== null) sawCallout = true
+    }
+    expect(sawCallout, 'the replay shows its callouts').toBe(true)
+    const pressesBefore = (await presses(page)).length
+    const a = gamePoint(page, 0.5, 0.42)
+    if ((await page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode())) === 'replay') await touch.tap(a.x, a.y)
+    await waitUntil(page, clock, () => page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode()), (m) => m === 'fight', { step: 50, maxMs: 15_000, what: 'the replay ends (or the tap skips it)' })
+    expect((await presses(page)).length, 'a tap during the replay is not a press').toBe(pressesBefore)
+    const replayEv = await gameEvents(page, { mode: 'replay' })
+    expect(only(replayEv, 'roundEnd').map((e) => [e.t, e.outcome, e.reason]), 'the replay re-simulates the same KO').toEqual([[end.t, end.outcome, end.reason]])
+    const strip = (l: readonly Record<string, unknown>[]) => l.map((e) => ({ ...e, mode: undefined }))
+    const span = replayEv.filter((e) => e.t <= end.t)
+    expect(strip(span), 'replayed events equal the live ones').toEqual(strip(live.filter((e) => e.t >= span[0]!.t)))
+    await waitUntil(page, clock, () => hudScreen(page), (v) => v === 'result', { step: 16, maxMs: 4000, what: 'back on the result card' })
+    const again = await seen(page, '.cbh-rematch', 'the Rematch plate after the replay')
+    await touch.tap(mid(again).x, mid(again).y)
+    await expect.poll(async () => only(await gameEvents(page, { since: end.t, mode: 'fight' }), 'roundStart').length, { message: 'Rematch after the replay' }).toBe(1)
   })
 })
 

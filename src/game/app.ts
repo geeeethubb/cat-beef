@@ -628,7 +628,8 @@ export async function startApp(): Promise<void> {
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
         if (mode === 'fight') challengeEvent(e)
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
-        if (mode !== 'replay') hud.event(e)
+        // the instant replay shows its callouts too, but not in bursts while a skip runs silently to the end
+        if (mode !== 'replay' || job === null) hud.event(e)
         if (mode === 'fight') planGrab(e)
       }
       if (e.type === 'roundEnd') {
