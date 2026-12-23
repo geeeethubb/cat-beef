@@ -1,0 +1,23 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Cat Beef • Input lab</title>
+<style>body{margin:0;background:#151514;color:#fff5de;font:18px Arial;text-align:center}main{max-width:430px;margin:auto;padding:6vh 14px}small{font:bold 13px monospace;color:#ffd637}h1{font:italic 900 42px Arial;margin:24px 0}section{background:#272725;border-radius:22px;padding:26px 6px;margin:22px 0}button{touch-action:manipulation;font:bold italic 22px Arial;background:#ffd637;color:#151514;border:0;border-radius:18px;padding:28px 14px;width:46%;margin:1%}#duck{background:#59dce1}#again{width:95%;background:#eee}progress{width:90%;accent-color:#ffd637}p{min-height:40px}button:disabled{opacity:.45}</style>
+<main><small>CAT BEEF / ONE EXCHANGE / INPUT LAB</small><h1>Read the paw</h1><section><h2 id=cue aria-live=polite>Ready?</h2><progress id=meter value=0 max=1></progress><p id=hint>Duck when the paw comes up. Then bap.</p></section>
+<button id=duck disabled>DUCK</button><button id=bap disabled>BAP</button><button id=again>TRY IT</button><p>A to duck • Space to bap</p><small>Timing study only • No game art or sound</small></main>
+<script src=rules.js></script><script>
+const el=id=>document.getElementById(id)
+let start=0,open=0,jab=false,live=false,frame
+function enable(v){live=v;el('duck').disabled=el('bap').disabled=!v}
+function finish(s){enable(false);el('cue').textContent=s;el('hint').textContent=s==='Double slap!'?'You caught Cash off balance.':'Try ducking as soon as the paw rises.';el('again').textContent='RETRY'}
+function tick(){if(!live)return;let t=performance.now()-start,limit=open?open+950:2250
+if(open?t>limit:t>=limit)return finish(open?'Counter missed':'Cash got you!')
+el('cue').textContent=open?'BAP NOW!':t>=1400?'PAW UP • DUCK!':'Cash is chewing…'
+el('meter').value=open?(limit-t)/950:t<1400?t/1400:(limit-t)/850
+frame=requestAnimationFrame(tick)}
+function act(a){if(!live)return;let t=performance.now()-start,r=resolveMove(t,a,jab,!!open,open)
+if(r==='perfect duck')open=t
+if(r==='quick slap')jab=true
+if(r==='double slap')return finish('Double slap!')
+el('hint').textContent=r.toUpperCase()}
+el('again').onclick=()=>{cancelAnimationFrame(frame);start=performance.now();jab=false;open=0;enable(true);el('again').textContent='RESTART';el('hint').textContent='Try a quick bap while he chews.';tick()}
+for(let a of ['duck','bap'])el(a).onpointerdown=()=>act(a)
+document.onkeydown=e=>{if(live&&['KeyA','Space'].includes(e.code)){e.preventDefault();if(!e.repeat)act(e.code==='KeyA'?'duck':'bap')}}
+</script></html>
