@@ -13,7 +13,7 @@ import { CatActor } from '../render/cat/actor.ts'
 import { comWorld, type ClipName } from '../render/cat/actions.ts'
 import { restPoints, type CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
-import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat } from '../audio/pattern.ts'
+import { PHRASE_TIMING, chewPattern, mangoTaunt, phrasePlan, type ChewBeat } from '../audio/pattern.ts'
 import { PHRASE_LENGTHS, PhraseQueue, chewMode, jawTrack } from '../audio/chew.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
@@ -128,6 +128,8 @@ interface BoxBody {
 
 /** V2: the breath between Cash's reaction yelp and the phrase re-planned after it (Director.reactRoom), ms. */
 const REACT_GAP_MS = 40
+/** A phrase stopped early fades out this long (synth/phrase.ts: its 25 ms cut), ms. */
+const PHRASE_CUT_MS = 25
 
 export class Director {
   readonly cast: Cast
@@ -326,6 +328,7 @@ export class Director {
         return m !== null && m.t < to && m.end > from
       },
       reactRoom: (r, ms) => d.reactRoom(r, ms),
+      voiceUntil: (end) => d.voiceUntil(end),
       spectatorsOoh: (k, skip) => d.spectatorsOoh(k, skip),
       spectatorLateDuck: (t) => d.spectatorLateDuck(t),
       chainKick: (k) => d.chainKick(k),
@@ -1019,6 +1022,25 @@ export class Director {
     this.lastTakes = plan.phrases.map((p) => p.take)
     cash.chew = { ...chew, voice: [...chew.voice.filter((tr) => tr.t < next.t), ...plan.phrases.map(jawTrack)] }
     return true
+  }
+
+  /**
+   * V3 tempo: the chew ends at sim `end`, earlier than planned (beginner.retaliateMs: a quick slap brings Cash's swat
+   * right back). His voice ends before it as a planned phrase does (PHRASE_TIMING.endMs): the phrase already playing
+   * fades out (its 25 ms cut) to end there, the ones not played yet that would not end by then are dropped, and the jaw
+   * closes with the fade. Nothing changes when the chew already ends by `end`.
+   */
+  voiceUntil(end: number): void {
+    const cash = this.cast.cash
+    const chew = cash.chew
+    if (!chew?.voice || chewMode() === 'A' || end >= chew.end - 1) return
+    const last = end - PHRASE_TIMING.endMs
+    const dropped = this.voice.until(last)
+    if (this.audio?.stop) for (const h of this.beatHandles) this.audio.stop(h, last - PHRASE_CUT_MS)
+    const voice = chew.voice
+      .filter((tr) => !dropped.some((p) => p.t === tr.t))
+      .map((tr) => (tr.end <= last ? tr : { ...tr, end: last, fadeMs: PHRASE_CUT_MS, peaks: tr.peaks.filter((ms) => ms < last) }))
+    cash.chew = { ...chew, end, voice }
   }
 
   /**

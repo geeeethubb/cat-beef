@@ -107,6 +107,17 @@ export class PhraseQueue {
     this.owed = null
   }
 
+  /**
+   * The chew now ends earlier (V3 tempo: Cash swats right back after a quick slap): the phrases not played yet that
+   * would not end by sim `last` are dropped (and one owed a voice that would not). Returns the dropped ones.
+   */
+  until(last: number): ChewPhrase[] {
+    const dropped = this.list.filter((p, i) => i >= this.ix && p.t + p.durMs > last)
+    this.list = this.list.filter((p) => !dropped.includes(p))
+    if (this.owed && this.owed.t + this.owed.durMs > last) this.owed = null
+    return dropped
+  }
+
   /** The next phrase not played yet, if it starts in [from, to) (sim ms). */
   upcoming(from: number, to: number): ChewPhrase | null {
     const p = this.list[this.ix]

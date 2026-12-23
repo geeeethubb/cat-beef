@@ -56,6 +56,11 @@ export interface V2Port {
    * every phrase still ending before the tell. True when the yelp may sound (Director.reactRoom).
    */
   reactRoom(r: number, ms: number): boolean
+  /**
+   * The chew ends at `end`, earlier than planned (V3: a quick slap brings Cash's swat right back): his voice ends before
+   * it (Director.voiceUntil). Optional for test ports.
+   */
+  voiceUntil?(end: number): void
   /** The spectators' ooh at a big hit; `skip` sits through it (the late ducker). */
   spectatorsOoh(chance: number, skip?: CatActor | null): void
   /** V3: one spectator the lens sees ducks late after a big hit (null: none in the shot). */
@@ -78,6 +83,11 @@ const SLAP_CONTACT = acting.slap.contactMs
  */
 const REACT_MS = 330
 
+/** Cash's "mek!" at its longest with the jaw's click (ms): his yelp when the longer one would run into the tell. */
+const MEK_MS = 300
+/** Cash's voice ends at least this long before the tell (audio/pattern.ts PHRASE_TIMING.endMs). */
+const TELL_END_MS = 10
+
 /** A forgiven pulse duck's press sound (dB against a duck's): the same fur whoosh, lighter. */
 const PULSE_DUCK_SWISH_DB = -4
 
@@ -96,6 +106,8 @@ export class V2Director {
   bigAt = Number.NaN
   /** Sim ms of the last DUCK the events acted (press() leaves those to them). */
   private lastDuck = Number.NaN
+  /** When the chew in hand ends, as a quick slap's shield gives it (sim ms; NaN: not known): Cash's voice ends before it. */
+  private chewEndAt = Number.NaN
 
   constructor(port: V2Port) {
     this.d = port
@@ -147,6 +159,11 @@ export class V2Director {
         this.quickSlap(e.t, e.nerve.cash)
         return true
       case 'shield':
+        // a quick slap's shield gives the chew's end (V3: he swats right back, sooner than planned): his voice ends before it
+        if (e.cause === 'slap') {
+          this.chewEndAt = e.t + e.ms
+          d.voiceUntil?.(this.chewEndAt)
+        }
         this.shield(e.t, e.cause)
         return true
       case 'shieldDown': {
@@ -244,6 +261,7 @@ export class V2Director {
         this.dodged = false
         this.away = false
         this.bigAt = Number.NaN
+        this.chewEndAt = Number.NaN
         break
       case 'chewStart':
       case 'chewResume':
@@ -433,6 +451,14 @@ export class V2Director {
    * without his voice).
    */
   private react(r: number, params?: Record<string, unknown>): void {
+    // the tell is silence: a yelp that would run into the end of the chew (V3: the swat comes right back after a quick
+    // slap) is the short "mek!" from just after the contact if that ends before it, else none
+    const end = this.chewEndAt - TELL_END_MS
+    if (end > r - 80 && r + REACT_MS > end) {
+      const m = r - 80
+      if (m + MEK_MS <= end && !this.d.voiceBusy(m - 30, m + MEK_MS)) this.d.cue('cashReact', m, { ...params, variant: 'mek' })
+      return
+    }
     if (!this.d.voiceBusy(r - 30, r + REACT_MS) || this.d.reactRoom(r, REACT_MS)) this.d.cue('cashReact', r, params)
   }
 
