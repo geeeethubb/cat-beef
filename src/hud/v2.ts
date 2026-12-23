@@ -13,7 +13,7 @@ import type { GameEvent, HintId, LessonStep } from '../sim/types.ts'
 import type { HudHandlers, HudPad, HudView } from './types.ts'
 import { button, div, svg, txt } from './dom.ts'
 import { pawSvg } from './art.ts'
-import { CROWN_SVG, THUMB_SVG, V2_ICONS, cashStuckSvg, cashWarnSvg, duckSvg } from './v2art.ts'
+import { CROWN_SVG, THUMB_SVG, V2_ICONS, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
 
 /** What the HUD needs from createHud. */
 export interface V2Ctx {
@@ -99,8 +99,20 @@ interface PadEls {
   icon: HTMLDivElement
 }
 
-/** The lost-point hints whose reason is "you did not duck his pulled-back paw": they carry a picture (R1-06). */
+/** The lost-point hints whose answer is the DUCK pad (it pops once, R1-06). */
 const DUCK_HINTS: ReadonlySet<HintId> = new Set<HintId>(['duck-back', 'twice', 'too-early'])
+
+/**
+ * The reason without words (R1-06, cycle 2's C2R1-02): one picture per hint, so a too-early hit never shows the same
+ * picture as a missed duck. duck-back: Cash's paw pulled back; twice: two swoosh arcs; too-early: Mango dizzy with
+ * an hourglass; wait: two shoulder bumps, then the swoosh. not-now and shield keep their words only.
+ */
+export const HINT_PICS: Readonly<Partial<Record<HintId, (id: string) => string>>> = {
+  'duck-back': cashWarnSvg,
+  twice: cashTwiceSvg,
+  'too-early': mangoDizzySvg,
+  wait: pulseWaitSvg,
+}
 
 export function createV2(ctx: V2Ctx): V2Part {
   const { id, handlers, play, announce } = ctx
@@ -164,10 +176,20 @@ export function createV2(ctx: V2Ctx): V2Part {
   const hintTxt = txt('cbh-v2hint__t', '')
   hint.append(hintPlate, hintTxt)
   hint.setAttribute('aria-hidden', 'true')
-  // R1-06: a missed duck's line opens with Cash's pulled-back paw, so the reason reads with labels unread (or hidden)
-  const hintPic = svg('0 0 160 140', 'cbh-v2hint__svg', cashWarnSvg(`${id}hp`))
   const hintWords = document.createTextNode('')
-  ;(hintTxt.firstElementChild as HTMLElement).append(hintPic, hintWords)
+  ;(hintTxt.firstElementChild as HTMLElement).append(hintWords)
+  // The reason's picture (C2R1-02): a card of its own on Mango's side, above the hint line and left of the callout,
+  // at least 56 CSS px tall at 360 px wide, one drawing per hint id.
+  const picCard = div('cbh-v2pic')
+  picCard.setAttribute('aria-hidden', 'true')
+  const pics = new Map<HintId, SVGSVGElement>()
+  for (const [k, draw] of Object.entries(HINT_PICS) as [HintId, (i: string) => string][]) {
+    const el = svg('0 0 160 140', `cbh-v2pic__svg cbh-v2pic__svg--${k}`, draw(`${id}hp${pics.size}`))
+    el.style.display = 'none'
+    pics.set(k, el)
+    picCard.append(el)
+  }
+  let picId: HintId | null = null
 
   // The callout lane: one message at a time.
   const call = div('cbh-v2call')
@@ -176,7 +198,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   callIn.append(callTxt)
   call.append(callIn)
   call.setAttribute('aria-hidden', 'true')
-  box.append(hint, call, ghostPaw, ghostThumb)
+  box.append(hint, picCard, call, ghostPaw, ghostThumb)
 
   // ------------------------------------------------------------------ in-fight pause (top, under the clock)
   const pauseBtn = button('cbh-v2pause', 'Pause', () => handlers.onPause?.())
@@ -321,6 +343,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   ds.portrait = '0'
   ds.warn = '0'
   ds.hint = '0'
+  ds.pic = ''
   help.dataset.open = '0'
   let lessonStep: LessonStep | null = null
   /** The hint line's text and until when it shows (HUD clock; Infinity: until replaced). */
@@ -354,10 +377,21 @@ export function createV2(ctx: V2Ctx): V2Part {
       if (!text) return
       const s = hintTxt.firstElementChild as HTMLElement
       hintWords.data = text
-      hintPic.style.display = id !== null && DUCK_HINTS.has(id) ? '' : 'none'
       fitHint(s, text)
       if (!ctx.rm()) play(hint, [{ opacity: 0, transform: 'translateY(18%)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' })
     }
+    showPic(text && id !== null && pics.has(id) ? id : null)
+  }
+
+  /** The reason's picture card follows the hint line: one drawing at a time, popped in. */
+  function showPic(next: HintId | null): void {
+    if (next === picId) return
+    if (picId) pics.get(picId)!.style.display = 'none'
+    picId = next
+    ds.pic = next ?? ''
+    if (!next) return
+    pics.get(next)!.style.display = ''
+    if (!ctx.rm()) play(picCard, [{ transform: 'scale(.4) rotate(-8deg)', opacity: 0 }, { transform: 'scale(1.12) rotate(2deg)', opacity: 1, offset: 0.6 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1)' })
   }
 
   /** Layout width (art units, at the kind's base size) of each callout text seen so far: one measure per text. */
@@ -485,7 +519,8 @@ export function createV2(ctx: V2Ctx): V2Part {
       play(ic, [{ opacity: 0.3 }, { opacity: 1 }], { duration: 480, easing: 'ease-out' })
       return
     }
-    play(ic, [{ transform: 'none', filter: 'none' }, { transform: 'scale(1.25) rotate(-6deg)', filter: 'brightness(1.7)', offset: 0.3 }, { transform: 'none', filter: 'none' }], { duration: 560, easing: 'ease-out' })
+    play(ic, [{ transform: 'none', filter: 'none' }, { transform: 'scale(1.45) rotate(-8deg)', filter: 'brightness(1.9)', offset: 0.25 }, { transform: 'scale(1.3) rotate(-4deg)', filter: 'brightness(1.6)', offset: 0.55 }, { transform: 'none', filter: 'none' }], { duration: 900, easing: 'ease-out' })
+    play(pads.duck.glow, [{ opacity: 0 }, { opacity: 1, offset: 0.2 }, { opacity: 0.8, offset: 0.6 }, { opacity: 0 }], { duration: 900, easing: 'ease-out' })
   }
 
   /** An accepted press: the pad squashes from this frame on (the first keyframe is the squash itself). */

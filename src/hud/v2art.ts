@@ -57,6 +57,61 @@ export function cashWarnSvg(id: string): string {
 }
 
 /**
+ * Cash's double (the "twice" hint): the warning cat with TWO swoosh arcs, one after the other. viewBox 0 0 160 140.
+ */
+export function cashTwiceSvg(id: string): string {
+  return `${cashWarnSvg(id)}
+<path fill="none" stroke="#1ee6ff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" d="M84 50 C92 38 102 30 114 26 M108 20 L116 25 L110 33"/>
+<path fill="#ffd21f" stroke="#6a4200" stroke-width="1.4" d="M146 104 m-9 0 a9 9 0 1 0 18 0 a9 9 0 1 0 -18 0"/>
+<path fill="#3a2500" d="M143 99 L149 99 L146 103 L149 103 L149 110 L143 110 L143 108 L147 108 L147 105 L143 105 Z"/>`
+}
+
+/**
+ * Too early (the "too-early" hint): Mango's orange head knocked dizzy, spiral eyes and stars circling, and a gold
+ * hourglass: wait for the paw. Distinct from Cash's warning picture on purpose (R1, cycle 2). viewBox 0 0 160 140.
+ */
+export function mangoDizzySvg(id: string): string {
+  return `<defs><linearGradient id="${id}m" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#ffc062"/><stop offset="1" stop-color="#d9731a"/></linearGradient></defs>
+<g transform="rotate(-12 70 86)" stroke="#2a1505" stroke-width="2.6" stroke-linejoin="round">
+<path fill="url(#${id}m)" d="M30 92 L36 66 L30 40 L52 54 L70 50 L88 54 L110 40 L104 66 L110 92 L94 112 L70 118 L46 112 Z"/>
+<path fill="#fff1dc" d="M56 98 L70 92 L84 98 L78 110 L70 112 L62 110 Z"/>
+<path fill="none" stroke-width="3" stroke-linecap="round" d="M54 78 m-8 0 a8 8 0 1 1 8 8 a5 5 0 1 1 -5 -5 a2 2 0 1 1 2 2"/>
+<path fill="none" stroke-width="3" stroke-linecap="round" d="M88 78 m-8 0 a8 8 0 1 1 8 8 a5 5 0 1 1 -5 -5 a2 2 0 1 1 2 2"/>
+<path fill="#2a1505" d="M66 94 L74 94 L70 99 Z"/>
+</g>
+<g fill="#ffd21f" stroke="#6a4200" stroke-width="1.4" stroke-linejoin="round">
+<path d="M22 22 L25 30 L33 31 L27 36 L29 44 L22 40 L15 44 L17 36 L11 31 L19 30 Z"/>
+<path d="M66 6 L68 12 L74 12 L69 16 L71 22 L66 18 L61 22 L63 16 L58 12 L64 12 Z"/>
+<path d="M108 18 L111 25 L118 26 L113 30 L115 37 L108 33 L101 37 L103 30 L98 26 L105 25 Z"/>
+</g>
+<path fill="none" stroke="#ffffff" stroke-opacity="0.85" stroke-width="2.4" stroke-linecap="round" d="M14 52 C40 30 96 26 124 46"/>
+<g stroke="#6a4200" stroke-width="2" stroke-linejoin="round">
+<path fill="#ffd21f" d="M128 88 L156 88 L156 92 L146 106 L156 120 L156 124 L128 124 L128 120 L138 106 L128 92 Z"/>
+<path fill="#fff6c8" d="M133 93 L151 93 L142 104 Z"/>
+<path fill="#c98a00" stroke="none" d="M134 120 L150 120 L142 112 Z"/>
+</g>`
+}
+
+/**
+ * Wait for the swoosh (the "wait" hint, a duck on the double's pulse beat): two gold shoulder bumps, then an arrow
+ * to the cyan swoosh arc: the bumps are not the swipe, duck the swoosh. viewBox 0 0 160 140.
+ */
+export function pulseWaitSvg(id: string): string {
+  return `<defs><linearGradient id="${id}p" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#3a3a40"/><stop offset="1" stop-color="#141418"/></linearGradient></defs>
+<path fill="url(#${id}p)" stroke="#e8fdff" stroke-width="2.4" stroke-linejoin="round" d="M8 132 L12 100 L26 84 L48 78 L66 84 L76 100 L80 132 Z"/>
+<g fill="#ffd21f" stroke="#6a4200" stroke-width="1.8">
+<circle cx="30" cy="60" r="9"/><circle cx="58" cy="54" r="9"/>
+</g>
+<g fill="none" stroke="#ffd21f" stroke-width="2.2" stroke-linecap="round">
+<path d="M22 46 L18 40 M30 44 L30 37 M38 46 L42 40"/><path d="M50 40 L46 34 M58 38 L58 31 M66 40 L70 34"/>
+</g>
+<path fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" d="M82 74 L100 74 M94 67 L101 74 L94 81"/>
+<path fill="none" stroke="#1ee6ff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M106 104 C114 72 132 50 152 42 M144 34 L154 41 L146 50"/>`
+}
+
+/**
  * Cash stuck (help card): the same cat with the paw thrown out over Mango's head and frozen, a stuck star over it.
  * viewBox 0 0 160 140.
  */

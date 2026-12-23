@@ -342,14 +342,36 @@
 }
 /* R1-06: a missed duck's line hangs Cash's pulled-back paw off its left end (outside the plate, so it never
    changes the line's box or its fit) */
-.cbh-v2hint__svg {
+/* The reason's picture (C2R1-02): a card on Mango's side, above the hint line, left of the callout's text. 190 x 170u:
+   73 x 65 CSS px at 360, 79 x 70 at 390, 87 x 78 at 430. */
+.cbh-v2pic {
   position: absolute;
-  right: 100%;
-  top: 50%;
-  width: 2.4em;
-  height: 2.1em;
-  margin-right: 0.3em;
-  transform: translateY(-50%);
+  left: calc(var(--u) * 22);
+  bottom: calc(var(--padtop) + var(--u) * 108);
+  width: calc(var(--u) * 190);
+  height: calc(var(--u) * 170);
+  border-radius: calc(var(--u) * 26);
+  background: rgba(13, 11, 9, 0.86);
+  border: calc(var(--u) * 6) solid var(--cash);
+  box-shadow: 0 calc(var(--u) * 6) calc(var(--u) * 16) rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease-out, visibility 0s linear 0.18s;
+}
+.cbh-v2[data-hint='1']:not([data-pic='']) .cbh-v2pic {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.12s ease-out, visibility 0s;
+}
+.cbh-v2[data-pic='too-early'] .cbh-v2pic,
+.cbh-v2[data-pic='wait'] .cbh-v2pic {
+  border-color: var(--gold, #ffc21a);
+}
+.cbh-v2pic__svg {
+  position: absolute;
+  inset: 6%;
+  width: 88%;
+  height: 88%;
 }
 .cbh-v2hint__t > span {
   position: relative;
