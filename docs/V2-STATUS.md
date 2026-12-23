@@ -1,0 +1,63 @@
+# Cat Beef V2: running status
+
+This page tracks the V2 overnight upgrade described in `CatBeef-V2/`. It is updated at every checkpoint so an interrupted session knows the exact next test.
+
+## Baseline (V1, kept for comparison)
+
+- **V1 commit: 522a909.** This is the last build before V2 work started. It has the classic rules: hold to growl, release to bap, swipe to dodge, a double-tap counter and a hold-release finisher.
+- **Main before V2 code: 58c9878.** This is 522a909 plus two things:
+  - the perf2 port (context-loss pause, the 120 Hz stride and the late-input hold);
+  - the V2 kit (`CatBeef-V2/`) and its three skills.
+- **Checks on 58c9878:**
+  - `node --test`: 502 of 502 pass, including the kit's 9 lab tests.
+  - The typecheck is clean.
+  - e2e: 138 of 138 pass for phone-390, prod-390 and hz-390. This run was on the identical perf2 tree, 55af24f.
+- **V1 review pack:** captured from a frozen V1 server with `node tools/review-pack.mjs --label v1`. It has 22 beats, 9 concept comparisons and 0 errors. The files are in `captures/review/v1/`, which is not in Git.
+- **Control lab:** `node --test CatBeef-V2/lab/rules.test.mjs` passes 9 of 9. The two-button page `CatBeef-V2/lab/controls.html` was played by a script:
+  - a quick slap, then BLOCKED on a second bap;
+  - a duck at 1614 ms gives PERFECT DUCK, then a bap at 1912 ms gives a double slap;
+  - an early duck at 714 ms gives EARLY, then Cash lands his swipe at 2603 ms.
+
+### How to play V1 again
+
+    git worktree add ../cat-beef-v1 522a909
+    cd ../cat-beef-v1 && npm install && npm run dev
+
+Once V2 lands, the classic rules will also stay inside V2 behind `?controls=classic` and a settings toggle.
+
+## V2 work in progress
+
+None of this is on `claude/cat-beef` yet. Each track works on its own local branch from 58c9878 and gets an independent review before it is integrated.
+
+| Track | Branch | Scope |
+|---|---|---|
+| Core | `v2core` (and `v2act`) | Beginner rules: two pads (DUCK, BAP), 6 nerve, 25 s, the first-minute lesson, Cash's moves (swat, guard, double swat), hints, results, practice, the dodge-twice challenge, the classic switch. Also acting and camera for the new moves. |
+| Ending | `v2end` | Hood contact P0 (one hood-local height query, contact markers, signed clearance). The loss, victory and sleeper gags. |
+| Sound | `v2sound` | SOUND.md: diagnostics, failure-mode tests, A/B/C renders matched for loudness, a blind audition page, recorded take B as the default, jaw motion from annotations, Mango's grumble, the clack, the audio3b fixes. |
+| Cats art | `cats3` | Rounder cats: soft fur masses, Cash's continuous muzzle wedge, eyelids and iris highlight, a curved chest, Mango's shoulder blade, hocks, tail root and paws. |
+| Sound survey | (research only) | New CC0 or public-domain cat phrases, with pitch contours measured and licences checked. |
+
+## Known unresolved items carried into V2
+
+- Perf2 regressions accepted with conditions:
+  - Catch-up stalls in the title reel (179–270 ms), in Replay at 4× CPU throttle (1269 ms), and in skip (341–481 ms).
+  - GPUs without a timer query step down slowly (about 14 s).
+  - The busy ring shows late.
+- Audio3 regressions, now handled by the sound track:
+  - The BIG SLAP is quieter than the counter slaps in the phone band.
+  - Cash's grumble overlaps the next la-wu on 3 of 5 seeds.
+  - REPLY_DUCK ducks the classic growl by about 6 dB.
+- Never tested:
+  - A real phone. Every measurement so far is headless Edge on a desktop.
+  - Human listening.
+  - A first-time player.
+
+## Next test
+
+When the core track's merge stage reports, run the V2 smoke play on `v2core`:
+
+- Lesson, then a real round, a result, three rematches and a replay.
+- Real touch on the pads at 390×844.
+- `node --test`, the typecheck, and e2e for phone-390, hz-390 and prod-390.
+
+Then integrate the tracks onto `claude/cat-beef` in this order: ending, sound, cats, core.
