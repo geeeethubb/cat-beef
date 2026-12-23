@@ -566,7 +566,9 @@ export const ending = {
    * the contact solve rested the chest and forepaws and held the hips 40 mm and the tail 57-66 mm in the air; tilted,
    * through HOOD STOLEN the hips rest at +2 mm, the belly and folded paws at +0.1..+8.3, the chest over the forelegs
    * at +8..+12 and the tail at +14..+17 (tools/ending-probe.mjs). upperarmR: the roll lifts the right foreleg, which
-   * reaches back down.
+   * reaches back down. neck/head: the head is lowered toward the forepaws (its lowest point +96 mm over the hood, was
+   * +136; the contact is unchanged) with the sleeping face still to the lens; pitched further, the lens saw only the top
+   * of the head. Not yet art 07's tight donut: tucking the forearms under the chest lifted the whole body 20-35 mm.
    */
   curl: {
     rootYaw: -25,
@@ -575,8 +577,8 @@ export const ending = {
     pelvis: [0, -60, 0],
     spine: [0, 40, 0],
     chest: [-12, 40, 0],
-    neck: [18, 45, 0],
-    head: [6, 35, -6],
+    neck: [40, 45, 0],
+    head: [20, 35, -6],
     upperarm: [-70, 0, 0],
     upperarmR: [6, 0, 0],
     forearm: [25, 0, 0],

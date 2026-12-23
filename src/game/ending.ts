@@ -390,7 +390,7 @@ export class Ending {
       a.setFaceOff(0, st, 0)
       // a double take at the sleeper, then the glare (their eyes stay open on the thief)
       this.host.act(a, 'outraged', t, { delay })
-      a.layer = (p, n) => this.rivalLayer(a, p, n - st)
+      a.layer = (p, n) => this.rivalLayer(p, n - st)
       this.pendingFits.push({ a, t, planted: ['paw_L', 'paw_R'] })
     }
     seat(mango, layout.ending.seats.mango, 0)
@@ -406,12 +406,12 @@ export class Ending {
     return ramp(ms, G.turnAtMs + lag, G.turnAtMs + lag + G.turnMs, 'inOut')
   }
 
-  private rivalLayer(a: CatActor, p: Pose, ms: number): void {
+  private rivalLayer(p: Pose, ms: number): void {
     const G = E.sleeperGag
     hoodSit(p, E.sitDeg)
-    const k = this.turnK(a, ms)
-    // the head follows the gaze further as it turns; the eyes lead
-    p.headAim = 0.6 + 0.4 * k
+    // the whole head goes with the gaze: toward the sleeper (the focus) through the double take and the glare, then round
+    // to the other rival (at 0.6 both yowled up past the thief, toward the sky); the eyes lead
+    p.headAim = 1
     p.eyeLimit = Math.max(p.eyeLimit, 40)
     // deadpan: a slow shared blink once they lock eyes, ears easing back
     const bt = ms - G.blinkAtMs
