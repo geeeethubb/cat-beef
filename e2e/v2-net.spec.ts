@@ -99,8 +99,16 @@ test.describe('V2 regression net (paused page clock)', () => {
         const b = document.querySelector(sel)!.getBoundingClientRect()
         return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }
       }, sel)
+    // under load the page can report ready before the title's first 30 Hz frame has laid the HUD out (a pad with no box
+    // measures at 0, 0): frames on the title are fine, the test is about the frame after the title tap
+    for (let k = 0; k < 30; k++) {
+      const w = await page.evaluate(() => document.querySelector('.cbh-pad--duck')!.getBoundingClientRect().width)
+      if (w > 0) break
+      await page.clock.runFor(34)
+    }
     const duck = await at('.cbh-pad--duck')
     const bap = await at('.cbh-pad--bap')
+    expect(duck.x > 0 && bap.x > duck.x, `both pads have their places on the title (DUCK ${duck.x}, BAP ${bap.x})`).toBe(true)
     const { width, height } = viewport(page)
     await touch.tap(Math.round(width / 2), Math.round(height * 0.55))
     // no frame has run since the title tap: the pads have not landed (not hit-testable yet)
