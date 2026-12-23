@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 
 interface Gltf {
+  skins?: Array<{ joints: number[] }>
+  nodes: Array<{ name?: string; children?: number[]; mesh?: number; skin?: number; translation?: number[]; rotation?: number[]; scale?: number[] }>
   meshes: Array<{ name?: string; extras?: { targetNames?: string[] }; primitives: Array<{ mode?: number; indices?: number; attributes: Record<string, number>; targets?: unknown[] }> }>
   accessors: Array<{ count: number }>
   images?: Array<{ uri?: string; bufferView?: number; mimeType?: string }>
@@ -15,6 +17,7 @@ interface Gltf {
 
 const contract = JSON.parse(readFileSync(new URL('../assets-src/cat_contract.json', import.meta.url), 'utf8')) as {
   morphTargets: { names: string[] }
+  bones: Array<{ name: string; parent: string | null; pos: number[] }>
 }
 const FIRST_EIGHT = ['cheek_puff_L', 'cheek_puff_R', 'snarl', 'mouth_wu', 'smug', 'brow_angry', 'brow_up', 'nose_wrinkle']
 const CATS = { mango: 30000, cash: 30000, cat_base: 12000 } as const
@@ -26,6 +29,48 @@ function gltf(name: string): Gltf | null {
   assert.equal(buf.readUInt32LE(0), 0x46546c67, `${name}: glTF binary magic`)
   const jlen = buf.readUInt32LE(12)
   return JSON.parse(buf.subarray(20, 20 + jlen).toString('utf8')) as Gltf
+}
+
+type V3 = [number, number, number]
+type Q = [number, number, number, number]
+const qrot = (q: Q, v: V3): V3 => {
+  const [x, y, z, w] = q
+  const [vx, vy, vz] = v
+  const tx = 2 * (y * vz - z * vy)
+  const ty = 2 * (z * vx - x * vz)
+  const tz = 2 * (x * vy - y * vx)
+  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)]
+}
+const qmul = (a: Q, b: Q): Q => [
+  a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+  a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+  a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+]
+
+/** Rest position of every skin joint in the glTF scene frame (uniform scale assumed on the bones). Mesh nodes can
+ * share a bone's name (eye_L the eyeball and eye_L the bone), so only the skins' joints are listed. */
+function nodePositions(j: Gltf): Map<string, V3> {
+  const out = new Map<string, V3>()
+  const parent = new Map<number, number>()
+  j.nodes.forEach((n, i) => n.children?.forEach((c) => parent.set(c, i)))
+  const world = (i: number): { p: V3; q: Q; s: number } => {
+    const n = j.nodes[i]!
+    const t = (n.translation ?? [0, 0, 0]) as V3
+    const r = (n.rotation ?? [0, 0, 0, 1]) as Q
+    const s = n.scale?.[0] ?? 1
+    const pi = parent.get(i)
+    if (pi === undefined) return { p: t, q: r, s }
+    const P = world(pi)
+    const o = qrot(P.q, [t[0] * P.s, t[1] * P.s, t[2] * P.s])
+    return { p: [P.p[0] + o[0], P.p[1] + o[1], P.p[2] + o[2]], q: qmul(P.q, r), s: P.s * s }
+  }
+  for (const sk of j.skins ?? [])
+    for (const i of sk.joints) {
+      const n = j.nodes[i]!
+      if (n.name) out.set(n.name, world(i).p)
+    }
+  return out
 }
 
 function triangles(j: Gltf): { tris: number; prims: number } {
@@ -59,6 +104,23 @@ describe('cat assets', () => {
       assert.ok(bodyMesh, `${name}: body mesh`)
       assert.deepEqual(bodyMesh.extras?.targetNames, contract.morphTargets.names, `${name}: body targetNames`)
       for (const p of bodyMesh.primitives) assert.equal(p.targets?.length, contract.morphTargets.names.length, `${name}: targets per primitive`)
+    }
+  })
+
+  test('every shipped cat GLB has every contract bone at its contract rest position and a skinned body (no debug-skeleton fallback)', () => {
+    for (const name of Object.keys(CATS)) {
+      const j = gltf(name)
+      if (!j) continue
+      const pos = nodePositions(j)
+      for (const b of contract.bones) {
+        const p = pos.get(b.name)
+        assert.ok(p, `${name}: bone ${b.name}`)
+        const d = Math.hypot(p[0] - b.pos[0]!, p[1] - b.pos[1]!, p[2] - b.pos[2]!)
+        assert.ok(d < 0.0015, `${name}: ${b.name} rest at ${p.map((x) => x.toFixed(4)).join(', ')}, contract ${b.pos.join(', ')}`)
+      }
+      const body = j.nodes.find((n) => n.name === 'body')
+      assert.ok(body && body.mesh !== undefined, `${name}: body node with a mesh`)
+      assert.ok(body.skin !== undefined, `${name}: body is skinned`)
     }
   })
 

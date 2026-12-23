@@ -16,6 +16,7 @@ import { createWarmEnv } from '../src/render/envmap.ts'
 import { CatRig, BONES, MORPHS, type Joint } from '../src/render/cat/rig.ts'
 import { WHISKER_GLOW, limitLimbWeights, rebindNeutralWeights } from '../src/render/cat/cast.ts'
 import { applyFacetShadingTo } from '../src/render/cat/facets.ts'
+import { applyCatchlightTo } from '../src/render/cat/eyes.ts'
 import layout from '../src/render/layout.json'
 
 type V3 = [number, number, number]
@@ -120,8 +121,26 @@ function partOf(o: THREE.Object3D): string {
 }
 
 const RECEIVE = q.get('recv') === '1'
-/** Debug shading: &mat=normal (shading normals) | albedo (unlit coat) for the body, lids and mouth. */
+/** Debug shading: &mat=normal (shading normals) | albedo (unlit coat) for the body, lids and mouth; &mat=clay (flat
+ * grey clay on every part, no coat, the runtime's facet blend kept, one key light) | sil (flat black, white ground:
+ * the silhouette) for judging the forms before the coats. */
 const DEBUG_MAT = q.get('mat') ?? ''
+const FORM_MAT = DEBUG_MAT === 'clay' || DEBUG_MAT === 'sil'
+const CLAY = new THREE.MeshStandardMaterial({ color: '#9c9890', roughness: 0.92, metalness: 0, name: 'clay' })
+const CLAY_EYE = new THREE.MeshStandardMaterial({ color: '#7d7a74', roughness: 0.5, metalness: 0, name: 'clay_eye' })
+const SIL = new THREE.MeshBasicMaterial({ color: '#000000', name: 'sil' })
+if (FORM_MAT) {
+  // one key light: no sky/ground fill, rim or bounce fill (the clay shows the planes the key catches)
+  stage.lights.hemi.intensity = DEBUG_MAT === 'clay' ? 0.32 : 0
+  stage.lights.hemi.color.set('#ffffff')
+  stage.lights.hemi.groundColor.set('#ffffff')
+  stage.lights.rim.intensity = 0
+  stage.lights.fill.intensity = 0
+  stage.lights.key.color.set('#ffffff')
+  stage.lights.key.intensity = 3.0
+  stage.scene.background = new THREE.Color(DEBUG_MAT === 'sil' ? '#ffffff' : '#3a3a3c')
+  stage.scene.fog = null
+}
 /** Vertices the runtime weight patches changed per template mesh (0 = the export already carries them). */
 const weightPatches: Record<string, { neutral: number; limb: number }> = {}
 
@@ -141,7 +160,16 @@ function prep(root: THREE.Object3D, kind: Kind): void {
     }
     m.castShadow = m.name !== 'whiskers' && !m.name.startsWith('eye')
     m.receiveShadow = RECEIVE
-    if (DEBUG_MAT && /^(body|lid|mouth)/.test(m.name)) {
+    if (FORM_MAT) {
+      // whiskers are sub-pixel at phone size and only clutter the form: hidden in clay and silhouette
+      if (m.name === 'whiskers') m.visible = false
+      const src = m.material as THREE.MeshStandardMaterial
+      const base = DEBUG_MAT === 'sil' ? SIL : m.name.startsWith('eye') ? CLAY_EYE : CLAY
+      const mat = base.clone()
+      mat.side = src.side
+      m.material = mat
+      m.castShadow = DEBUG_MAT === 'clay' && m.name !== 'whiskers' && !m.name.startsWith('eye')
+    } else if (DEBUG_MAT && /^(body|lid|mouth)/.test(m.name)) {
       const src = m.material as THREE.MeshStandardMaterial
       m.material = DEBUG_MAT === 'normal' ? new THREE.MeshNormalMaterial() : new THREE.MeshBasicMaterial({ map: src.map, side: src.side })
     }
@@ -158,7 +186,7 @@ function prep(root: THREE.Object3D, kind: Kind): void {
     }
   })
   // the runtime's facet blend on hero bodies (cast.ts prepModel); &facet=<0..1> overrides the GLB's amount
-  if (!DEBUG_MAT) {
+  if (!DEBUG_MAT || DEBUG_MAT === 'clay') {
     const f = q.get('facet')
     if (f !== null) root.traverse((o) => {
       const m = o as THREE.Mesh
@@ -166,6 +194,8 @@ function prep(root: THREE.Object3D, kind: Kind): void {
     })
     applyFacetShadingTo(root)
   }
+  // the runtime's eye catchlight (cast.ts prepModel)
+  if (!FORM_MAT) applyCatchlightTo(root)
 }
 
 async function makeCat(kind: Kind, coat?: string): Promise<Cat | null> {
@@ -546,7 +576,7 @@ function renderFrame(): void {
   }
   const size = r.getSize(new THREE.Vector2())
   r.setScissorTest(true)
-  r.setClearColor(new THREE.Color(layout.lights.fogColor))
+  r.setClearColor(new THREE.Color(DEBUG_MAT === 'sil' ? '#ffffff' : DEBUG_MAT === 'clay' ? '#3a3a3c' : layout.lights.fogColor))
   for (const cell of cells) {
     for (const c of current.cats) c.holder.visible = c === cell.cat
     const [fx, fy, fw, fh] = cell.rect

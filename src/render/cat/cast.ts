@@ -1,14 +1,16 @@
-// Builds the cast from the exported GLBs (public/assets/cats), falling back to the debug skeleton
-// for anything that is missing so the scene always runs.
+// Builds the cast from the exported GLBs (public/assets/cats). A GLB that fails to load still leaves a running
+// scene (that cat becomes the debug skeleton), but never silently: every failed GLB or coat, every debug-skeleton
+// stand-in and every contract gap in a loaded model (a missing bone, body mesh or morph target) is a console error.
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 import layout from '../layout.json'
-import { CatRig, buildDebugCat } from './rig.ts'
+import { BONES, MORPHS, CatRig, buildDebugCat } from './rig.ts'
 import { CatActor, type Style } from './actor.ts'
 import { depthMaterial, mergeSkinnedParts, shareSkeletons, splitSharedMaterials } from './batching.ts'
 import { CastCulling, blobShadow } from './culling.ts'
 import { applyFacetShadingTo } from './facets.ts'
+import { applyCatchlightTo } from './eyes.ts'
 import type { LoadReporter } from '../loading.ts'
 import { acting } from '../../tuning.ts'
 
@@ -20,6 +22,8 @@ export interface Cast {
   all: CatActor[]
   /** Which models came from GLBs (the rest are debug skeletons). */
   loaded: string[]
+  /** Cats shown as debug skeletons because their GLB failed (empty in a healthy build; each one is logged). */
+  fallback: string[]
   /** View culling: the director asks it before posing a cat (absent: pose and draw every cat). */
   culling?: CastCulling
 }
@@ -45,7 +49,8 @@ async function tryLoad(loader: GLTFLoader, url: string, report?: LoadReporter): 
     report?.progress(url, 0, 0)
     const g = await loader.loadAsync(url, report && ((e) => report.progress(url, e.loaded, e.total)))
     return g.scene
-  } catch {
+  } catch (e) {
+    console.error(`[cast] ${url} failed to load (${String(e)}): its cats fall back to the debug skeleton`)
     return null
   } finally {
     report?.done(url)
@@ -59,7 +64,8 @@ async function tryTexture(url: string, report?: LoadReporter): Promise<THREE.Tex
     t.colorSpace = THREE.SRGBColorSpace
     t.flipY = false // glTF UV convention
     return t
-  } catch {
+  } catch (e) {
+    console.error(`[cast] coat ${url} failed to load (${String(e)}): the cat keeps the coat embedded in its GLB`)
     return null
   } finally {
     report?.done(url)
@@ -200,6 +206,40 @@ export function limitLimbWeights(mesh: THREE.SkinnedMesh): number {
   return changed
 }
 
+/**
+ * What a loaded cat model lacks against the rig contract (assets-src/cat_contract.json): bones, a skinned body
+ * mesh, the body's morph targets. Empty for every shipped GLB (tests/cat-assets.test.ts checks the files).
+ */
+export function contractGaps(root: THREE.Object3D): string[] {
+  const gaps: string[] = []
+  for (const name of BONES) if (!root.getObjectByName(name)) gaps.push(`bone ${name}`)
+  let body: THREE.Mesh | null = null
+  root.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!body && m.isMesh && m.name.startsWith('body')) body = m
+  })
+  const b = body as THREE.Mesh | null
+  if (!b) gaps.push('mesh body')
+  else {
+    if (!(b as THREE.SkinnedMesh).isSkinnedMesh) gaps.push('body is not skinned')
+    const dict = b.morphTargetDictionary ?? {}
+    for (const n of MORPHS) if (!(n in dict)) gaps.push(`morph ${n}`)
+  }
+  return gaps
+}
+
+/** Log the triangle count, bones and morphs of a loaded GLB, and every contract gap as an error. */
+function reportModel(file: string, root: THREE.Object3D): void {
+  const gaps = contractGaps(root)
+  let tris = 0
+  root.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (m.isMesh) tris += (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute('position').count) / 3
+  })
+  if (gaps.length) console.error(`[cast] ${file} breaks the rig contract: missing ${gaps.join(', ')}`)
+  else console.info(`[cast] ${file}: GLB loaded, ${tris} triangles, ${BONES.length} contract bones, ${MORPHS.length} morphs`)
+}
+
 function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh
@@ -232,6 +272,8 @@ function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
   })
   // hero bodies (primitive extra cbFacet): smooth normals blended with the facet normal (src/render/cat/facets.ts)
   applyFacetShadingTo(root)
+  // a painted catchlight on every iris (src/render/cat/eyes.ts)
+  applyCatchlightTo(root)
 }
 
 function applyCoat(root: THREE.Object3D, tex: THREE.Texture): void {
@@ -258,6 +300,7 @@ export interface CastOptions {
 export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise<Cast> {
   const loader = new GLTFLoader()
   const loaded: string[] = []
+  const fallback: string[] = []
   // every coat texture downloads alongside the GLBs (they used to wait for the GLBs, then for each other)
   const coats = new Map<string, Promise<THREE.Texture | null>>()
   const coatTex = (coat: string): Promise<THREE.Texture | null> => {
@@ -273,6 +316,9 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
         tryLoad(loader, opts.base + 'cash.glb', opts.report),
         tryLoad(loader, opts.base + 'cat_base.glb', opts.report),
       ])
+  if (mangoG) reportModel('mango.glb', mangoG)
+  if (cashG) reportModel('cash.glb', cashG)
+  if (baseG) reportModel('cat_base.glb', baseG)
   // fewer draw calls per cat; the base model before it is cloned, so every clone inherits the merge
   if (mangoG) mergeSkinnedParts(mangoG, false)
   if (cashG) mergeSkinnedParts(cashG, false)
@@ -294,6 +340,10 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
       loaded.push(name)
     } else {
       model = buildDebugCat(DEBUG_COLORS[coat] ?? '#999')
+      if (!opts.debug) {
+        fallback.push(name)
+        console.error(`[cast] ${name}: no GLB model, showing the debug skeleton (see the load error above)`)
+      }
     }
     splitSharedMaterials(model)
     prepModel(model, opts.envMap)
@@ -341,5 +391,5 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
     culling.add(a, spectator ? blobShadow() : null)
   }
   culling.install(scene)
-  return { mango, cash, sleeper, spectators, all, loaded, culling }
+  return { mango, cash, sleeper, spectators, all, loaded, fallback, culling }
 }
