@@ -128,6 +128,10 @@
 }
 
 /* Bottom scrim so prompts read over any scene. */
+/* C3-06: a layer of its own for good (will-change). It eases from 1 on the title to 0.5 in the fight, and when that
+   transition ended the browser painted it again at 0.5 in the page's layer: a new raster pipeline, a 128-182 ms GPU
+   raster flush 360-390 ms after the title tap and the cold first round's 117-167 ms frame (CDP trace, three runs).
+   Composited, its opacity is the compositor's and it is never painted again. */
 .cbh-scrim {
   position: absolute;
   left: 0;
@@ -137,6 +141,7 @@
   background: linear-gradient(180deg, rgba(8, 6, 4, 0) 0%, rgba(8, 6, 4, 0.34) 55%, rgba(8, 6, 4, 0.62) 100%);
   opacity: 0;
   transition: opacity 0.3s ease-out;
+  will-change: opacity;
 }
 .cbh[data-screen='title'] .cbh-scrim,
 .cbh[data-screen='result'] .cbh-scrim {
