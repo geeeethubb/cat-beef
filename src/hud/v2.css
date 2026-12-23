@@ -676,6 +676,20 @@
   position: absolute;
   inset: 0;
 }
+/* One headline at a time: once HOOD STOLEN is up (the classic HUD's sleeper phase) Mango's portrait and YOU WIN shrink
+   to a half-size badge in their corner under his nerve plate, so the steal is the headline and the win still reads.
+   The dodge-twice button keeps its size and place. */
+.cbh-v2res__portrait,
+.cbh-v2res__verdict {
+  transform-origin: 0 0;
+  transition: transform 0.32s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.cbh[data-phase='sleeper'] .cbh-v2[data-res='win'] .cbh-v2res__portrait {
+  transform: scale(0.5);
+}
+.cbh[data-phase='sleeper'] .cbh-v2[data-res='win'] .cbh-v2res__verdict {
+  transform: translate(calc(var(--u) * -135), calc(var(--u) * -13)) scale(0.5);
+}
 .cbh-v2res__portrait {
   position: absolute;
   left: calc(var(--u) * 30);
