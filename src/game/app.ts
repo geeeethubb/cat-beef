@@ -9,16 +9,19 @@ import { CameraRig } from '../render/camera.ts'
 import { addPlaceholderSet } from '../render/placeholder.ts'
 import { Director, SHOW, type AudioPort } from './director.ts'
 import { Round } from '../sim/round.ts'
+import { BeginnerRound } from '../sim/beginner.ts'
+import type { BeginnerPlayer } from '../sim/beginner-sim.ts'
+import { isV2Plan, v2PlanOptions, v2Player } from '../sim/bot-v2.ts'
 import { GestureRecognizer } from '../sim/gestures.ts'
 import { Bot, ATTRACT, BAP_KO, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, WHIFF, type Plan } from '../sim/bot.ts'
 import { attractOver, demoStartMs, rematchOpen as rematchGate, reelDemo, type Demo, type FlowView } from '../sim/flow.ts'
-import type { GameEvent, Input, Outcome } from '../sim/types.ts'
+import type { AnyInput, BeginnerAttack, Controls, GameEvent, Outcome } from '../sim/types.ts'
 import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
 import { BapShown, GrowlShown } from '../hud/growl.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
 import { encodeWav, renderScript } from '../audio/offline.ts'
-import { bap as B, flow, rules, round as R, render as budget } from '../tuning.ts'
+import { bap as B, beginner as B2, beginnerRules, flow, rules, round as R, render as budget } from '../tuning.ts'
 import { poster } from '../boot/poster.ts'
 import { createImpactFx } from '../render/fx/index.ts'
 import { InputHold, RefreshMeter, ResolutionGovernor, holdTarget, runCatchUpSlice, windowClose, type CatchUpCursor } from './pacing.ts'
@@ -30,7 +33,32 @@ interface Settings {
   leftHanded: boolean
 }
 
-const LS = { motion: 'catbeef.reducedMotion', hand: 'catbeef.leftHanded', dodges: 'catbeef.dodges' }
+const LS = {
+  motion: 'catbeef.reducedMotion',
+  hand: 'catbeef.leftHanded',
+  dodges: 'catbeef.dodges',
+  /** 'classic' plays the V1 rules (hold to growl, swipe to dodge); anything else the V2 beginner duel. */
+  controls: 'catbeef.controls',
+  /** '1' once the first-minute lesson has run on this device: later fresh visits start with the real round. */
+  lessonDone: 'catbeef.lessonDone',
+}
+/** The V2 title reel (src/sim/bot-v2.ts plans), in order, then round again. */
+const V2_REEL = ['v2win', 'v2double', 'v2loss', 'v2big'] as const
+
+/**
+ * Which rules run: a classic capture plan name keeps the classic rules (existing e2e and tools/review-pack.mjs), a V2
+ * plan name the beginner duel; otherwise ?controls=classic|beginner, then localStorage catbeef.controls, then the V2
+ * beginner duel (the default).
+ */
+function pickControls(q: URLSearchParams): Controls {
+  const plan = q.get('plan')
+  if (plan && PLANS[plan]) return 'classic'
+  if (isV2Plan(plan)) return 'beginner'
+  const c = q.get('controls')
+  if (c === 'classic' || c === 'beginner') return c
+  if (q.get('capture') === '1') return 'classic' // a capture with no plan plays the classic 'clean' plan
+  return localStorage.getItem(LS.controls) === 'classic' ? 'classic' : 'beginner'
+}
 const PLANS: Record<string, Plan> = { attract: ATTRACT, clean: CLEAN_KO, loss: LOSS, tie: TIE, spam: SPAM, flinch: FLINCH, whiff: WHIFF, bapko: BAP_KO }
 
 function loadSettings(): Settings {
@@ -44,6 +72,8 @@ function loadSettings(): Settings {
 export async function startApp(): Promise<void> {
   const q = new URLSearchParams(location.search)
   const capture = q.get('capture') === '1'
+  const controls: Controls = pickControls(q)
+  const v2 = controls === 'beginner'
   const canvas = document.getElementById('view') as HTMLCanvasElement
   const frameEl = document.getElementById('frame') as HTMLElement
   const hudRoot = document.getElementById('hud') as HTMLElement
@@ -148,18 +178,27 @@ export async function startApp(): Promise<void> {
 
   // ── round state ─────────────────────────────────────────────────────────
   let mode: Mode = 'title'
-  let round!: Round
-  let bot: Bot | null = null
+  let round!: Round | BeginnerRound
+  let bot: Bot | BeginnerPlayer | null = null
   let fresh: GameEvent[] = []
   /**
    * Delivery log for instant replay: every input with the round time it was fed at (the last advanceTo).
    * Replaying advances to exactly that time before feeding it, so inputs that arrived after a transition
    * they were stamped before resolve exactly as they did live (sim/simulate.ts replay()).
    */
-  type Fed = { at: number; input: Input }
+  type Fed = { at: number; input: AnyInput }
   let recorded: Fed[] = []
   let roundAt = 0
-  let lastRound: { seed: number; introMs: number; forceSleeper: boolean; log: Fed[]; startT: number; endT: number } | null = null
+  /** V2 round options (the lesson, the round index, a capture plan's fixed attacks). */
+  interface V2Opts {
+    lesson: boolean
+    rematches: number
+    attacks?: readonly BeginnerAttack[]
+  }
+  let lastRound: { seed: number; introMs: number; forceSleeper: boolean; log: Fed[]; startT: number; endT: number; v2?: V2Opts } | null = null
+  /** V2: the round index of the current fight (rematches this session), and the title reel's demo on screen. */
+  let v2RoundIx = 0
+  let v2Demo: string | null = null
   let endT = NaN
   let outcome: Outcome | null = null
   let sleeperResult = false
@@ -175,10 +214,26 @@ export async function startApp(): Promise<void> {
   /** What the RELEASE TO BAP bar shows: the sim's bar, swept on through the tell (src/hud/growl.ts). */
   const bapShown = new BapShown()
   /** Every input goes to the round through here, so the ring and the bar see the same holds the round does. */
-  function input(i: Input): void {
+  function input(i: AnyInput): void {
+    if (round instanceof BeginnerRound) return round.input(i)
+    if (i.kind === 'bap' || i.kind === 'duck') return
     round.input(i)
     growlShown.input(i)
     bapShown.input(i)
+  }
+  /** The round's next close a late-delivered input could still change (the late-input hold waits short of it). */
+  function nextClose(): number {
+    if (round instanceof BeginnerRound) return round.peekClose()
+    return windowClose(round.state, round.peekDeadline(), closes)
+  }
+  /** A round of the active controls (V2 options ignored by the classic Round). */
+  function makeRound(seed: number, introMs: number, forceSleeper: boolean, o?: V2Opts): Round | BeginnerRound {
+    if (o) return new BeginnerRound({ seed, introMs, forceSleeper, lesson: o.lesson, rematches: o.rematches, attacks: o.attacks })
+    return new Round({ seed, introMs, forceSleeper })
+  }
+  /** The scripted player's presses due at t (a bot only sees its own kind of round). */
+  function botInputs(t: number): AnyInput[] {
+    return bot ? bot.step(round.state as never, fresh, t) : []
   }
   /** Show time HOOD STOLEN appeared this round (NaN until the director reveals the sleeper). */
   let sleeperSeenAt = NaN
@@ -186,8 +241,8 @@ export async function startApp(): Promise<void> {
   let replayBase = 0
   let replayOffset = 0
 
-  function begin(seed: number, introMs: number, t: number, player: Bot | null, forceSleeper = false): void {
-    round = new Round({ seed, introMs, forceSleeper })
+  function begin(seed: number, introMs: number, t: number, player: Bot | BeginnerPlayer | null, forceSleeper = false, o?: V2Opts): void {
+    round = makeRound(seed, introMs, forceSleeper, o)
     bot = player
     recorded = []
     endT = NaN
@@ -214,6 +269,15 @@ export async function startApp(): Promise<void> {
     mode = 'title'
     director.replay = false
     director.attract = true
+    if (v2) {
+      // the V2 reel plays its plans whole, each on a fresh seed
+      const name = V2_REEL[reelK++ % V2_REEL.length]!
+      const o = v2PlanOptions(name)
+      const seed = attractSeed++
+      v2Demo = name
+      begin(seed, B2.introMs, t, v2Player(name, seed), o.sleeper, { lesson: false, rematches: o.rematches, attacks: o.attacks })
+      return
+    }
     demo = reelDemo(reelK++)
     const seed = attractSeed++
     const skip = demoStartMs(demo, seed)
@@ -228,7 +292,7 @@ export async function startApp(): Promise<void> {
    */
   function fastForward(to: number): void {
     catchUp('title', roundAt, () => Math.min(clock(), to + 1000), flow.catchUp.strideMs, (s) => {
-      if (bot) feed2(bot.step(round.state, fresh, s))
+      feed2(botInputs(s))
       fresh = []
       round.advanceTo(s)
       roundAt = Math.max(roundAt, s)
@@ -315,7 +379,11 @@ export async function startApp(): Promise<void> {
    */
   const catchUps: Array<{ kind: string; simMs: number; poses: number; ms: number; wallMs: number; slices: number }> = []
 
-  function startFight(t: number): void {
+  /**
+   * A fight from the title (or Help > Practice: `practice` runs the first-minute lesson first). V2: the lesson runs on
+   * the first fight of a device that has not finished it (localStorage catbeef.lessonDone), round index 0.
+   */
+  function startFight(t: number, opts: { practice?: boolean } = {}): void {
     audio.unlock()
     audio.startAmbience()
     mode = 'fight'
@@ -324,6 +392,15 @@ export async function startApp(): Promise<void> {
     const plan = q.get('plan')
     const seed = Number(q.get('seed') ?? (Date.now() & 0xffffff))
     lastRound = null
+    if (v2) {
+      v2RoundIx = 0
+      const po = isV2Plan(plan) ? v2PlanOptions(plan!) : null
+      const o: V2Opts = { lesson: opts.practice === true || (po ? po.lesson : localStorage.getItem(LS.lessonDone) !== '1'), rematches: po?.rematches ?? 0, attacks: po?.attacks }
+      const sleeper = !sessionWon || (po?.sleeper ?? false)
+      begin(seed, B2.introMs, t, isV2Plan(plan) ? v2Player(plan!, seed) : null, sleeper, o)
+      lastRound = { seed, introMs: B2.introMs, forceSleeper: sleeper, log: recorded, startT: t, endT: NaN, v2: o }
+      return
+    }
     begin(seed, R.introMs, t, plan && PLANS[plan] ? new Bot(PLANS[plan]!) : null, !sessionWon)
     lastRound = { seed, introMs: R.introMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
   }
@@ -333,8 +410,16 @@ export async function startApp(): Promise<void> {
     director.attract = false
     const seed = (round.seed * 1103515245 + 12345) & 0x7fffffff
     const plan = q.get('plan')
-    begin(seed, R.rematchIntroMs, t, plan && PLANS[plan] ? new Bot(PLANS[plan]!) : null, !sessionWon)
-    lastRound = { seed, introMs: R.rematchIntroMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
+    if (v2) {
+      v2RoundIx += 1
+      const po = isV2Plan(plan) ? v2PlanOptions(plan!) : null
+      const o: V2Opts = { lesson: false, rematches: (po?.rematches ?? 0) + v2RoundIx, attacks: po?.attacks }
+      begin(seed, B2.rematchIntroMs, t, isV2Plan(plan) ? v2Player(plan!, seed) : null, !sessionWon, o)
+      lastRound = { seed, introMs: B2.rematchIntroMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN, v2: o }
+    } else {
+      begin(seed, R.rematchIntroMs, t, plan && PLANS[plan] ? new Bot(PLANS[plan]!) : null, !sessionWon)
+      lastRound = { seed, introMs: R.rematchIntroMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
+    }
     mode = 'fight'
     // after begin(): its stopAll() would silence a whoosh scheduled before it
     audio.play('rematchWhoosh', t)
@@ -369,7 +454,7 @@ export async function startApp(): Promise<void> {
     director.attract = false
     const lr = lastRound
     // re-simulate the same seed and inputs; start the show flow.replayLeadMs before the end
-    round = new Round({ seed: lr.seed, introMs: lr.introMs, forceSleeper: lr.forceSleeper })
+    round = makeRound(lr.seed, lr.introMs, lr.forceSleeper, lr.v2)
     bot = null
     sleeperSeenAt = NaN
     const startShow = Math.max(lr.startT, lr.endT - flow.replayLeadMs)
@@ -388,9 +473,12 @@ export async function startApp(): Promise<void> {
         replayFeedTo(t)
         round.advanceTo(t)
         for (const e of round.drain()) {
-          growlShown.event(e)
-          bapShown.event(e)
+          if (!v2) {
+            growlShown.event(e)
+            bapShown.event(e)
+          }
           director.handle(e)
+          if (v2) syncNerve(e)
         }
       },
       () => {
@@ -473,9 +561,15 @@ export async function startApp(): Promise<void> {
       fresh.push(e)
       eventLog.push({ ...e, mode })
       if (eventLog.length > 400) eventLog.shift()
-      growlShown.event(e)
-      bapShown.event(e)
+      if (!v2) {
+        growlShown.event(e)
+        bapShown.event(e)
+      }
       director.handle(e)
+      if (v2) {
+        syncNerve(e)
+        if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
+      }
       if (e.type === 'roundEnd') {
         endT = e.t
         outcome = e.outcome
@@ -493,6 +587,21 @@ export async function startApp(): Promise<void> {
   }
 
   /**
+   * V2 (until the director reads the beginner events): the nerve bars follow every V2 event that carries nerve, from
+   * 6 each at the round start (the director's reset() puts back the classic 4).
+   */
+  function syncNerve(e: GameEvent): void {
+    const n = director.nerveShown
+    if (e.type === 'roundStart') {
+      n.mango = beginnerRules.nerve
+      n.cash = beginnerRules.nerve
+    } else if ('nerve' in e && e.nerve) {
+      n.mango = e.nerve.mango
+      n.cash = e.nerve.cash
+    }
+  }
+
+  /**
    * Where the round may advance to at time t: t, except just short of a window close (whichever the round's next
    * transition is: the tell's, the counter's, the finisher's end or the bap bar's) while the late-input hold runs
    * (human rounds only: a bot's inputs are never late). Zero hold (input arriving within the grace) is t.
@@ -501,11 +610,11 @@ export async function startApp(): Promise<void> {
     if (bot !== null || mode !== 'fight') return t
     const hold = inputHold.holdMs()
     if (!(hold > 0)) return t
-    return holdTarget(t, windowClose(round.state, round.peekDeadline(), closes), hold)
+    return holdTarget(t, nextClose(), hold)
   }
   const closes = { durationMs: R.durationMs, barMs: B.barMs }
 
-  function feed(inputs: Input[]): void {
+  function feed(inputs: readonly AnyInput[]): void {
     if (mode !== 'fight' || paused()) return
     // Judge every input at the time it is handled, not at the last frame: a window that closed (deadline + grace)
     // before this handler ran is closed for it too, whatever the frame timing. Inputs keep their own timestamps;
@@ -542,6 +651,19 @@ export async function startApp(): Promise<void> {
     inputDirty = true
     governor.quiet(performance.now() + budget.quietMs.tap)
   }
+  /** V2 presses: each pointerdown or fresh keydown is its own press (the round ignores a repeated g). */
+  let v2G = 0
+  /**
+   * V2 touch until the HUD's pads land: a press anywhere is BAP, except the bottom-left corner (where PLAY.md puts the
+   * DUCK pad: 40% of the width, the bottom 30% of the frame; bottom right when left-handed), which is DUCK.
+   */
+  function v2PointerKind(e: PointerEvent): 'bap' | 'duck' {
+    const r = frameEl.getBoundingClientRect()
+    const x = (e.clientX - r.left) / Math.max(1, r.width)
+    const y = (e.clientY - r.top) / Math.max(1, r.height)
+    const side = settings.leftHanded ? x > 0.6 : x < 0.4
+    return side && y > 0.7 ? 'duck' : 'bap'
+  }
   frameEl.addEventListener('pointerdown', (e) => {
     noteDelivery(e)
     noteTap()
@@ -554,6 +676,7 @@ export async function startApp(): Promise<void> {
     }
     if (mode === 'replay') return skipReplay()
     if (round.state.phase === 'over') return tapAfterRound(tOf(e))
+    if (round instanceof BeginnerRound) return feed([{ kind: v2PointerKind(e), t: tOf(e), g: ++v2G }])
     if (!e.isPrimary && gestures.activeGesture !== null) return
     frameEl.setPointerCapture(e.pointerId)
     feed(gestures.pointerDown(e.pointerId, tOf(e), e.clientX, e.clientY))
@@ -583,6 +706,12 @@ export async function startApp(): Promise<void> {
     if (mode === 'replay' && pressKey && !e.repeat) return skipReplay()
     if (mode === 'fight' && round.state.phase === 'over' && pressKey && gestures.activeGesture === null) {
       if (!e.repeat) tapAfterRound(tOf(e))
+      return
+    }
+    if (round instanceof BeginnerRound) {
+      // V2 keys: Space/Enter BAP, A/ArrowLeft DUCK, each on its press; held keys' repeats are not presses
+      const kind = pressKey ? 'bap' : e.code === 'KeyA' || e.code === 'ArrowLeft' ? 'duck' : null
+      if (kind && !e.repeat) feed([{ kind, t: tOf(e), g: ++v2G }])
       return
     }
     feed(gestures.keyDown(e.code, tOf(e), e.repeat))
@@ -701,11 +830,13 @@ export async function startApp(): Promise<void> {
     return true
   }
   function buildView(now: number): HudView {
+    if (round instanceof BeginnerRound) return buildViewV2(now, round)
     const s = round.state
     view.settings = { muted: audio.muted, reducedMotion: settings.reducedMotion, leftHanded: settings.leftHanded }
     view.mirrored = settings.leftHanded
     view.mango = director.nerveShown.mango
     view.cash = director.nerveShown.cash
+    view.maxNerve = R.nerve
     view.timeLeftMs = s.timeLeftMs
     view.charged = s.charged
     view.growlProgress = growlShown.progress(s, now, rules.charge)
@@ -756,6 +887,45 @@ export async function startApp(): Promise<void> {
     return view
   }
 
+  /**
+   * The V2 round in the classic HUD (minimal wiring until the V2 HUD lands): nerve out of six, the clock, the shield
+   * as the guard flag, the screens. No growl ring, bar, counter or finisher prompts.
+   */
+  function buildViewV2(now: number, r: BeginnerRound): HudView {
+    const s = r.state
+    view.settings = { muted: audio.muted, reducedMotion: settings.reducedMotion, leftHanded: settings.leftHanded }
+    view.mirrored = settings.leftHanded
+    view.mango = director.nerveShown.mango
+    view.cash = director.nerveShown.cash
+    view.maxNerve = beginnerRules.nerve
+    view.timeLeftMs = s.timeLeftMs
+    view.charged = false
+    view.growlProgress = 0
+    view.counterTaps = 0
+    view.swipeHint = 0
+    view.prompt = 'none'
+    view.bap = null
+    view.guard = s.shield
+    view.finisher = null
+    view.reload = glState === 'gone'
+    if (paused()) view.screen = 'paused'
+    else if (mode === 'title') view.screen = 'title'
+    else if (director.resultShown && outcome && mode !== 'replay') {
+      view.screen = 'result'
+      const open = rematchOpen(now)
+      view.result = {
+        outcome,
+        sleeper: sleeperResult,
+        sleeperRevealed: director.sleeperRevealed,
+        canReplay: open && lastRound !== null && !Number.isNaN(lastRound.endT),
+        canRematch: open,
+      }
+    } else view.screen = 'fight'
+    if (view.screen !== 'result') view.result = null
+    view.replay = mode === 'replay'
+    return view
+  }
+
   // ── frame loop ──────────────────────────────────────────────────────────
   function step(now: number): void {
     if (mode === 'replay') {
@@ -764,7 +934,7 @@ export async function startApp(): Promise<void> {
       if (rt > endT + flow.replayTailMs) endReplay()
       return
     }
-    if (bot) feed2(bot.step(round.state, fresh, now))
+    feed2(botInputs(now))
     fresh = []
     const target = roundTarget(now)
     round.advanceTo(target)
@@ -778,7 +948,7 @@ export async function startApp(): Promise<void> {
     noteSleeper()
     if (mode === 'title' && attractOver(flowView(now))) startAttract(now)
   }
-  function feed2(inputs: Input[]): void {
+  function feed2(inputs: readonly AnyInput[]): void {
     for (const i of inputs) {
       input(i)
       recorded.push({ at: roundAt, input: i })
@@ -902,9 +1072,22 @@ export async function startApp(): Promise<void> {
   if (capture) {
     mode = 'fight'
     director.attract = false
-    begin(Number(q.get('seed') ?? 7), R.introMs, 0, new Bot(PLANS[q.get('plan') ?? 'clean'] ?? CLEAN_KO), q.get('sleeper') === '1')
-    // the replay re-simulates with the same sleeper flag, so it ends the way this round did
-    lastRound = { seed: Number(q.get('seed') ?? 7), introMs: R.introMs, forceSleeper: q.get('sleeper') === '1', log: recorded, startT: 0, endT: NaN }
+    const seed = Number(q.get('seed') ?? 7)
+    const plan = q.get('plan')
+    if (v2) {
+      // a V2 capture plays its plan (src/sim/bot-v2.ts; v2win with no plan): the plan picks the lesson, round index,
+      // Cash's attacks and the sleeper (or ?sleeper=1)
+      const name = isV2Plan(plan) ? plan! : 'v2win'
+      const po = v2PlanOptions(name)
+      const sleeper = q.get('sleeper') === '1' || po.sleeper
+      const o: V2Opts = { lesson: po.lesson, rematches: po.rematches, attacks: po.attacks }
+      begin(seed, B2.introMs, 0, v2Player(name, seed), sleeper, o)
+      lastRound = { seed, introMs: B2.introMs, forceSleeper: sleeper, log: recorded, startT: 0, endT: NaN, v2: o }
+    } else {
+      begin(seed, R.introMs, 0, new Bot(PLANS[plan ?? 'clean'] ?? CLEAN_KO), q.get('sleeper') === '1')
+      // the replay re-simulates with the same sleeper flag, so it ends the way this round did
+      lastRound = { seed, introMs: R.introMs, forceSleeper: q.get('sleeper') === '1', log: recorded, startT: 0, endT: NaN }
+    }
   }
   wake()
 
@@ -977,6 +1160,19 @@ export async function startApp(): Promise<void> {
         return btoa(bin)
       },
       state: () => round.state,
+      /** Which rules run: 'beginner' (V2, the default) or 'classic' (V1). */
+      controls: () => controls,
+      /** Store the rules for the next load (localStorage catbeef.controls); the page keeps its own until reloaded. */
+      setControls: (c: Controls): string => {
+        localStorage.setItem(LS.controls, c)
+        return c === controls ? 'active' : 'reload to apply'
+      },
+      /** V2: start a fight that opens with the first-minute lesson (Help > Practice). */
+      practice: (): void => {
+        if (v2 && mode !== 'replay') startFight(manual ? manualNow : clock(), { practice: true })
+      },
+      /** V2: forget the finished lesson, so the next fresh fight runs it again. */
+      lessonReset: (): void => localStorage.removeItem(LS.lessonDone),
       /** Capture mode: the director's audio calls so far (sim ms), as renderAudio replays them. */
       audioCalls: (): AudioCall[] => (capture ? audioLog.map((c) => ({ ...c })) : []),
       /** Impact effects (probes): live counts, draws, program count, stars' screen discs and both cats' eyes. */
@@ -990,7 +1186,7 @@ export async function startApp(): Promise<void> {
         sleeperRevealed: director.sleeperRevealed,
         sleeperSeenAt,
         showNow,
-        demo: mode === 'title' && demo ? demo.name : null,
+        demo: mode === 'title' ? (v2 ? v2Demo : demo ? demo.name : null) : null,
         reelK,
       }),
       /** The ending's gags and hood fits (probes, the ending e2e); `gaps` adds every cat's hood clearance now. */
@@ -1018,6 +1214,10 @@ export async function startApp(): Promise<void> {
       THREE,
     },
     render_game_to_text: () => {
+      if (round instanceof BeginnerRound) {
+        const b = round.state
+        return JSON.stringify({ mode, controls, screen: view.screen, phase: b.phase, lesson: b.lesson, nerve: b.nerve, attack: b.attack, shield: b.shield, timeLeftMs: Math.round(b.timeLeftMs), outcome: b.outcome })
+      }
       const s = round.state
       return JSON.stringify({ mode, screen: view.screen, phase: s.phase, nerve: s.nerve, charged: s.charged, taps: s.taps, timeLeftMs: Math.round(s.timeLeftMs), outcome: s.outcome })
     },
