@@ -83,9 +83,11 @@ export const attract = {
    * After the payoff, hold this long (show ms) before the next demo: win = the victory pose, loss =
    * CHEWED OUT with Cash back to chewing, tie = the car alarm, sleeper = HOOD STOLEN. The win holds through the
    * judge's scorecard insert (cut 1350, card up by 1800, back on the winner at 2300); HOOD STOLEN through the rivals'
-   * look (locked at about 2390) and their slow blink (2650 to 3070), so neither gag is cut off in the title reel.
+   * look (locked at about 2390) and their slow blink (2650 to 3070); the loss through the deli bag's chews and the cut
+   * back to Cash chewing (the result is up 900 ms after the knock-off, the cut back 3850 after it: 2950 after the
+   * result; at 1700 the reel left mid-chew), so no gag is cut off in the title reel.
    */
-  holdMs: { win: 2600, loss: 1700, tie: 2300, sleeper: 3200 },
+  holdMs: { win: 2600, loss: 3600, tie: 2300, sleeper: 3200 },
   /** The draw and the loss skip ahead silently to the first chew after this (sim ms from the round start). */
   tieSkipMs: 14600,
   lossSkipMs: 5400,
@@ -603,9 +605,11 @@ export const ending = {
   sleeperGag: { turnAtMs: 1500, turnMs: 800, cashLagMs: 90, blinkAtMs: 2650, blinkMs: 420, earsAtMs: 2450 },
   /**
    * Victory gag: the judge (a spectator) lifts a score paddle, a 10 with a fish on it (insert shot), then back on the
-   * winner. judgeYawDeg: the judge's turn off square to the insert lens on the cut (+ left).
+   * winner. judgeYawDeg: the judge's turn off square to the insert lens on the cut (+ left). The paddle lies face down
+   * on the sidewalk under the judge's paw from the cut (lieYawDeg: turned toward the judge's right; lieM: its face
+   * over the ground) and swings up in the paw over the lift's first pickMs.
    */
-  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, backAtMs: 2300, judgeYawDeg: -12 },
+  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, pickMs: 220, lieYawDeg: -60, lieM: 0.003, backAtMs: 2300, judgeYawDeg: -12 },
   /**
    * The winner's sit on the hood (ms after the victory starts): tracked from the sit's start until it has settled with
    * the fist up (the haunches and folding hind feet went 17 mm under the metal mid-sit), then fitted once. The body

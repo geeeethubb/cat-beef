@@ -58,6 +58,7 @@ const SIT_PIVOT = new THREE.Vector3(0, 0.03, 0.13)
 const _sitQ = new THREE.Quaternion()
 const _sitOff = new THREE.Vector3()
 const _sitV = new THREE.Vector3()
+const _cardQ = new THREE.Quaternion()
 const _rx = new THREE.Vector3(1, 0, 0)
 
 /**
@@ -514,16 +515,30 @@ export class Ending {
     const judge = this.judge
     if (!judge) return
     const G = E.victoryGag
-    const show = ms >= G.liftAtMs && Number.isNaN(this.sleeperAt) && judge.holder.visible
+    // from the cut the paddle lies face down on the sidewalk under the judge's paw (the glance down is for it), and the
+    // lift swings it up off the ground in the paw (shown only from the lift, it had appeared from nowhere in front of
+    // the judge's face)
+    const show = ms >= G.cutAtMs && Number.isNaN(this.sleeperAt) && judge.holder.visible
     card.root.visible = show
     if (!show) return
     // in the paw: the card's bottom edge on the paw socket, its face turned to the insert lens
+    const root = card.root
     judge.rig.worldPos('socket_paw_R', this.v)
-    card.root.position.copy(this.v)
+    root.position.copy(this.v)
     const cam = layout.cameras.scorecard.pos
     this.v2.set(cam[0]!, this.v.y, cam[2]!)
-    card.root.lookAt(this.v2)
-    card.root.rotateZ(0.08 * Math.sin(ms / 260))
+    root.lookAt(this.v2)
+    const up = ramp(ms, G.liftAtMs, G.liftAtMs + G.pickMs, 'inOut')
+    if (up < 1) {
+      // lying: turned toward the judge's right, tipped forward onto its face, on the sidewalk; the paw takes the stick
+      // as the lift starts (the foot leaves the ground over 60 ms) and the card swings up in it
+      _cardQ.copy(root.quaternion)
+      root.rotateY(G.lieYawDeg * DEG).rotateX(Math.PI / 2)
+      root.quaternion.slerp(_cardQ, up)
+      const gy = judge.holder.position.y + G.lieM
+      root.position.y = gy + (this.v.y - gy) * ramp(ms, G.liftAtMs, G.liftAtMs + 60, 'inOut')
+    }
+    root.rotateZ(0.08 * Math.sin(ms / 260) * up)
   }
 
   // ── loss ───────────────────────────────────────────────────────────────
