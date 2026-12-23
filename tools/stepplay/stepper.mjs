@@ -416,7 +416,7 @@ export class Session {
       if (ok) break
     }
     this.settledMs = this.nowMs
-    const meta = { url: this.url, viewport: this.vp, dpr: this.dpr, seed: this.seed ?? null, tsPatch: this.tsPatch, bootWallMs: this.bootWallMs, settledMs: this.settledMs, record: this.cfg.record, startedAt: new Date().toISOString() }
+    const meta = { url: this.url, browser: `msedge ${this.browser.version()}`, viewport: this.vp, dpr: this.dpr, seed: this.seed ?? null, tsPatch: this.tsPatch, bootWallMs: this.bootWallMs, settledMs: this.settledMs, record: this.cfg.record, startedAt: new Date().toISOString() }
     writeFileSync(join(this.out, 'session.json'), JSON.stringify(meta, null, 2))
     this.log({ cmd: 'start', gameMs: 0, meta })
     return meta

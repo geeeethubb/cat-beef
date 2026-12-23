@@ -438,7 +438,7 @@ function writeReport(out, results, o) {
   const md = [
     '# Cat Beef scripted players (bots.mjs)',
     '',
-    `Scripted players, not people. Real time through CDP touch events, headless Edge on a shared desktop (other agents load the same CPU and GPU), viewport ${o.vp.width}x${o.vp.height} @${o.dpr}x, seed ${o.seed}${o.lesson ? '' : ', lesson already done'}. careful and beginner read the warning from game state (privileged timing). Latency: pointerdown to the first animation frame whose pad shows its pressed look, measured in the page (rAF callback time minus event timeStamp). Pads not shown: presses whose pad never showed a visible pressed look within 30 frames.`,
+    `Scripted players, not people. Real time through CDP touch events, headless Edge${o.browser ? ` ${o.browser}` : ''} on a shared desktop (other agents load the same CPU and GPU), viewport ${o.vp.width}x${o.vp.height} @${o.dpr}x, seed ${o.seed}${o.lesson ? '' : ', lesson already done'}. careful and beginner read the warning from game state (privileged timing). Latency: pointerdown to the first animation frame whose pad shows its pressed look, measured in the page (rAF callback time minus event timeStamp). Pads not shown: presses whose pad never showed a visible pressed look within 30 frames.`,
     '',
     '| Profile | Matches | Wins | Losses | Ties | Timeouts | KOs | Median KO (s) | Nerve at the end (Mango-Cash) | Touches | Latency p50 / p95 ms (n) | Pads not shown |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|',
@@ -475,6 +475,7 @@ async function main() {
     return
   }
   const browser = await launchBrowser(CONFIG)
+  o.browser = browser.version()
   const results = []
   try {
     for (const n of names) {

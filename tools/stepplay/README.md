@@ -133,9 +133,13 @@ no rules beyond what the game itself shows (the lesson teaches the two pads). As
 and why it pressed, so a reviewer can check its reading against `match.mp4` afterwards. One agent per stepper
 process and port; each session needs its own `--out` folder.
 
-On the build this was made on, a pad sometimes vanishes from the picture after a press in a rematch fight while
-its button still takes touches (see the bots' "pads not shown"). A person would tap where it was; `/press` still
-finds the button's box, and its answer says what the finger landed on.
+On the build this was made on (headless Edge 159), a pad sometimes vanishes from the picture after a press in a
+rematch fight while its button still takes touches (see the bots' "pads not shown"). It happens without this
+harness too (plain real-time Playwright, no init scripts, no fake clock): the pad body's computed `visibility`
+reads `hidden` under a visible button, and writing any inline style on the body brings it back at once, so the
+engine is holding a stale style; a bare page with the same CSS and animations did not reproduce it. A person
+would tap where the pad was; `/press` still finds the button's box, and its answer says what the finger landed on.
+`session.json` records the browser version.
 
 ## Real-time scripted players (bots)
 
