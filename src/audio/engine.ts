@@ -140,6 +140,8 @@ interface Voice {
   readonly held: boolean
   readonly maxHoldEnd: number
   stopped: boolean
+  /** A voice the jaw follows on sim time (CueDef.relock): its play, so `relock` can replay the rest from where the jaw is. */
+  readonly call: { readonly atSim: number; readonly params: Readonly<Record<string, unknown>> } | null
 }
 
 /** A contact's duck (cues.ts `ContactDuck`) in context seconds and linear gains. */
@@ -168,6 +170,12 @@ const dips = (d: DuckEvent, v: { readonly play: number; readonly cue: string }):
 /** Clock offset error that forces a re-snap. */
 const SNAP_S = 0.075
 
+/**
+ * A voice the jaw follows (CueDef.relock) is replayed from where the jaw is when the live clock comes back from
+ * standing still this far off its old offset (ms), with at least `leftS` of it still to sound.
+ */
+const RELOCK = { minMs: 15, maxMs: 5000, leftS: 0.2 } as const
+
 type WindowAudio = {
   AudioContext?: typeof AudioContext
   webkitAudioContext?: typeof AudioContext
@@ -187,6 +195,12 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   let offset = 0
   let synced = offline
   let lastSim = 0
+  /** The clock offset in force when the live context stopped running (a pause, an interruption), until it runs again. */
+  let held: number | null = null
+  /** A relock is starting a voice again (its own cooldown does not apply). */
+  let relocking = false
+  /** Handles of relocked voices: the voice that took over (its handle stops and asks the new one). */
+  const moved = new Map<number, number>()
   let nextId = 1
   let nextPlay = 1
   const voices: Voice[] = []
@@ -205,7 +219,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
   /** Sim ms → ctx s, anchoring the clock on first use. */
   function toCtx(simMs: number): number {
-    if (!synced && ctx) {
+    // (anchored on first use; while a stopped context is coming back the old offset stands until syncClock re-snaps)
+    if (!synced && ctx && held === null) {
       offset = ctx.currentTime - simMs / 1000
       synced = true
     }
@@ -282,6 +297,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   }
 
   function onState(): void {
+    if (synced && held === null) held = offset
     synced = false
     if (live?.state === 'running' && ambWanted && !amb) startAmb()
   }
@@ -323,6 +339,42 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       if (end >= d.end) continue
       d.end = end
       for (const o of voices) if (dips(d, o) && o.end > at && o.start < d.end + 1) applyDucks(o, Math.max(at, o.start))
+    }
+  }
+
+  /** The voice a handle's id names now (a relocked voice hands its handle on). */
+  function voiceOf(id: number): Voice | undefined {
+    let i = id
+    for (let k = 0; k < 16 && moved.has(i); k++) i = moved.get(i)!
+    return voices.find((x) => x.id === i)
+  }
+
+  /**
+   * The live context stood still while the sim ran on, or ran on after the sim stopped: a pause's suspend and its
+   * resume take effect some tens of ms after the sim stops and starts, so a voice the jaw follows on sim time
+   * (CueDef.relock: Cash's phrase) comes back `dMs` off its jaw (V2 review: about 40 ms behind it; headless Edge, a
+   * 500 ms pause: 57-76 ms behind in 5 runs). Replay the rest of its take from where the jaw is (`fromMs`; the old voice
+   * is stolen with the usual 15 ms fade), and hand its handle on so the director's stop still reaches it. A smaller
+   * error is left alone, and a muted engine starts nothing (as for any one-shot).
+   */
+  function relock(dMs: number, simNow: number): void {
+    if (!ctx || muted || Math.abs(dMs) < RELOCK.minMs || Math.abs(dMs) > RELOCK.maxMs) return
+    const t = ctx.currentTime
+    for (const v of voices.slice()) {
+      if (!v.call || v.stopped || v.start >= t || v.end - t < RELOCK.leftS) continue
+      const p = v.call.params
+      const fromMs = (typeof p.fromMs === 'number' ? p.fromMs : 0) + (simNow - v.call.atSim)
+      if (!(fromMs > 0)) continue
+      relocking = true
+      let nv: Voice | null = null
+      try {
+        nv = start(v.cue, simNow, { ...p, fromMs } as never, v.play)
+      } finally {
+        relocking = false
+      }
+      if (!nv) continue
+      moved.set(v.id, nv.id)
+      stopVoice(v, t, 0.015)
     }
   }
 
@@ -433,7 +485,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     if (!ready && !synthFallback) return skip(def.needs ?? 'bank', 'silent')
     const key = voiceKey(cue, def, params)
     const last = lastStart.get(key)
-    if (last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return skip('cooldown')
+    if (!relocking && last !== undefined && def.cooldownMs > 0 && Math.abs(when - last) < def.cooldownMs / 1000) return skip('cooldown')
     const overlapping = voices.filter((v) => v.key === key && !v.stopped && v.start <= when + 1e-4 && v.end > when)
     if (overlapping.length >= def.maxVoices) {
       const oldest = overlapping.reduce((a, b) => (a.start <= b.start ? a : b))
@@ -483,6 +535,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       held: def.held,
       maxHoldEnd: def.held && def.maxHoldMs ? when + def.maxHoldMs / 1000 : Infinity,
       stopped: false,
+      call: def.relock ? { atSim: atSimMs, params: { ...(params as Record<string, unknown> | undefined) } } : null,
     }
     if (dbg) {
       const rec = notes.filter((n) => n.take !== undefined)
@@ -621,14 +674,18 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       lastSim = simNowMs
       if (!live || offline) return
       if (live.state !== 'running') {
+        if (synced && held === null) held = offset
         synced = false
         return
       }
       const t = live.currentTime
       const target = t - simNowMs / 1000
       if (!synced || Math.abs(target - offset) > SNAP_S) {
+        const was = synced ? null : held
         offset = target
         synced = true
+        held = null
+        if (was !== null) relock((target - was) * 1000, simNowMs)
       } else offset += (target - offset) * 0.1
       sweep(t)
       amb?.res.tick?.(t + 3)
@@ -666,7 +723,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
     stop(handle, atSimMs) {
       if (!handle || !ctx) return
-      const v = voices.find((x) => x.id === handle.id)
+      const v = voiceOf(handle.id)
       if (!v) return
       const t = ctx.currentTime
       stopVoice(v, atSimMs === undefined ? t : Math.max(t, toCtx(atSimMs)))
@@ -727,7 +784,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
     isPlaying(handle) {
       if (!handle) return false
-      const v = voices.find((x) => x.id === handle.id)
+      const v = voiceOf(handle.id)
       return !!v && !v.stopped && v.end > now()
     },
 

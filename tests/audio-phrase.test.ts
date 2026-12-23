@@ -2,7 +2,7 @@
 // The tell stays silence, one phrase per breath, no overlap with Mango's grumble, deterministic per seed; every
 // take is annotated at 10 ms with peaks inside the voiced part and a closure at its end; the phrase synth plays a
 // take at native speed with no smack, and the chew is silent (never synthesized) without the recordings.
-import { afterEach, describe, test } from 'node:test'
+import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PHRASE_LENGTHS, PHRASE_QUEUE, PhraseQueue, jawTrack, type PhrasePort } from '../src/audio/chew.ts'
 import { CUES } from '../src/audio/cues.ts'
@@ -429,5 +429,125 @@ describe('PhraseQueue: a phrase owed a voice is joined where its take has got to
     } finally {
       setPhraseBankForTest(null)
     }
+  })
+})
+
+describe('a pause under a phrase: the live clock comes back off the jaw, and the rest of the take is replayed from where the jaw is', () => {
+  /** A fake live context (no startRendering): its clock, state, suspend and resume are the test's to move. */
+  function fakeLive(): { ctx: BaseAudioContext; starts: ReturnType<typeof fakeCtx>['starts']; set(s: string): void; at(sec: number): void } {
+    const f = fakeCtx()
+    const c = f.ctx as unknown as Record<string, unknown>
+    delete c.startRendering
+    c.state = 'running'
+    c.onstatechange = null
+    c.baseLatency = 0
+    c.resume = () => Promise.resolve()
+    c.suspend = () => Promise.resolve()
+    return {
+      ctx: f.ctx,
+      starts: f.starts,
+      set(s) {
+        c.state = s
+        ;(c.onstatechange as (() => void) | null)?.()
+      },
+      at(sec) {
+        c.currentTime = sec
+      },
+    }
+  }
+
+  const g = globalThis as unknown as { AudioContext?: unknown; fetch?: unknown }
+  let saved: { AudioContext?: unknown; fetch?: unknown } = {}
+  beforeEach(() => {
+    saved = { AudioContext: g.AudioContext, fetch: g.fetch }
+  })
+  afterEach(() => {
+    g.AudioContext = saved.AudioContext
+    g.fetch = saved.fetch
+    setPhraseBankForTest(null)
+  })
+
+  /** An engine unlocked on a fake live context, take 5 sounding from sim 1000 ms (ctx 1 s), frames to sim 1500. */
+  function playing() {
+    const buffer = { duration: PHRASES.seconds, sampleRate: 44100, length: Math.round(PHRASES.seconds * 44100), numberOfChannels: 1, getChannelData: () => new Float32Array(1) } as unknown as AudioBuffer
+    setPhraseBankForTest({ buffer, delay: 0 })
+    const L = fakeLive()
+    g.AudioContext = function () {
+      return L.ctx
+    }
+    g.fetch = undefined // the voice bank stays unloaded: no network in a unit test
+    const e = createAudio({ storageKey: null })
+    e.unlock()
+    const sources = () => L.starts.filter((s) => s.offset !== undefined)
+    const frame = (ms: number, ctxS?: number): void => {
+      if (ctxS !== undefined) L.at(ctxS)
+      e.syncClock(ms)
+    }
+    frame(0, 0)
+    frame(1000, 1)
+    const take = PHRASES.takes[5]!
+    const h = e.play('cashPhrase', 1000, { take: 5, durMs: Math.round(take.dur * 1000), fadeMs: 0 })
+    assert.ok(h, 'take 5 sounds')
+    for (let t = 1020; t <= 1500; t += 20) frame(t, t / 1000)
+    return { e, L, h, sources, frame, take }
+  }
+
+  test('suspended 20 ms after the sim stops, running 60 ms after it starts again: 40 ms behind, so replayed from the jaw', () => {
+    const { e, L, h, sources, frame, take } = playing()
+    assert.equal(sources().length, 1)
+    // the pause at sim 1500: the context runs on 20 ms before its suspend takes effect
+    e.suspend()
+    L.at(1.52)
+    L.set('suspended')
+    // the resume: the sim runs on at once, the context only 60 ms later
+    e.unlock()
+    frame(1520)
+    frame(1540)
+    L.set('running')
+    frame(1560)
+    const s = sources()
+    assert.equal(s.length, 2, 'the rest of the take, started again')
+    assert.ok(Math.abs(s[1]!.when - 1.52) < 1e-9, 'at once')
+    const from = s[1]!.offset! - take.start
+    assert.ok(Math.abs(from - 0.56) < 1e-6, `from where the jaw is (560 ms in; the old voice was at 520): ${from}`)
+    assert.ok(Math.abs(s[1]!.duration! - (take.dur - 0.56)) < 1e-3, 'to the end of the take')
+    assert.equal(e.isPlaying(h), true, "the director's handle reaches the new voice")
+    e.stop(h, 1700)
+    assert.equal(e.isPlaying(h), false, 'and stops it')
+  })
+
+  test('a smaller error, a sim jump while the context runs (the instant replay) or a phrase nearly over starts nothing again', () => {
+    const a = playing()
+    a.e.suspend()
+    a.L.at(1.51)
+    a.L.set('suspended')
+    a.e.unlock()
+    a.frame(1520)
+    a.L.set('running')
+    a.frame(1520) // 10 ms behind
+    assert.equal(a.sources().length, 1, '10 ms: left alone')
+    a.frame(1540, 1.53)
+    a.frame(5000, 1.55) // the replay's jump back or forward while the context runs: a re-snap, not a relock
+    assert.equal(a.sources().length, 1)
+    const b = playing()
+    for (let t = 1520; t <= 2600; t += 20) b.frame(t, t / 1000) // take 5 ends at sim 2737
+    b.e.suspend()
+    b.L.at(2.62)
+    b.L.set('suspended')
+    b.e.unlock()
+    b.frame(2620)
+    b.L.set('running')
+    b.frame(2660) // 40 ms behind, but under 200 ms of the take left
+    assert.equal(b.sources().length, 1, 'too little left to replay')
+    const c = playing()
+    c.e.setMuted(true)
+    c.e.suspend()
+    c.L.at(1.52)
+    c.L.set('suspended')
+    c.e.unlock()
+    c.frame(1520)
+    c.L.set('running')
+    c.frame(1560)
+    assert.equal(c.sources().length, 1, 'muted: no one-shot starts')
   })
 })

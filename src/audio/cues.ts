@@ -103,6 +103,11 @@ export interface CueDef<P> {
    * player's growl: the growl is input feedback and wins.
    */
   readonly yieldsTo?: readonly string[]
+  /**
+   * The jaw follows this voice's take on sim time (Cash's phrase): when the live clock comes back from standing still
+   * under it (a pause, an interruption) off by 15 ms or more, the engine replays the rest of it from where the jaw is.
+   */
+  readonly relock?: boolean
 }
 
 /**
@@ -245,7 +250,7 @@ export const CUES: Registry = {
   guardUp: { synth: duckSwish, bus: 'sfx', gainDb: -6, cooldownMs: 200, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 220 },
   // V2. Cash's chew: one whole recorded yowl per breath at its native speed and pitch (synth/phrase.ts), planned by
   // pattern.ts phrasePlan to end before the tell. Its level sits where the V1 chew's did (docs/CUES.md).
-  cashPhrase: { synth: cashPhrase, bus: 'voice', gainDb: PHRASE_GAIN_DB, cooldownMs: 120, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 1800, needs: 'phrases', duck: VOICE_DUCK, mouth: CASH_MOUTH },
+  cashPhrase: { synth: cashPhrase, bus: 'voice', gainDb: PHRASE_GAIN_DB, cooldownMs: 120, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 1800, needs: 'phrases', duck: VOICE_DUCK, mouth: CASH_MOUTH, relock: true },
   // Mango's taunt: a short low grumble that leaves Cash room (no meow la-wu any more)
   // +10 dB: the grumble takes are levelled for the layers (+4 / +6 there); at 0 the taunt was -34.3 dB phone alone,
   // under the street. In the loss round (seed 7) its loudest 300 ms is -21.5 / -20.6 dB phone, 3 dB under Cash's
