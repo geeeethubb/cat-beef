@@ -2,7 +2,10 @@
 // update() runs every frame and only writes to the DOM when a value changes. Animation is transform/opacity
 // only (CSS transitions, CSS keyframes and the Web Animations API); nothing here reads layout.
 import './hud.css'
-import type { FlashKind, FlashOpts, Hud, HudBap, HudHandlers, HudOptions, HudPrompt, HudScreen, HudView } from './types.ts'
+import type { FlashKind, FlashOpts, Hud, HudBap, HudHandlers, HudOptions, HudPad, HudPrompt, HudScreen, HudView } from './types.ts'
+import type { GameEvent } from '../sim/types.ts'
+import { createV2 } from './v2.ts'
+import { V2_ICONS } from './v2art.ts'
 import { CX, arc, arcPath, button, clamp01, div, place, svg, textB, textT, txt, u } from './dom.ts'
 import type { Arc } from './dom.ts'
 import { ICONS, SPARKLE_SVG, WAVE, WAVE_BADGE, arrowSvg, pawSvg } from './art.ts'
@@ -55,10 +58,12 @@ export type {
   HudHandlers,
   HudOptions,
   HudOutcome,
+  HudPad,
   HudPrompt,
   HudResult,
   HudScreen,
   HudSettings,
+  HudV2,
   HudView,
 } from './types.ts'
 
@@ -220,12 +225,19 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     const ghost = div('cbh-track__ghost')
     const fill = div('cbh-track__fill')
     const flashEl = div('cbh-track__flash')
+    // the beginner duel's six pips: five wider gaps (hud.css shows them instead of the classic quarters)
+    const pips = [1, 2, 3, 4, 5].map((k) => {
+      const p = div('cbh-track__pip')
+      p.style.left = `${((k * 100) / 6).toFixed(3)}%`
+      return p
+    })
     track.append(
       ghost,
       fill,
       div('cbh-track__div cbh-track__div--1'),
       div('cbh-track__div cbh-track__div--2'),
       div('cbh-track__div cbh-track__div--3'),
+      ...pips,
       div('cbh-track__shine'),
       flashEl,
     )
@@ -668,6 +680,11 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
   const tgMute = toggle('cbh-toggle--sound', 'Mute', () => handlers.onToggleMute())
   const tgMotion = toggle('cbh-toggle--motion', 'Reduce motion', () => handlers.onToggleReducedMotion())
   const tgHand = toggle('cbh-toggle--hand', 'Left-handed', () => handlers.onToggleLeftHanded())
+  const tgClassic = toggle('cbh-toggle--classic', 'Classic controls', () => handlers.onToggleClassic?.())
+  const tgHelp = toggle('cbh-toggle--help', 'Help', () => handlers.onHelp?.(true))
+  tgHelp.el.removeAttribute('aria-pressed')
+  tgHelp.icon.innerHTML = V2_ICONS.help
+  tgHelp.cap.textContent = 'Help'
 
   function setToggle(t: Toggle, on: boolean, icon: string, cap: string): void {
     if (t.on === on) return
@@ -688,7 +705,21 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     sr.textContent = next
   }
 
-  hud.append(scrim, vignette, top, bot, res, title, pause, toggles, busyRing, sr)
+  // ---------------------------------------------------------------- V2 (beginner) layer (src/hud/v2.ts)
+  const v2 = createV2({
+    id,
+    handlers,
+    play: (el, frames, timing) => play(el, frames, timing),
+    stop: (el) => stop(el),
+    announce: (msg) => announce(msg),
+    now: () => nf(now()),
+    rm: () => rm,
+  })
+  bars.mango.group.append(v2.crown)
+  const [v2Layer, v2Help] = v2.layers as [HTMLElement, HTMLElement]
+  ds.controls = 'classic'
+
+  hud.append(scrim, vignette, top, bot, res, title, pause, v2Layer, toggles, v2Help, busyRing, sr)
   root.append(hud)
 
   // ---------------------------------------------------------------- animation helpers
@@ -1084,6 +1115,10 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     setToggle(tgMute, v.settings.muted, v.settings.muted ? ICONS.muted : ICONS.sound, v.settings.muted ? 'Muted' : 'Sound')
     setToggle(tgMotion, v.settings.reducedMotion, v.settings.reducedMotion ? ICONS.calm : ICONS.motion, v.settings.reducedMotion ? 'Reduced' : 'Motion')
     setToggle(tgHand, v.settings.leftHanded, ICONS.swipe, v.settings.leftHanded ? 'Lefty' : 'Righty')
+    setToggle(tgClassic, !!v.settings.classic, V2_ICONS.classic, 'Classic')
+    const ctl = v.controls === 'beginner' ? 'beginner' : 'classic'
+    if (ds.controls !== ctl) ds.controls = ctl
+    v2.crown.classList.toggle('is-on', ctl === 'beginner' && !!v.v2?.crown)
 
     if (v.screen !== screen) onScreen(v.screen)
     askReload(!!v.reload)
@@ -1162,11 +1197,18 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
       taps.forEach((tp, i) => tp.el.classList.toggle('is-lit', i < n))
     }
     if (pr === 'finisher') updateFinisher(v)
+    v2.update(v, t)
   }
 
+  /**
+   * The beginner duel takes its callouts from the round's events (event()); of the director's classic flashes only
+   * the nerve bars' hit flashes and TIME UP apply to it.
+   */
+  const V2_FLASHES: ReadonlySet<FlashKind> = new Set<FlashKind>(['mangoHit', 'cashHit', 'timeUp'])
   function flash(kind: FlashKind, opts: FlashOpts = {}): void {
     // The attract demo fights behind the title: its callouts would land on MANGO VS CASH.
     if (screen === 'title') return
+    if (ds.controls === 'beginner' && !V2_FLASHES.has(kind)) return
     const t = nf(now())
     switch (kind) {
       case 'charged':
@@ -1297,5 +1339,19 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
     root.classList.remove('cbh-host')
   }
 
-  return { update, flash, warm, busy, destroy }
+  /** V2 round events (classic events pass through untouched). */
+  function event(e: GameEvent): void {
+    if (ds.controls === 'beginner') v2.event(e)
+  }
+
+  return {
+    update,
+    flash,
+    warm,
+    busy,
+    event,
+    pad: (kind: HudPad) => v2.pad(kind),
+    portrait: (who) => v2.portrait(who),
+    destroy,
+  }
 }

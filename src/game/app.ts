@@ -16,7 +16,8 @@ import { GestureRecognizer } from '../sim/gestures.ts'
 import { Bot, ATTRACT, BAP_KO, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, WHIFF, type Plan } from '../sim/bot.ts'
 import { attractOver, demoStartMs, rematchOpen as rematchGate, reelDemo, type Demo, type FlowView } from '../sim/flow.ts'
 import type { AnyInput, BeginnerAttack, Controls, GameEvent, Outcome } from '../sim/types.ts'
-import { createHud, defaultHudView, type HudPrompt, type HudView } from '../hud/hud.ts'
+import { createHud, defaultHudView, type HudPad, type HudPrompt, type HudV2, type HudView } from '../hud/hud.ts'
+import { KeyTracker, PadTracker, keyVerb } from '../sim/pads.ts'
 import { BapShown, GrowlShown } from '../hud/growl.ts'
 import { createAudio, type AudioEngine } from '../audio/index.ts'
 import { recordingPort, replayCalls, type AudioCall } from '../audio/record.ts'
@@ -41,6 +42,8 @@ const LS = {
   controls: 'catbeef.controls',
   /** '1' once the first-minute lesson has run on this device: later fresh visits start with the real round. */
   lessonDone: 'catbeef.lessonDone',
+  /** '1' once the dodge-twice challenge is won: the small crown on Mango's plate. */
+  crown: 'catbeef.crown',
 }
 /** The V2 title reel (src/sim/bot-v2.ts plans), in order, then round again. */
 const V2_REEL = ['v2win', 'v2double', 'v2loss', 'v2big'] as const
@@ -145,6 +148,17 @@ export async function startApp(): Promise<void> {
         localStorage.setItem(LS.hand, settings.leftHanded ? '1' : '0')
         gestures.setMirror(settings.leftHanded)
       },
+      onPad: (kind, e) => padDown(kind, e),
+      onPause: () => pause(),
+      onHelp: (open) => setHelp(open),
+      onPractice: () => practiceNow(),
+      onToggleClassic: () => {
+        // the rules are picked once per load (pickControls): store the other set and reload into it
+        localStorage.setItem(LS.controls, v2 ? 'classic' : 'beginner')
+        location.reload()
+      },
+      onExit: () => exitToTitle(),
+      onChallenge: () => undefined,
     },
     { sleeperDelayMs: SHOW.sleeperDelayMs, now: () => showNow, barNow: () => simShown },
   )
@@ -569,6 +583,9 @@ export async function startApp(): Promise<void> {
       if (v2) {
         syncNerve(e)
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
+        if (e.type === 'lessonStep') lessonWaitFrom = e.t
+        if (mode !== 'replay') hud.event(e)
+        if (mode === 'fight') planGrab(e)
       }
       if (e.type === 'roundEnd') {
         endT = e.t
@@ -654,15 +671,59 @@ export async function startApp(): Promise<void> {
   /** V2 presses: each pointerdown or fresh keydown is its own press (the round ignores a repeated g). */
   let v2G = 0
   /**
-   * V2 touch until the HUD's pads land: a press anywhere is BAP, except the bottom-left corner (where PLAY.md puts the
-   * DUCK pad: 40% of the width, the bottom 30% of the frame; bottom right when left-handed), which is DUCK.
+   * V2 press rules (src/sim/pads.ts): a press fires on pointerdown on the DUCK pad, the BAP pad or the arena (any
+   * spot outside the HUD's controls: BAP), one pointer per zone, a second finger on another zone a press of its own;
+   * releases, cancels, blur and pause free the zones without a press. Keys: a held key is one press.
    */
-  function v2PointerKind(e: PointerEvent): 'bap' | 'duck' {
-    const r = frameEl.getBoundingClientRect()
-    const x = (e.clientX - r.left) / Math.max(1, r.width)
-    const y = (e.clientY - r.top) / Math.max(1, r.height)
-    const side = settings.leftHanded ? x > 0.6 : x < 0.4
-    return side && y > 0.7 ? 'duck' : 'bap'
+  const padTracker = new PadTracker()
+  const keyTracker = new KeyTracker()
+  /** Sim time the lesson's waiting step began, or its last press (the ghost thumb shows after ~4 s of nothing). */
+  let lessonWaitFrom = 0
+  /**
+   * A V2 press of `kind` at sim time t: into the round when a fight is live (its pad squashes on this frame), else
+   * nothing. True when the round took it.
+   */
+  function v2Press(kind: HudPad, t: number): boolean {
+    if (!(round instanceof BeginnerRound) || mode !== 'fight' || paused() || helpOpen) return false
+    const ph = round.state.phase
+    if (ph === 'over' || ph === 'idle') return false
+    feed([{ kind, t, g: ++v2G }])
+    hud.pad(kind)
+    lessonWaitFrom = t
+    return true
+  }
+  /** A pointer went down on a pad (the HUD captured it there). */
+  function padDown(kind: HudPad, e: PointerEvent): void {
+    audio.unlock()
+    if (paused() || !padTracker.down(kind, e.pointerId, e.button)) return
+    v2Press(kind, tOf(e))
+  }
+  // Every release frees its zone, wherever it lands (a HUD button may stop its bubbling).
+  for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, (e) => padTracker.end(e.pointerId), { capture: true, passive: true })
+  /** Help card (V2): open over the title, the pause screen or a fight (which it pauses). */
+  let helpOpen = false
+  function setHelp(open: boolean): void {
+    if (!v2) return
+    if (open && mode === 'fight' && !paused()) pause()
+    helpOpen = open
+    wake()
+  }
+  /** Help > Practice: the lesson again, from wherever the card was opened (the lesson flag is cleared first). */
+  function practiceNow(): void {
+    if (!v2) return
+    helpOpen = false
+    localStorage.removeItem(LS.lessonDone)
+    if (paused()) resume()
+    if (paused()) return // a lost context: the pause screen stays
+    if (mode === 'replay') endReplay()
+    startFight(clock(), { practice: true })
+  }
+  /** Result card > Exit: back to the title and its reel. */
+  function exitToTitle(): void {
+    if (mode === 'replay') return
+    helpOpen = false
+    padTracker.releaseAll()
+    startAttract(clock())
   }
   frameEl.addEventListener('pointerdown', (e) => {
     noteDelivery(e)
@@ -672,11 +733,22 @@ export async function startApp(): Promise<void> {
     if (paused()) return
     if (mode === 'title') {
       startFight(tOf(e))
+      // a fresh visit's first tap is the lesson's free playful bap too (PLAY.md: the first tap answers)
+      if (round instanceof BeginnerRound && round.lesson && padTracker.down('arena', e.pointerId, e.button)) {
+        frameEl.setPointerCapture(e.pointerId)
+        v2Press('bap', tOf(e))
+      }
       return
     }
     if (mode === 'replay') return skipReplay()
     if (round.state.phase === 'over') return tapAfterRound(tOf(e))
-    if (round instanceof BeginnerRound) return feed([{ kind: v2PointerKind(e), t: tOf(e), g: ++v2G }])
+    if (round instanceof BeginnerRound) {
+      // the arena: a tap outside the HUD's controls is BAP
+      if (!padTracker.down('arena', e.pointerId, e.button)) return
+      frameEl.setPointerCapture(e.pointerId)
+      v2Press('bap', tOf(e))
+      return
+    }
     if (!e.isPrimary && gestures.activeGesture !== null) return
     frameEl.setPointerCapture(e.pointerId)
     feed(gestures.pointerDown(e.pointerId, tOf(e), e.clientX, e.clientY))
@@ -692,32 +764,45 @@ export async function startApp(): Promise<void> {
     feed(gestures.pointerUp(e.pointerId, tOf(e), e.clientX, e.clientY))
   })
   frameEl.addEventListener('pointercancel', (e) => feed(gestures.pointerCancel(e.pointerId, tOf(e))))
-  frameEl.addEventListener('lostpointercapture', (e) => feed(gestures.pointerCancel(e.pointerId, tOf(e))))
+  frameEl.addEventListener('lostpointercapture', (e) => {
+    padTracker.end(e.pointerId)
+    feed(gestures.pointerCancel(e.pointerId, tOf(e)))
+  })
   window.addEventListener('keydown', (e) => {
     noteDelivery(e)
     noteTap()
     if (e.code === 'KeyM') return audio.setMuted(!audio.muted)
+    if (v2 && helpOpen && (e.code === 'Escape' || e.code === 'KeyH')) return setHelp(false)
     if (e.code === 'KeyP' || e.code === 'Escape') return paused() ? resume() : pause()
+    if (v2 && e.code === 'KeyH' && !e.repeat) return setHelp(true)
     if (e.code === 'Space' || e.code === 'Enter' || e.code.startsWith('Arrow')) e.preventDefault()
     audio.unlock()
-    if (paused()) return
+    // V2: a held key is one press, wherever it went (src/sim/pads.ts)
+    const verb = v2 ? keyVerb(e.code, settings.leftHanded) : null
+    const freshKey = verb ? keyTracker.press(e.code, e.repeat) : true
+    if (paused() || helpOpen) return
     const pressKey = e.code === 'Space' || e.code === 'Enter'
-    if (mode === 'title' && pressKey) return startFight(tOf(e))
+    if (mode === 'title' && pressKey) {
+      if (!freshKey) return
+      startFight(tOf(e))
+      if (round instanceof BeginnerRound && round.lesson) v2Press('bap', tOf(e))
+      return
+    }
     if (mode === 'replay' && pressKey && !e.repeat) return skipReplay()
     if (mode === 'fight' && round.state.phase === 'over' && pressKey && gestures.activeGesture === null) {
       if (!e.repeat) tapAfterRound(tOf(e))
       return
     }
     if (round instanceof BeginnerRound) {
-      // V2 keys: Space/Enter BAP, A/ArrowLeft DUCK, each on its press; held keys' repeats are not presses
-      const kind = pressKey ? 'bap' : e.code === 'KeyA' || e.code === 'ArrowLeft' ? 'duck' : null
-      if (kind && !e.repeat) feed([{ kind, t: tOf(e), g: ++v2G }])
+      // V2 keys: Space/Enter BAP, A/ArrowLeft DUCK (D/ArrowRight too when mirrored), each on its press
+      if (verb && freshKey) v2Press(verb, tOf(e))
       return
     }
     feed(gestures.keyDown(e.code, tOf(e), e.repeat))
   })
   window.addEventListener('keyup', (e) => {
     noteDelivery(e)
+    keyTracker.release(e.code)
     feed(gestures.keyUp(e.code, tOf(e)))
   })
   // The loop stops while paused: whatever a player does on the pause screen (its toggles stop their clicks from
@@ -730,6 +815,9 @@ export async function startApp(): Promise<void> {
 
   // ── pause on visibility loss / blur / a lost WebGL context ───────────────
   function pause(): void {
+    // V2: every pad and key lets go without a press (their releases may never arrive)
+    padTracker.releaseAll()
+    keyTracker.releaseAll()
     if (paused() || manual) return
     const t = clock()
     feed(gestures.cancelAll(t))
@@ -884,6 +972,9 @@ export async function startApp(): Promise<void> {
     if (view.screen !== 'result') view.result = null
     if (mode === 'title') view.prompt = 'none'
     view.replay = mode === 'replay'
+    view.controls = 'classic'
+    view.v2 = null
+    view.settings.classic = true
     return view
   }
 
@@ -923,8 +1014,99 @@ export async function startApp(): Promise<void> {
     } else view.screen = 'fight'
     if (view.screen !== 'result') view.result = null
     view.replay = mode === 'replay'
+    view.controls = 'beginner'
+    const ph = s.phase
+    const live = mode === 'fight' && view.screen === 'fight' && ph !== 'over' && ph !== 'idle'
+    const waiting = live && (s.lesson === 'bap' || s.lesson === 'duck' || s.lesson === 'reply')
+    const x: HudV2 = (view.v2 ??= {
+      pads: false,
+      lit: null,
+      lesson: null,
+      waitMs: 0,
+      reply: false,
+      clockOut: false,
+      help: false,
+      keys: false,
+      crown: false,
+      challenge: null,
+      portrait: false,
+      warnPose: false,
+    })
+    x.pads = live && !helpOpen
+    x.lesson = s.lesson
+    x.lit = waiting ? (s.lesson === 'duck' ? 'duck' : 'bap') : null
+    x.waitMs = waiting ? Math.max(0, now - lessonWaitFrom) : 0
+    x.reply = live && ph === 'reply'
+    x.clockOut = !(s.timeLeftMs > 0)
+    x.help = helpOpen
+    x.keys = hoverPointer
+    x.crown = localStorage.getItem(LS.crown) === '1'
+    x.challenge = null
+    x.portrait = grabbed.mango
+    x.warnPose = grabbed.cash
+    view.settings.classic = false
     return view
   }
+  /** A pointer that hovers (desktop): the pads show their keys and the Help card the keyboard map. */
+  const hoverPointer = matchMedia('(hover: hover) and (pointer: fine)').matches
+
+  // ── result portraits (V2): live crops of the game frame ─────────────────
+  /**
+   * Mango's face for the result card (grabbed just after the round ends, and again on the victory pose) and Cash's
+   * warning pose for the loss card (grabbed in each warning, the last one kept). A grab copies a square around the
+   * head out of the frame just drawn (the drawing buffer is only valid in the task that drew it).
+   */
+  const grabbed = { mango: false, cash: false }
+  const grabPlan = { mango: Number.NaN, cash: Number.NaN, mangoWin: false }
+  function planGrab(e: GameEvent): void {
+    if (e.type === 'roundStart') {
+      grabbed.mango = false
+      grabbed.cash = false
+      grabPlan.mango = Number.NaN
+      grabPlan.cash = Number.NaN
+      grabPlan.mangoWin = false
+    } else if (e.type === 'tellStart') grabPlan.cash = e.t + 380
+    else if (e.type === 'roundEnd') {
+      grabPlan.mango = e.t + 40
+      grabPlan.mangoWin = e.outcome === 'win'
+    }
+  }
+  function grabNow(now: number): void {
+    if (!v2 || mode !== 'fight') return
+    if (Number.isFinite(grabPlan.cash) && now >= grabPlan.cash) {
+      grabPlan.cash = Number.NaN
+      if (grabHead('cash', 0.46, 0.1, -0.04)) grabbed.cash = true
+    }
+    if (Number.isFinite(grabPlan.mango) && now >= grabPlan.mango) {
+      grabPlan.mango = Number.NaN
+      if (grabHead('mango', 0.34, 0, 0.02)) grabbed.mango = true
+    }
+    if (grabPlan.mangoWin && director.resultShown) {
+      // the victory pose looks down the lens (art 08): the better face for a win
+      grabPlan.mangoWin = false
+      if (grabHead('mango', 0.36, 0, 0.04)) grabbed.mango = true
+    }
+  }
+  /** Copy a square `size` (share of the frame width) around a cat's head, offset by shares of the square. */
+  function grabHead(who: 'mango' | 'cash', size: number, dx: number, dy: number): boolean {
+    const p = cast[who].rig.worldPos('head').project(stage.camera)
+    if (!(p.z < 1) || Math.abs(p.x) > 0.92 || Math.abs(p.y) > 0.92) return false
+    const cw = canvas.width
+    const ch = canvas.height
+    const side = Math.min(cw, ch, Math.round(size * cw))
+    if (side < 8) return false
+    const sx = Math.max(0, Math.min(cw - side, ((p.x + 1) / 2) * cw - side / 2 + dx * side))
+    const sy = Math.max(0, Math.min(ch - side, ((1 - p.y) / 2) * ch - side / 2 + dy * side))
+    const out = hud.portrait(who)
+    const g = out.getContext('2d')
+    if (!g) return false
+    const t0 = performance.now()
+    g.drawImage(canvas, sx, sy, side, side, 0, 0, out.width, out.height)
+    grabMs.push(Math.round((performance.now() - t0) * 100) / 100)
+    if (grabMs.length > 20) grabMs.shift()
+    return true
+  }
+  const grabMs: number[] = []
 
   // ── frame loop ──────────────────────────────────────────────────────────
   function step(now: number): void {
@@ -1007,6 +1189,7 @@ export async function startApp(): Promise<void> {
       hud.update(buildView(manualNow))
       applySize()
       draw()
+      grabNow(manualNow)
       return next()
     }
     if (paused()) {
@@ -1037,6 +1220,7 @@ export async function startApp(): Promise<void> {
     hud.update(buildView(now))
     applySize()
     draw()
+    grabNow(now)
     const interval = realNow - lastDrawn
     lastDrawn = realNow
     if (Number.isNaN(firstDrawn)) {
@@ -1135,6 +1319,7 @@ export async function startApp(): Promise<void> {
         }
         hud.update(buildView(manualNow))
         stage.render()
+        grabNow(manualNow)
       },
       /**
        * Capture mode: render the logged audio of sim [fromMs, toMs) offline through the real engine and
@@ -1173,6 +1358,10 @@ export async function startApp(): Promise<void> {
       },
       /** V2: forget the finished lesson, so the next fresh fight runs it again. */
       lessonReset: (): void => localStorage.removeItem(LS.lessonDone),
+      /** The HUD view of the last frame (tests): screen, pads, lesson cues, result. */
+      hudView: () => JSON.parse(JSON.stringify(view)) as unknown,
+      /** V2 portrait grabs (probes): what was grabbed this round and the last grabs' main-thread ms. */
+      grabs: () => ({ ...grabbed, ms: grabMs.slice() }),
       /** Capture mode: the director's audio calls so far (sim ms), as renderAudio replays them. */
       audioCalls: (): AudioCall[] => (capture ? audioLog.map((c) => ({ ...c })) : []),
       /** Impact effects (probes): live counts, draws, program count, stars' screen discs and both cats' eyes. */

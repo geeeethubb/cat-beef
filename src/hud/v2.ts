@@ -1,0 +1,489 @@
+// V2 (beginner) HUD layer: the DUCK and BAP pads, the hint line, the callouts the V2 events earn, the lesson's cues,
+// the in-fight pause button, the Help card and the result card (Mango's portrait with WIN / LOSS / DRAW, Cash's
+// warning pose after a loss, Exit and the dodge-twice offer). createHud (src/hud/hud.ts) builds it once; it shows only
+// while the view says controls 'beginner' (.cbh[data-controls='beginner'], src/hud/v2.css), so the classic HUD is
+// untouched. Like the rest of the HUD it writes to the DOM only when a value changes and animates only transform and
+// opacity.
+//
+// Layout (art units, 1u = width / 941; B = above the bottom safe inset): the pads stand B 26 up, 40 % of the width
+// each and at least 76 CSS px tall; the hint line sits on top of them; the callout lane over that, still well under
+// both faces (the heads sit above B 900 at 360 x 800, 390 x 844 and 430 x 932). Nothing sits over the cats' heads.
+import './v2.css'
+import type { GameEvent, HintId, LessonStep } from '../sim/types.ts'
+import type { HudHandlers, HudPad, HudView } from './types.ts'
+import { button, div, svg, txt } from './dom.ts'
+import { pawSvg } from './art.ts'
+import { CROWN_SVG, THUMB_SVG, V2_ICONS, cashStuckSvg, cashWarnSvg, duckSvg } from './v2art.ts'
+
+/** What the HUD needs from createHud. */
+export interface V2Ctx {
+  id: string
+  handlers: HudHandlers
+  play(el: Element, frames: Keyframe[], timing: KeyframeAnimationOptions): void
+  stop(el: Element): void
+  announce(msg: string): void
+  /** HUD clock (ms). */
+  now(): number
+  /** Reduced motion is on. */
+  rm(): boolean
+}
+
+export interface V2Part {
+  /** Elements to append to the HUD root, in paint order. */
+  readonly layers: HTMLElement[]
+  /** The crown on Mango's nerve plate (createHud places it in the top bar). */
+  readonly crown: HTMLElement
+  update(v: HudView, t: number): void
+  event(e: GameEvent): void
+  pad(kind: HudPad): void
+  portrait(who: 'mango' | 'cash'): HTMLCanvasElement
+}
+
+/** The one short line for each lost point (and the first bounce off the shield). Shown above the pads. */
+export const HINT_TEXT: Readonly<Record<HintId, string>> = {
+  'duck-back': 'Duck when the paw pulls BACK',
+  twice: 'Two pulses: duck TWICE',
+  'too-early': 'Too early! Wait for the paw',
+  'not-now': 'Paw pulled back? DUCK, not bap',
+  shield: 'Paw up front: wait, then duck',
+}
+
+/** The lesson's line for each step (the lit pad says the rest). */
+export const LESSON_TEXT: Readonly<Record<LessonStep, string>> = {
+  bap: 'Bap him!',
+  duck: 'Paw pulled BACK? Duck!',
+  reply: "He's stuck! Bap!",
+  done: 'Now for real!',
+}
+
+type CallKind = 'gold' | 'big' | 'cyan' | 'steel' | 'red' | 'white'
+
+/** Callout text and look per event (null: no callout). */
+function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number } | null {
+  switch (e.type) {
+    case 'playBap':
+      return e.first ? { text: 'Bap!', kind: 'gold', ms: 700 } : null
+    case 'quickSlap':
+      return { text: 'Quick slap!', kind: 'gold', ms: 900 }
+    case 'clack':
+      return { text: 'Clack!', kind: 'steel', ms: 800 }
+    case 'whiff':
+      return { text: e.at === 'short' ? 'Wobbly!' : 'Whiff', kind: 'white', ms: 700 }
+    case 'earlyDuck':
+      return { text: 'Too early', kind: 'white', ms: 700 }
+    case 'wobble':
+      return { text: 'Wobbly!', kind: 'white', ms: 600 }
+    case 'dodge':
+      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700 } : { text: 'Perfect duck!', kind: 'cyan', ms: 800 }
+    case 'struck':
+      return { text: 'Ouch!', kind: 'red', ms: 800 }
+    case 'doubleSlap':
+      return { text: 'Double slap!', kind: 'big', ms: 1000 }
+    case 'bigSlap':
+      return { text: 'Big slap!', kind: 'big', ms: 1200 }
+    case 'replyMiss':
+      return { text: e.by === 'time' ? 'Too slow!' : 'Stay up!', kind: 'white', ms: 800 }
+    default:
+      return null
+  }
+}
+
+interface PadEls {
+  el: HTMLButtonElement
+  body: HTMLDivElement
+  face: HTMLDivElement
+  glow: HTMLDivElement
+}
+
+export function createV2(ctx: V2Ctx): V2Part {
+  const { id, handlers, play, announce } = ctx
+
+  // ------------------------------------------------------------------ bottom box: pads, hint line, callouts
+  const box = div('cbh-v2b')
+
+  function makePad(kind: HudPad, label: string, key: string): PadEls {
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.tabIndex = -1
+    el.className = `cbh-pad cbh-pad--${kind}`
+    el.dataset.hudUi = ''
+    el.setAttribute('aria-label', kind === 'duck' ? 'Duck (A key)' : 'Bap (Space)')
+    const body = div('cbh-pad__body')
+    const glow = div('cbh-pad__glow')
+    const edge = div('cbh-pad__edge')
+    const face = div('cbh-pad__face')
+    const icon = div('cbh-pad__icon')
+    icon.append(kind === 'duck' ? svg('0 0 140 100', 'cbh-pad__svg', duckSvg(`${id}dk`)) : svg('0 0 100 100', 'cbh-pad__svg', pawSvg(`${id}pb`)))
+    const t = txt('cbh-pad__t', label)
+    const k = div('cbh-pad__key', key)
+    body.append(glow, edge, face, icon, t, k)
+    el.append(body)
+    // A press is the pointerdown (the driver decides, src/sim/pads.ts). preventDefault keeps the compatibility mouse
+    // events (and the focus they would give the button) away; the click that follows a tap is never a press.
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      try {
+        el.setPointerCapture(e.pointerId)
+      } catch {
+        // a pointer that is already gone
+      }
+      handlers.onPad?.(kind, e)
+    })
+    el.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    el.addEventListener('contextmenu', (e) => e.preventDefault())
+    box.append(el)
+    return { el, body, face, glow }
+  }
+  const pads: Record<HudPad, PadEls> = {
+    duck: makePad('duck', 'Duck', 'A'),
+    bap: makePad('bap', 'Bap', 'Space'),
+  }
+
+  // The lesson's ghost paw (hits the BAP pad once when Cash is stuck) and ghost thumb (demonstrates the tap on the
+  // lit pad after ~4 s without a press).
+  const ghostPaw = div('cbh-ghost cbh-ghost--paw')
+  ghostPaw.append(svg('0 0 100 100', 'cbh-ghost__svg', pawSvg(`${id}pg`)))
+  const ghostThumb = div('cbh-ghost cbh-ghost--thumb')
+  const thumbIn = div('cbh-ghost__in')
+  thumbIn.append(svg('0 0 100 140', 'cbh-ghost__svg', THUMB_SVG))
+  ghostThumb.append(thumbIn)
+
+  // The hint line: one short line above the pads (a lost point's hint, or the lesson's instruction).
+  const hint = div('cbh-v2hint')
+  const hintPlate = div('cbh-v2hint__plate')
+  const hintTxt = txt('cbh-v2hint__t', '')
+  hint.append(hintPlate, hintTxt)
+  hint.setAttribute('aria-hidden', 'true')
+
+  // The callout lane: one message at a time.
+  const call = div('cbh-v2call')
+  const callIn = div('cbh-v2call__in')
+  const callTxt = txt('cbh-v2call__t', '')
+  callIn.append(callTxt)
+  call.append(callIn)
+  call.setAttribute('aria-hidden', 'true')
+  box.append(hint, call, ghostPaw, ghostThumb)
+
+  // ------------------------------------------------------------------ in-fight pause (top, under the clock)
+  const pauseBtn = button('cbh-v2pause', 'Pause', () => handlers.onPause?.())
+  const pauseDisc = div('cbh-v2pause__disc')
+  pauseDisc.append(svg('0 0 24 24', 'cbh-v2pause__icon', V2_ICONS.pause))
+  pauseBtn.append(pauseDisc)
+
+  // ------------------------------------------------------------------ crown (top bar, by Mango's name)
+  const crown = div('cbh-crown')
+  crown.append(svg('0 0 100 70', 'cbh-crown__svg', CROWN_SVG))
+  crown.setAttribute('aria-hidden', 'true')
+
+  // ------------------------------------------------------------------ Help card
+  const help = div('cbh-help')
+  help.setAttribute('role', 'dialog')
+  help.setAttribute('aria-label', 'How to play')
+  const helpDim = button('cbh-help__dim', 'Close help', () => handlers.onHelp?.(false))
+  helpDim.tabIndex = -1
+  const card = div('cbh-help__card')
+  const heading = txt('cbh-help__h', 'How to beef')
+  const row = (cls: string, ...kids: HTMLElement[]): HTMLDivElement => {
+    const r = div(`cbh-help__row ${cls}`)
+    r.append(...kids)
+    return r
+  }
+  const chip = (cls: string, inner: SVGSVGElement, label: string): HTMLDivElement => {
+    const c = div(`cbh-chip ${cls}`)
+    const i = div('cbh-chip__icon')
+    i.append(inner)
+    c.append(i, txt('cbh-chip__t', label))
+    return c
+  }
+  const arrowEl = (): HTMLDivElement => div('cbh-help__arrow', '\u2192')
+  const pic = (inner: SVGSVGElement, cls: string): HTMLDivElement => {
+    const p = div(`cbh-help__pic ${cls}`)
+    p.append(inner)
+    return p
+  }
+  const verbs = row(
+    'cbh-help__row--verbs',
+    chip('cbh-chip--duck', svg('0 0 140 100', 'cbh-chip__svg', duckSvg(`${id}hd`)), 'Duck'),
+    chip('cbh-chip--bap', svg('0 0 100 100', 'cbh-chip__svg', pawSvg(`${id}hp`)), 'Bap'),
+  )
+  const warnRow = row(
+    'cbh-help__row--warn',
+    pic(svg('0 0 160 140', 'cbh-help__svg', cashWarnSvg(`${id}hw`)), 'cbh-help__pic--warn'),
+    arrowEl(),
+    chip('cbh-chip--duck cbh-chip--small', svg('0 0 140 100', 'cbh-chip__svg', duckSvg(`${id}hd2`)), 'Paw back: duck'),
+  )
+  const stuckRow = row(
+    'cbh-help__row--stuck',
+    pic(svg('0 0 160 140', 'cbh-help__svg', cashStuckSvg(`${id}hs`)), 'cbh-help__pic--stuck'),
+    arrowEl(),
+    chip('cbh-chip--bap cbh-chip--small', svg('0 0 100 100', 'cbh-chip__svg', pawSvg(`${id}hp2`)), 'Stuck: bap'),
+  )
+  const keysRow = div('cbh-help__keys')
+  keysRow.append(txt('cbh-help__k', 'A / \u2190  Duck'), txt('cbh-help__k', 'Space  Bap'), txt('cbh-help__k', 'P  Pause \u00b7 M  Mute'))
+  const practice = button('cbh-help__practice', 'Practice', () => handlers.onPractice?.())
+  const practiceBody = div('cbh-btn__body cbh-yplate')
+  practiceBody.append(div('cbh-yplate__edge'), div('cbh-yplate__face'), txt('cbh-yplate__t cbh-help__bt', 'Practice'))
+  practice.append(practiceBody)
+  const close = button('cbh-help__close', 'Got it', () => handlers.onHelp?.(false))
+  const closeBody = div('cbh-btn__body')
+  const closePlate = div('cbh-dplate cbh-help__closeplate')
+  closePlate.append(div('cbh-dplate__edge'), div('cbh-dplate__face'), txt('cbh-dplate__t', 'Got it'))
+  closeBody.append(closePlate)
+  close.append(closeBody)
+  const btns = div('cbh-help__btns')
+  btns.append(practice, close)
+  card.append(heading, verbs, warnRow, stuckRow, keysRow, btns)
+  help.append(helpDim, card)
+
+  // ------------------------------------------------------------------ result card (top) and its extra buttons
+  const res = div('cbh-v2res')
+  const resCard = div('cbh-v2res__card')
+  const portraitBox = div('cbh-v2res__portrait')
+  const mangoCanvas = document.createElement('canvas')
+  mangoCanvas.className = 'cbh-v2res__canvas'
+  mangoCanvas.width = 220
+  mangoCanvas.height = 220
+  mangoCanvas.setAttribute('aria-hidden', 'true')
+  const portraitFallback = div('cbh-v2res__fallback')
+  portraitFallback.append(svg('0 0 100 100', 'cbh-v2res__fbsvg', pawSvg(`${id}rf`)))
+  const nameTag = txt('cbh-v2res__name', 'Mango')
+  const resCrown = div('cbh-v2res__crown')
+  resCrown.append(svg('0 0 100 70', 'cbh-crown__svg', CROWN_SVG))
+  portraitBox.append(portraitFallback, mangoCanvas, nameTag, resCrown)
+  const verdict = txt('cbh-v2res__verdict', 'You win!')
+  const why = div('cbh-v2res__why')
+  const warnCanvas = document.createElement('canvas')
+  warnCanvas.className = 'cbh-v2res__warn'
+  warnCanvas.width = 220
+  warnCanvas.height = 220
+  warnCanvas.setAttribute('aria-hidden', 'true')
+  const warnBox = div('cbh-v2res__warnbox')
+  const warnFallback = div('cbh-v2res__warnfb')
+  warnFallback.append(svg('0 0 160 140', 'cbh-help__svg', cashWarnSvg(`${id}rw`)))
+  warnBox.append(warnFallback, warnCanvas)
+  const whyDuck = div('cbh-v2res__whyduck')
+  whyDuck.append(svg('0 0 140 100', 'cbh-chip__svg', duckSvg(`${id}rd`)))
+  why.append(warnBox, div('cbh-help__arrow cbh-v2res__arrow', '\u2192'), whyDuck, txt('cbh-v2res__whyt', 'Paw back: duck!'))
+  const challenge = button('cbh-v2res__challenge', 'Can you dodge twice?', () => handlers.onChallenge?.())
+  const challengeBody = div('cbh-btn__body')
+  const challengePlate = div('cbh-dplate cbh-v2res__chplate')
+  const chCrown = div('cbh-v2res__chcrown')
+  chCrown.append(svg('0 0 100 70', 'cbh-crown__svg', CROWN_SVG))
+  challengePlate.append(div('cbh-dplate__edge'), div('cbh-dplate__face'), chCrown, txt('cbh-dplate__t', 'Dodge twice?'))
+  challengeBody.append(challengePlate)
+  challenge.append(challengeBody)
+  const chResult = txt('cbh-v2res__chres', '')
+  resCard.append(portraitBox, verdict, why, challenge, chResult)
+  res.append(resCard)
+  res.setAttribute('aria-hidden', 'true')
+
+  const exit = button('cbh-v2exit', 'Exit to title', () => handlers.onExit?.())
+  const exitBody = div('cbh-btn__body')
+  const exitPlate = div('cbh-dplate cbh-v2exit__plate')
+  const exitIcon = svg('0 0 24 24', 'cbh-v2exit__icon', V2_ICONS.exit)
+  exitPlate.append(div('cbh-dplate__edge'), div('cbh-dplate__face'), exitIcon, txt('cbh-dplate__t', 'Exit'))
+  exitBody.append(exitPlate)
+  exit.append(exitBody)
+  const exitSlop = div('cbh-slop cbh-v2exit__slop')
+  exit.append(exitSlop)
+
+  const vignette = div('cbh-v2vig')
+  const layer = div('cbh-v2')
+  layer.append(vignette, box, pauseBtn, res, exit)
+
+  // ------------------------------------------------------------------ state
+  const ds = layer.dataset
+  ds.pads = '0'
+  ds.lit = ''
+  ds.demo = '0'
+  ds.reply = '0'
+  ds.pause = '0'
+  ds.help = '0'
+  ds.keys = '0'
+  ds.res = ''
+  ds.ch = ''
+  ds.crown = '0'
+  ds.portrait = '0'
+  ds.warn = '0'
+  ds.hint = '0'
+  help.dataset.open = '0'
+  let lessonStep: LessonStep | null = null
+  /** The hint line's text and until when it shows (HUD clock; Infinity: until replaced). */
+  let hintUntil = -Infinity
+  let hintText = ''
+  let lessonLine = ''
+
+  function setHint(text: string, until: number): void {
+    hintUntil = until
+    if (text !== hintText) {
+      hintText = text
+      const s = hintTxt.firstElementChild as HTMLElement
+      s.textContent = text
+      if (text && !ctx.rm()) play(hint, [{ opacity: 0, transform: 'translateY(18%)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' })
+    }
+  }
+
+  function callout(text: string, kind: CallKind, ms: number): void {
+    const s = callTxt.firstElementChild as HTMLElement
+    s.textContent = text
+    call.dataset.kind = kind
+    const rm = ctx.rm()
+    play(
+      callIn,
+      rm
+        ? [{ opacity: 1 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }]
+        : [
+            { opacity: 1, transform: `scale(${kind === 'big' ? 1.35 : 1.22})`, easing: 'cubic-bezier(.2,.8,.3,1)' },
+            { opacity: 1, transform: 'scale(.97)', offset: 0.16 },
+            { opacity: 1, transform: 'scale(1)', offset: 0.26 },
+            { opacity: 1, transform: 'scale(1)', offset: 0.78, easing: 'ease-in' },
+            { opacity: 0, transform: 'scale(1.03)' },
+          ],
+      { duration: ms, fill: 'forwards' },
+    )
+  }
+
+  function clearFight(): void {
+    ctx.stop(callIn)
+    callIn.style.opacity = '0'
+    setHint('', -Infinity)
+    lessonLine = ''
+  }
+
+  function event(e: GameEvent): void {
+    const t = ctx.now()
+    switch (e.type) {
+      case 'roundStart':
+        lessonStep = null
+        clearFight()
+        return
+      case 'lessonStep':
+        lessonStep = e.step
+        lessonLine = LESSON_TEXT[e.step]
+        setHint(lessonLine, e.step === 'done' ? t + 1300 : Infinity)
+        announce(lessonLine)
+        if (e.step === 'reply') ghostHit()
+        if (e.step === 'done') lessonStep = null
+        return
+      case 'hint': {
+        const text = HINT_TEXT[e.id]
+        setHint(text, t + 2600)
+        announce(text)
+        return
+      }
+      case 'struck':
+        play(vignette, [{ opacity: 0 }, { opacity: 1, offset: 0.14 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
+        break
+      case 'roundEnd':
+        clearFight()
+        return
+    }
+    const c = callFor(e)
+    if (c) {
+      callout(c.text, c.kind, c.ms)
+      announce(c.text)
+    }
+  }
+
+  /** The ghost paw drops onto the BAP pad once (Cash is stuck: this is the button). */
+  function ghostHit(): void {
+    if (ctx.rm()) {
+      play(ghostPaw, [{ opacity: 0 }, { opacity: 1, offset: 0.3 }, { opacity: 1, offset: 0.7 }, { opacity: 0 }], { duration: 1000 })
+      return
+    }
+    play(
+      ghostPaw,
+      [
+        { opacity: 0, transform: 'translate(0, -150%) scale(1.4) rotate(-12deg)', easing: 'cubic-bezier(.5,0,.8,.4)' },
+        { opacity: 1, transform: 'translate(0, 0) scale(1) rotate(0deg)', offset: 0.32, easing: 'cubic-bezier(.2,.8,.3,1)' },
+        { opacity: 1, transform: 'translate(0, -10%) scale(1.06)', offset: 0.5 },
+        { opacity: 1, transform: 'translate(0, 0) scale(1)', offset: 0.66 },
+        { opacity: 0, transform: 'translate(0, 0) scale(.9)' },
+      ],
+      { duration: 1100 },
+    )
+    play(pads.bap.body, [{ transform: 'none' }, { transform: 'scale(1.06, .86)', offset: 0.33 }, { transform: 'scale(.98, 1.03)', offset: 0.5 }, { transform: 'none' }], { duration: 1100 })
+  }
+
+  /** An accepted press: the pad squashes from this frame on (the first keyframe is the squash itself). */
+  function pad(kind: HudPad): void {
+    const p = pads[kind]
+    if (ctx.rm()) {
+      play(p.face, [{ opacity: 0.55 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' })
+      return
+    }
+    play(p.body, [{ transform: 'scale(1.06, .84)' }, { transform: 'scale(.97, 1.04)', offset: 0.45 }, { transform: 'none' }], { duration: 210, easing: 'ease-out' })
+    play(p.glow, [{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out' })
+  }
+
+  // ------------------------------------------------------------------ per-frame view
+  let resOutcome = ''
+  let lastDemo = false
+  function update(v: HudView, t: number): void {
+    const x = v.v2
+    const on = v.controls === 'beginner' && !!x
+    const set = (k: string, val: string): void => {
+      if (ds[k] !== val) ds[k] = val
+    }
+    set('pads', on && x!.pads ? '1' : '0')
+    set('keys', on && x!.keys ? '1' : '0')
+    set('pause', on && v.screen === 'fight' && !v.replay && !x!.clockOut ? '1' : '0')
+    set('crown', on && x!.crown ? '1' : '0')
+    const lit = on && x!.pads ? (x!.lit ?? (x!.reply ? 'bap' : '')) : ''
+    set('lit', lit)
+    set('reply', on && x!.reply ? '1' : '0')
+    const demo = on && x!.pads && !!x!.lit && x!.waitMs >= 4000
+    set('demo', demo ? '1' : '0')
+    if (demo !== lastDemo) {
+      lastDemo = demo
+      if (demo) announce(x!.lit === 'duck' ? 'Tap DUCK, the left pad' : 'Tap BAP, the right pad')
+    }
+    // the hint line: a lost point's hint for a moment, the lesson's line while its step lasts
+    if (hintText && t > hintUntil) setHint(lessonStep ? lessonLine : '', Infinity)
+    set('hint', on && hintText && (v.screen === 'fight' || v.screen === 'title') && !v.replay ? '1' : '0')
+    // Help card
+    const helpOpen = on && x!.help
+    if (help.dataset.open !== (helpOpen ? '1' : '0')) {
+      help.dataset.open = helpOpen ? '1' : '0'
+      set('help', helpOpen ? '1' : '0')
+      if (helpOpen) {
+        announce('How to play. Duck when Cash pulls his paw back. Bap when he is stuck. Practice, or got it.')
+        if (!ctx.rm()) play(card, [{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' })
+      }
+    }
+    // result card
+    const r = v.screen === 'result' && on ? v.result : null
+    const ro = r ? r.outcome : ''
+    if (ro !== resOutcome) {
+      resOutcome = ro
+      set('res', ro)
+      if (r) {
+        const s = verdict.firstElementChild as HTMLElement
+        s.textContent = ro === 'win' ? 'You win!' : ro === 'loss' ? 'You lose' : 'Draw'
+        if (!ctx.rm()) play(resCard, [{ opacity: 0, transform: 'translateY(-14%)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.8,.3,1)' })
+        announce(ro === 'win' ? 'Mango wins.' : ro === 'loss' ? 'Cash wins. Duck when his paw pulls back.' : 'Draw.')
+      }
+    }
+    set('portrait', on && x!.portrait ? '1' : '0')
+    set('warn', on && x!.warnPose ? '1' : '0')
+    const ch = on && r ? (x!.challenge ?? '') : ''
+    if (ds.ch !== ch) {
+      ds.ch = ch
+      const s = chResult.firstElementChild as HTMLElement
+      s.textContent = ch === 'won' ? 'Crown earned!' : ch === 'lost' ? 'So close! Try again?' : ''
+    }
+    set('btns', on && r && r.canRematch ? '1' : '0')
+  }
+
+  return {
+    layers: [layer, help],
+    crown,
+    update,
+    event,
+    pad,
+    portrait: (who) => (who === 'mango' ? mangoCanvas : warnCanvas),
+  }
+}
