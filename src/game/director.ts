@@ -1011,7 +1011,8 @@ export class Director {
     this.cue('cashReact', t + 60, { variant: 'mrrow' })
     // art 06: the hit lands in the finisher framing, then hard cuts follow Cash (a portrait frame cannot hold
     // Mango's follow-through and the box pile at once, and the car blocks a pan)
-    if (this.replay) this.cam.move('overShoulder', this.show(t) + 40, 380, 'out')
+    // (a V2 replay keeps the live flight cameras: the over-the-shoulder lens is inside Cash's V2 poses)
+    if (this.replay && !this.v2) this.cam.move('overShoulder', this.show(t) + 40, 380, 'out')
     else if (this.reducedMotion) {
       // reduced motion: no live aim; hard cuts to still frames that each hold one stretch of the flight
       const s0 = this.show(t)

@@ -323,8 +323,11 @@ export const actingV2 = {
   bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.035, arcUpM: 0.08, riseK: 0.35 },
   /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; chest and haunches drop (m). */
   pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.112, pelvisDropM: 0.08 },
-  /** Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m). */
-  stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03 },
+  /**
+   * Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m); a
+   * ducked swipe hangs overM higher than the classic whiff (8.5 cm over the ducked cheek), a gap over the pancake.
+   */
+  stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03, overM: 0.045 },
   /** The double slap: part way up on the hind legs for the pair (rearK of the full rear-up; the lens keeps his head). */
   double: { rearK: 0.7 },
   /**

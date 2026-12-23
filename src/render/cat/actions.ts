@@ -283,8 +283,10 @@ const defs = {
         ref = cheek
         if (t >= reach) d.hit = hit.clone()
       }
-      // whiff goal: over the ducked head and a little past it
-      const whiffGoal = hit.clone().add(new THREE.Vector3(0, 0.085, 0)).add(hit.clone().sub(p0).setY(0).multiplyScalar(0.25))
+      // whiff goal: over the ducked head and a little past it (V2, d.over: overM higher, so the paw hangs in the air
+      // above the pancake with a gap instead of patting the flattened head; classic keeps its height)
+      const lift = d.over ? 0.085 + actingV2.stuck.overM : 0.085
+      const whiffGoal = hit.clone().add(new THREE.Vector3(0, lift, 0)).add(hit.clone().sub(p0).setY(0).multiplyScalar(0.25))
       const goal = hit.clone().lerp(whiffGoal, wf)
       const ctrl = p0.clone().lerp(goal, 0.5).add(new THREE.Vector3(0, 0.07, 0))
       const u = ramp(t, 0, reach, 'in')

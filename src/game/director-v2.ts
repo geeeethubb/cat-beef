@@ -7,8 +7,9 @@
 // Timing (sim ms, from the event; anim ms freeze-adjusted):
 //   warning   tellStart t: paw up and BACK in 150, loads to the swat; the trail draws on in 170; the swipe leaves at
 //             t + windowMs - 110 and lands at t + windowMs (struck), unless Mango ducks first
-//   duck      dodge t: Mango flat in 50, the swipe leaves at t and sails over by t + 110; Cash stuck in the air for the
-//             reply (950 / 1250 ms; held in the lesson), teetering
+//   duck      dodge t: Mango flat in 50, the swipe leaves at t and sails over the spot where his head was by t + 110;
+//             Cash stuck in the air for the reply (950 / 1250 ms; held in the lesson), teetering, Mango flat under the
+//             paw until the counter pops him up (or the reply runs out)
 //   BAP       quick slap t: shoulder draws up 40, the swat comes down onto the cheek at t + 90 (the front rising into
 //             it), 35 ms pose pause on both, Cash's ears at +80/+125 and the collar tick at +90 after the contact;
 //             clack: contact t + 90 on the shield (the blocked puff), bounce 130, stagger; whiff: reach 95, hold
@@ -98,6 +99,10 @@ export class V2Director {
           s.data.hangMs = e.held ? Infinity : e.ms + 60
           s.data.stuck = true
         }
+        // Mango stays flat under the stuck paw (art 04) until the counter pops him up (popUp) or the reply runs out,
+        // so he never stands up into the paw hanging over him
+        const pk = mango.instance('pancake')
+        if (pk && pk.data.early !== true) pk.data.until = e.held ? Infinity : e.ms + 80
         if (e.big) {
           d.glint(e.t)
           d.cue('charged', e.t + 60)
@@ -238,7 +243,7 @@ export class V2Director {
   private startStrike(t: number, whiff: boolean, data: Record<string, unknown> = {}): void {
     this.strikeT = t
     if (this.warn) this.warn.until = Math.min(this.warn.until, t)
-    this.d.act(this.d.cast.cash, 'strike', t, whiff ? { whiffAt: 0, hangMs: 160, backMs: 220, ...data } : data)
+    this.d.act(this.d.cast.cash, 'strike', t, whiff ? { whiffAt: 0, hangMs: 160, backMs: 220, over: true, ...data } : data)
     if (whiff) this.d.cue('swipeWhoosh', t + 60)
   }
 
@@ -259,6 +264,7 @@ export class V2Director {
       const s = cash.instance('strike')
       if (s) {
         s.data.whiffAt = cash.localTime(s, d.show(t))
+        s.data.over = true
         if (reply) Object.assign(s.data, stuck)
         else Object.assign(s.data, { hangMs: 160, backMs: 220 })
       }

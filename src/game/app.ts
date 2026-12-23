@@ -540,7 +540,9 @@ export async function startApp(): Promise<void> {
       () => {
         replayBase = clock()
         replayOffset = startShow
-        cam.cut('overShoulder', director.show(startShow))
+        // V2: the replay watches from the duel framing (both cats whole through every V2 pose); the classic
+        // over-the-shoulder lens sits inside Cash's crouch and stuck swing
+        cam.cut(v2 ? 'duel' : 'overShoulder', director.show(startShow))
         // tapped to skip before the replay showed: skip from its first frame
         if (skipQueued) skipReplay()
       },
