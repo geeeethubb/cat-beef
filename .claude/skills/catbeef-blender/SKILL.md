@@ -44,7 +44,9 @@ it in the real renderer (see the `catbeef-review` skill) and compare with `art/*
 - **Names the game looks up** (renaming one silently disables its behaviour): `car_body` (suspension bounce; its
   rest offset is kept in `userData.cbRestY`), `hood_surface`, `headlight_L` / `headlight_R` (car-alarm flash),
   `train_root` (slides along Z), `box_1`..`box_8` (KO crash physics) and, on Mango, `chain_guide` (the gold chain's
-  rest loop). The builds also tag `hood_shadow`, `lamp_glow` and `manhole_steam`; nothing reads them yet.
+  rest loop; its length is the chain's length, so a chest change that shortens it lets the chain ride up into the fur:
+  check the finisher wind-up close-up). The builds also tag `hood_shadow`, `lamp_glow` and `manhole_steam`; nothing
+  reads them yet.
 
 ## Budgets (measure, then report the numbers)
 - Set: at most about 45 draw calls and 90k triangles per camera shot with both cats. Cats: each fighter at most
