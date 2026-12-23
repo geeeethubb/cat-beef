@@ -247,6 +247,65 @@ describe("Cash's choices", () => {
     assert.deepEqual(counters, ['doubleSlap', 'bigSlap', 'doubleSlap'])
     assert.equal(h.last('bigSlap')?.nerve.cash, RULES.nerve - RULES.double - RULES.big)
   })
+  test('the big slap needs perfect ducks in a row: a landed swat between them resets the count', () => {
+    const h = new BeginnerHarness({ seed: 7, attacks: ['swat'] })
+    let w = h.until('tellStart')
+    h.duck(w.t + 300)
+    h.bap(h.last('reply')!.t + 200)
+    assert.equal(h.last('doubleSlap')?.ex, 0)
+    w = h.until('tellStart', (e) => e.ex === 1)
+    h.advanceTo(w.t + RULES.warning)
+    assert.equal(h.last('struck')?.t, w.t + RULES.warning, 'no duck: the swat lands')
+    assert.equal(h.state.dodges, 0)
+    w = h.until('tellStart', (e) => e.ex === 2)
+    h.duck(w.t + 300)
+    assert.equal(h.last('reply')?.big, false, 'one duck since the swat: a double slap again')
+    h.bap(h.last('reply')!.t + 200)
+    assert.equal(h.last('doubleSlap')?.ex, 2)
+    assert.equal(h.all('bigSlap').length, 0)
+    assert.deepEqual(auditBeginner(h.events), [])
+  })
+})
+
+describe('between exchanges', () => {
+  /** Exchange 0 played clean (quick slap, duck, counter): the recovery runs from the counter to the next chew. */
+  function recovering(): { h: BeginnerHarness; from: number; to: number } {
+    const h = new BeginnerHarness({ seed: 7, attacks: ['swat'] })
+    const c = h.until('chewStart')
+    h.bap(c.t + 300)
+    const w = h.until('tellStart')
+    h.duck(w.t + 300)
+    h.bap(h.last('reply')!.t + 200)
+    const from = h.last('exchangeOver')!.t
+    return { h, from, to: from + T.recoverCounterMs }
+  }
+  test('no press while Cash recovers: the next chew opens exposed and a BAP is the quick slap', () => {
+    const { h, to } = recovering()
+    const c = h.until('chewStart', (e) => e.ex === 1)
+    assert.equal(c.t, to)
+    assert.equal(h.events.filter((e) => e.type === 'shield' && e.t === c.t).length, 0)
+    h.bap(c.t + 300)
+    assert.equal(h.last('quickSlap')?.ex, 1)
+  })
+  for (const [kind, at] of [['bap', 1], ['duck', 1], ['bap', T.recoverCounterMs - 1]] as const) {
+    test(`a ${kind.toUpperCase()} ${at} ms into his recovery: his next chew opens behind his shield (cause flinch), a BAP clacks`, () => {
+      const { h, from, to } = recovering()
+      if (kind === 'bap') h.bap(from + at)
+      else h.duck(from + at)
+      const c = h.until('chewStart', (e) => e.ex === 1)
+      const s = h.events.find((e) => e.type === 'shield' && e.ex === 1)
+      assert.ok(s && s.type === 'shield')
+      assert.deepEqual([s.t, s.cause, s.ms], [to, 'flinch', c.durationMs])
+      assert.equal(h.state.shield, true)
+      h.bap(c.t + 1100) // after any off balance from the press in the recovery
+      assert.equal(h.all('quickSlap').filter((e) => e.ex === 1).length, 0)
+      assert.equal(h.last('clack')?.ex, 1)
+      // he drops it as the warning starts, and only that chew was guarded
+      const w = h.until('tellStart', (e) => e.ex === 1)
+      assert.equal(h.last('shieldDown')?.t, w.t)
+      assert.deepEqual(auditBeginner(h.events), [])
+    })
+  }
 })
 
 describe('the first-minute lesson', () => {

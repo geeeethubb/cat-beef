@@ -149,9 +149,10 @@ export type GameEvent =
   /** A BAP while Cash chews, exposed: Cash loses nerve (once per exchange). His shield follows at the same t. */
   | { type: 'quickSlap'; t: number; ex: number; nerve: Nerve }
   /**
-   * Cash's forward shield (paw forward, pad facing Mango): cause 'slap' after a quick slap and 'flinch' after an early
-   * duck during his chew (he saw it), each up for the rest of the chew (ms); cause 'guard' his guard choice after a
-   * chew (ms = beginner.shield; it may already be up from a slap). A BAP into it is a clack.
+   * Cash's forward shield (paw forward, pad facing Mango), up for ms: cause 'slap' after a quick slap (the rest of the
+   * chew); 'flinch' when he saw Mango flinch: after an early duck during his chew (the rest of it), or at chewStart
+   * (same t, the whole chew) when Mango pressed while Cash recovered; 'guard' his guard choice after a chew
+   * (ms = beginner.shield; it may already be up). A BAP into it is a clack.
    */
   | { type: 'shield'; t: number; ex: number; cause: 'slap' | 'flinch' | 'guard'; ms: number }
   /** The shield drops (as the warning starts, or as he re-chews after the guard). */
@@ -175,7 +176,7 @@ export type GameEvent =
   | { type: 'reply'; t: number; ex: number; ms: number; big: boolean; held?: boolean }
   /** The counter: two rapid swats (second hit hitGapMs after the first), Cash loses nerve at t. lesson: no damage. */
   | { type: 'doubleSlap'; t: number; ex: number; hitGapMs: number; nerve: Nerve; lesson?: boolean }
-  /** The signature big slap (the counter after beginner.bigAfter perfect ducks since the last one). */
+  /** The signature big slap: the counter after beginner.bigAfter perfect ducks in a row (a landed swat resets them). */
   | { type: 'bigSlap'; t: number; ex: number; nerve: Nerve }
   /** The reply closed without a counter: it ran out (by 'time', at its end) or Mango pressed DUCK and stayed down. */
   | { type: 'replyMiss'; t: number; ex: number; by: 'time' | 'duck' }
@@ -258,7 +259,7 @@ export interface BeginnerState {
   readonly shield: boolean
   /** A quick slap landed this exchange. */
   readonly jabbed: boolean
-  /** Perfect ducks since the last big slap, and whether the next counter is the big slap. */
+  /** Perfect ducks in a row (a landed swat resets, the big slap uses them), and whether the next counter is big. */
   readonly dodges: number
   readonly bigReady: boolean
   /** Planned end of the warning (NaN outside one or when held) and of the reply window (NaN outside one). */

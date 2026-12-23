@@ -45,7 +45,9 @@ const EXPECT: Record<string, { outcome: 'win' | 'loss' | 'tie'; reason: 'ko' | '
       assert.ok(count(ev, 'earlyDuck') >= 1)
       assert.ok(hints(ev).includes('too-early'))
       assert.ok(count(ev, 'clack') >= 1)
-      assert.ok(count(ev, 'bigSlap') >= 1)
+      // the swat that landed broke the run of perfect ducks: both counters are double slaps
+      assert.equal(count(ev, 'doubleSlap'), 2)
+      assert.equal(count(ev, 'bigSlap'), 0)
     },
   },
   v2loss: { outcome: 'loss', reason: 'ko', check: (ev) => assert.equal(count(ev, 'dodge'), 0) },

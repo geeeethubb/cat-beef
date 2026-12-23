@@ -14,7 +14,9 @@
 // * Off balance (an early duck, a whiff, a bounce off the shield): DUCK is not accepted, a bap thrown then falls
 //   short, and any press while off balance keeps him off balance at least beginner.extend after it, so mashing (or
 //   tapping at random) never keeps Mango invulnerable or lands slaps. An early duck during a chew also raises Cash's
-//   shield for the rest of that chew (he saw the flinch), and a DUCK in the reply ends it (Mango stays down).
+//   shield for the rest of that chew (he saw the flinch), any press while he recovers between exchanges raises it
+//   for the whole next chew, and a DUCK in the reply ends it (Mango stays down). The big slap needs perfect ducks in
+//   a row: a landed swat resets the count.
 // * Cash's schedule (swat, guard, double) and every chew length are seeded per seed and round index (rematches),
 //   each from its own stream, so inputs never shift them.
 import { beginner as RULES, beginnerMove } from '../../combat.mjs'
@@ -163,7 +165,10 @@ export class BeginnerRound {
   // Mango
   private offUntil = Number.NEGATIVE_INFINITY
   private offCause: OffCause | null = null
+  /** Perfect ducks in a row: a landed swat resets it, the big slap uses it up. */
   private dodges = 0
+  /** Mango pressed while Cash recovered: Cash opens his next chew behind his shield. */
+  private wary = false
 
   constructor({ seed, introMs = T.introMs, forceSleeper = false, lesson = false, rematches = 0, attacks }: BeginnerOptions) {
     this.seed = seed
@@ -196,6 +201,8 @@ export class BeginnerRound {
     this.lastG = i.g
     if (i.t >= this.now) this.advance(i.t, false)
     const te = i.t < this.phaseStart ? this.phaseStart : i.t
+    // he saw that: a press while Cash recovers (between exchanges) makes him chew his next chew behind his shield
+    if (this.phase === 'recover') this.wary = true
     if (i.kind === 'bap') this.onBap(te)
     else this.onDuck(te)
   }
@@ -391,6 +398,12 @@ export class BeginnerRound {
     this.chewEnd = t + this.chewMs
     this.enter('chew', t)
     this.emit({ type: 'chewStart', t, ex: this.ex, durationMs: this.chewMs, attack: this.attack })
+    if (this.wary) {
+      // Mango swung (or ducked) while he recovered: no quick slap this chew, a bap into it clacks
+      this.wary = false
+      this.shieldUp = true
+      this.emit({ type: 'shield', t, ex: this.ex, cause: 'flinch', ms: this.chewMs })
+    }
   }
 
   /** The guard choice: the forward shield instead of attacking (it may already be up from a quick slap). */
@@ -434,6 +447,7 @@ export class BeginnerRound {
     this.emit({ type: 'swat', t, ex: this.ex, swipe, ducked: false })
     this.nerve = { ...this.nerve, mango: clamp0(this.nerve.mango - RULES.swat) }
     this.taken += RULES.swat
+    this.dodges = 0 // the big slap needs perfect ducks in a row
     this.emit({ type: 'struck', t, late: false, nerve: { ...this.nerve }, swipe })
     this.emit({ type: 'hint', t, ex: this.ex, id: this.warnNote ?? (swipe === 2 ? 'twice' : 'duck-back') })
     if (this.nerve.mango <= 0) return this.endExchange(t, 0)

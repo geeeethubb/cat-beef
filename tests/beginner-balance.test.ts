@@ -28,12 +28,16 @@ describe(`beginner balance (${SEEDS} seeds per model, rounds 1 and 3)`, () => {
         assert.ok(r.win <= 2, `${m} wins ${r.win}%`)
       })
     }
-    test(`round ${round + 1}: slow random taps win at most 30% (measured 16-18%: a known gap)`, () => assert.ok(row('random-slow').win <= 30))
+    test(`round ${round + 1}: slow random taps lose at least 88% and win at most 12% (400 seeds: 90.3% and 91.3% lost)`, () => {
+      const r = row('random-slow')
+      assert.ok(r.loss >= 88, `loses ${r.loss}%`)
+      assert.ok(r.win <= 12, `wins ${r.win}%`)
+    })
   }
   test('round 1: the honest model wins at least 90%', () => assert.ok(measure('honest', 0, SEEDS).win >= 90))
-  test('round 1: the beginner model wins 70-95% (measured 86.5% on 400 seeds; target 55-80%)', () => {
+  test('round 1: the beginner model wins 70-88% (measured 80.3% on 400 seeds; target 55-80%)', () => {
     const w = measure('beginner', 0, SEEDS).win
-    assert.ok(w >= 70 && w <= 95, `${w}%`)
+    assert.ok(w >= 70 && w <= 88, `${w}%`)
   })
   test('round 3 is harder for the beginner model than round 1', () => assert.ok(measure('beginner', 2, SEEDS).win < measure('beginner', 0, SEEDS).win))
 })

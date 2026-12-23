@@ -172,7 +172,7 @@ export class BeginnerHarness {
  * (quick slap, double and big slap on Cash, a landed swat on Mango) and never in the lesson; at most one quick slap
  * per exchange; every warning is followed by its swipe (at a duck inside it, or at its end with struck and a hint);
  * the reply opens only at a duck that earns it and a counter falls inside it; the big slap only after
- * beginner.bigAfter ducks since the last; pulses only in a double's chew; every exchange ends once.
+ * beginner.bigAfter perfect ducks in a row (a landed swat resets them); pulses only in a double's chew; every exchange ends once.
  */
 export function auditBeginner(events: readonly GameEvent[]): string[] {
   const bad: string[] = []
@@ -245,6 +245,7 @@ export function auditBeginner(events: readonly GameEvent[]): string[] {
       case 'struck':
         damage('mango', RULES.swat, e.nerve)
         if (!follows(k, 'hint', e.t)) bad.push(`${at}: no hint for the point lost`)
+        dodges = 0
         break
       case 'reply': {
         if (!e.held && (!lastDodge || !lastDodge.reply || lastDodge.t !== e.t)) bad.push(`${at}: a reply without its duck`)

@@ -103,7 +103,7 @@ export interface BeginnerRules {
   readonly quick: number
   readonly double: number
   readonly big: number
-  /** Perfect ducks since the last big slap that make the next counter the big slap. */
+  /** Perfect ducks in a row (a landed swat resets the count, the big slap uses it) that make the counter the big slap. */
   readonly bigAfter: number
   /** Nerve Mango loses to a swat that lands (two of his six: Cash's swat is the heavy hit). */
   readonly swat: number

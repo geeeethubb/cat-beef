@@ -45,7 +45,7 @@ const CLEAN: V2ExchangePlan = { quickAt: 360, duckAt: [310, 300], replyAt: 230 }
 export const V2_PLANS: Readonly<Record<string, V2Plan>> = {
   /** The first-minute lesson, then a clean round: the big slap KOs Cash in the second exchange. */
   lesson: { lesson: true, lessonAt: { bap: 650, duck: 700, reply: 520 }, exchanges: [CLEAN] },
-  /** A win with one mistake: a clean exchange, a jumpy early duck that eats the swat, then the guard, a clack, the big slap. */
+  /** A win with one mistake: a clean exchange, a jumpy early duck that eats the swat, then the guard, a clack, the KO slap. */
   v2win: { exchanges: [CLEAN, { earlyAt: -150, duckAt: [260] }, { quickAt: 380, shieldAt: 420, duckAt: [320], replyAt: 240 }] },
   /** Never ducks: three swats, KO loss. */
   v2loss: { exchanges: [{ quickAt: 420 }] },
