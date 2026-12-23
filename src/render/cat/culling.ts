@@ -98,6 +98,14 @@ export class CastCulling {
     return this.states.filter((s) => s.culled).map((s) => s.actor.name)
   }
 
+  /** Show a cat the last shot culled, so a reset can pose and measure it before the next camera sees it. */
+  reveal(a: CatActor): void {
+    const s = this.byActor.get(a)
+    if (s) s.culled = false
+    a.rig.root.visible = true
+    if (a.chain) a.chain.mesh.visible = true
+  }
+
   /**
    * Director, before update() and before solveContacts(): true when the cat was out of view at the last render
    * and its work can wait. Clips that end meanwhile are retired exactly as update() would have.

@@ -384,6 +384,10 @@ export class Ending {
     this.quick = false
     this.bag.root.visible = false
     this.card.root.visible = false
+    this.host.cast.sleeper.holder.scale.setScalar(1)
+    this.host.cast.sleeper.layer = null
+    this.host.cast.mango.layer = null
+    this.host.cast.cash.layer = null
     for (const b of this.blobs) b.mesh.visible = false
     if (this.judge && this.judgeTurned) {
       this.judge.holder.rotation.y = this.judgeYawDeg * DEG

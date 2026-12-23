@@ -79,8 +79,8 @@ function loadSettings(): Settings {
 export async function startApp(): Promise<void> {
   const q = new URLSearchParams(location.search)
   const capture = q.get('capture') === '1'
-  const controls: Controls = pickControls(q)
-  const v2 = controls === 'beginner'
+  let controls: Controls = pickControls(q)
+  let v2 = controls === 'beginner'
   const canvas = document.getElementById('view') as HTMLCanvasElement
   const frameEl = document.getElementById('frame') as HTMLElement
   const hudRoot = document.getElementById('hud') as HTMLElement
@@ -161,11 +161,7 @@ export async function startApp(): Promise<void> {
       onPause: () => pause(),
       onHelp: (open) => setHelp(open),
       onPractice: () => practiceNow(),
-      onToggleClassic: () => {
-        // the rules are picked once per load (pickControls): store the other set and reload into it
-        localStorage.setItem(LS.controls, v2 ? 'classic' : 'beginner')
-        location.reload()
-      },
+      onToggleClassic: () => applyControls(v2 ? 'classic' : 'beginner'),
       onExit: () => exitToTitle(),
       onChallenge: () => startChallenge(clock()),
     },
@@ -844,6 +840,24 @@ export async function startApp(): Promise<void> {
     padTracker.releaseAll()
     startAttract(clock())
   }
+  /**
+   * Switch Beginner ↔ Classic without a reload. The title reel restarts under the new rules so the top
+   * toggles stay on screen and the other set can be picked again immediately.
+   */
+  function applyControls(next: Controls): void {
+    localStorage.setItem(LS.controls, next)
+    if (next !== controls) {
+      controls = next
+      v2 = next === 'beginner'
+      helpOpen = false
+      padTracker.releaseAll()
+      keyTracker.releaseAll()
+      if (paused() && glState === 'ok') resume()
+      if (mode === 'replay') director.replay = false
+      startAttract(manual ? manualNow : clock())
+    }
+    wake()
+  }
   frameEl.addEventListener('pointerdown', (e) => {
     noteDelivery(e)
     noteTap()
@@ -1503,10 +1517,10 @@ export async function startApp(): Promise<void> {
       state: () => round.state,
       /** Which rules run: 'beginner' (V2, the default) or 'classic' (V1). */
       controls: () => controls,
-      /** Store the rules for the next load (localStorage catbeef.controls); the page keeps its own until reloaded. */
+      /** Switch rules now (and store them). No reload: the title, pause screen and fight HUD stay up. */
       setControls: (c: Controls): string => {
-        localStorage.setItem(LS.controls, c)
-        return c === controls ? 'active' : 'reload to apply'
+        applyControls(c)
+        return 'active'
       },
       /** V2: start a fight that opens with the first-minute lesson (Help > Practice). */
       practice: (): void => {
