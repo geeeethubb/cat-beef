@@ -315,6 +315,24 @@ export class BapPerChew implements BeginnerPlayer {
   }
 }
 
+/**
+ * A sharp player (R1-07, review cycle 2's probe): reacts in 200 ms to every warning and every reply and quick-slaps
+ * 200 ms into every chew and re-chew, never early, never mashing. The fastest clean KO a reader can play.
+ */
+export class SharpV2 implements BeginnerPlayer {
+  private readonly q = new PressQueue()
+
+  step(_s: BeginnerState, events: readonly GameEvent[], t: number): BeginnerInput[] {
+    for (const e of events) {
+      if (e.type === 'roundStart') this.q.over = false
+      else if (e.type === 'roundEnd') this.q.over = true
+      else if ((e.type === 'tellStart' || e.type === 'reply') && !e.held) this.q.push(e.t + 200, e.type === 'tellStart' ? 'duck' : 'bap')
+      else if (e.type === 'chewStart' || e.type === 'chewResume') this.q.push(e.t + 200, 'bap')
+    }
+    return this.q.due(t)
+  }
+}
+
 /** The models the balance tool and tests measure, by name. */
 export const V2_MODELS: Readonly<Record<string, (seed: number) => BeginnerPlayer>> = {
   honest: (s) => new V2Human(HONEST_V2, s),
@@ -326,4 +344,5 @@ export const V2_MODELS: Readonly<Record<string, (seed: number) => BeginnerPlayer
   'random-slow': randomSlow,
   'no-input': noInput,
   'bap-per-chew': (s) => new BapPerChew(s),
+  sharp: () => new SharpV2(),
 }

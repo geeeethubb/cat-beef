@@ -30,6 +30,7 @@ import type { AnyInput, BeginnerPhase, BeginnerState, GameEvent, HintId, LessonS
 const CHEW_SALT = 0x63686577 // "chew"
 const SLEEPER_SALT = 0x736c6570 // "slep"
 const PLAN_SALT = 0x706c616e // "plan"
+const OPENING_SALT = 0x6f70656e // "open"
 const RECHEW_SALT = 0x72636877 // "rchw"
 const POUNCE_SALT = 0x706f6e63 // "ponc"
 const RECOVER_SALT = 0x72637672 // "rcvr"
@@ -76,6 +77,7 @@ export class AttackPlan {
     this.rng = new Rng(seed).fork(PLAN_SALT + r)
     this.bag = fixed && fixed.length ? [] : pick(T.bag, r)
     this.list = fixed && fixed.length ? [...fixed] : [...pick(T.opening, r)]
+    if (!(fixed && fixed.length) && pick(T.openingShuffled, r)) shuffle(this.list, new Rng(seed).fork(OPENING_SALT + r))
   }
 
   at(ex: number): BeginnerAttack {

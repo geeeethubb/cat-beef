@@ -76,16 +76,21 @@ export const beginner = {
    * What Cash does after each chew, by round index (the last entry repeats): the taught opening, one exchange per
    * entry, then shuffled bags (seeded per seed and round index), one bag after another. A guard is the shield, a
    * short re-chew and then a single swat (the exchange always ends in an attack); a double is two swipes.
+   * Round one teaches one move at a time (a player who copies the lesson KOs him in about 10 s, before the double).
+   * From the first rematch the guard and the double come first (R1-07), so even a sharp player who KOs Cash in two
+   * exchanges has met both; from round three their order is seeded (openingShuffled).
    */
   opening: [
     ['swat', 'swat', 'guard', 'swat', 'double'],
-    ['swat', 'guard', 'double'],
-    ['swat'],
+    ['guard', 'double'],
+    ['guard', 'double'],
   ] as readonly (readonly BeginnerAttack[])[],
+  /** Per round index (the last entry repeats): the opening's order is shuffled per seed (its own stream). */
+  openingShuffled: [false, false, true] as readonly boolean[],
   bag: [
     ['swat', 'swat', 'guard', 'double'],
     ['swat', 'swat', 'guard', 'double'],
-    ['swat', 'guard', 'double', 'double'],
+    ['swat', 'swat', 'guard', 'double'],
   ] as readonly (readonly BeginnerAttack[])[],
   /** Double swat: Cash's two shoulder pulses, this long before the chew ends (both inside the chew). */
   pulseLeadMs: [700, 350] as readonly [number, number],

@@ -8,7 +8,7 @@ import { beginner as T } from '../src/tuning.ts'
 import { BeginnerRound, beginnerAttacks, beginnerChews } from '../src/sim/beginner.ts'
 import { BeginnerHarness, auditBeginner } from '../src/sim/beginner-sim.ts'
 import { replay, simulate } from '../src/sim/simulate.ts'
-import { HONEST_V2, V2Human, randomTaps } from '../src/sim/players-v2.ts'
+import { HONEST_V2, SharpV2, V2Human, randomTaps } from '../src/sim/players-v2.ts'
 import type { GameEvent } from '../src/sim/types.ts'
 
 type LabMove = (t: number, action: string, jabbed?: boolean, dodged?: boolean, open?: number) => string
@@ -258,13 +258,33 @@ describe('early duck and mashing', () => {
 })
 
 describe("Cash's choices", () => {
-  test('round 1 opens swat, swat, guard, swat, double; later rounds mix, the same per seed and round index', () => {
+  test('round 1 opens swat, swat, guard, swat, double; round 2 guard, double (R1-07); later rounds mix, the same per seed and round index', () => {
     assert.deepEqual(beginnerAttacks(7, 0, 5), ['swat', 'swat', 'guard', 'swat', 'double'])
-    assert.deepEqual(beginnerAttacks(7, 1, 3), ['swat', 'guard', 'double'])
+    assert.deepEqual(beginnerAttacks(7, 1, 2), ['guard', 'double'])
     assert.deepEqual(beginnerAttacks(7, 2, 12), beginnerAttacks(7, 2, 12))
-    const r3 = beginnerAttacks(7, 2, 13)
-    assert.equal(r3[0], 'swat')
-    assert.equal(r3.slice(1).filter((a) => a === 'double').length, 6, 'two doubles in each bag of four')
+    const orders = new Set<string>()
+    for (let seed = 1; seed <= 20; seed++) {
+      const r3 = beginnerAttacks(seed, 2, 14)
+      assert.deepEqual([...r3.slice(0, 2)].sort(), ['double', 'guard'], `seed ${seed}: the guard and the double first`)
+      orders.add(r3.slice(0, 2).join(','))
+      assert.equal(r3.slice(2).filter((a) => a === 'double').length, 3, 'one double in each bag of four')
+    }
+    assert.equal(orders.size, 2, 'from round 3 their order is seeded')
+  })
+  test('R1-07: from the first rematch a sharp player (200 ms reactions, a quick slap in every chew) meets the guard and the double before the KO', () => {
+    for (const rematches of [1, 2, 3]) {
+      for (let seed = 1; seed <= 40; seed++) {
+        const { events } = simulate({ controls: 'beginner', seed, stepMs: 1000 / 60, endT: 60000, rematches, bot: new SharpV2() })
+        const end = events.find((e) => e.type === 'roundEnd')
+        assert.equal(end?.type === 'roundEnd' && end.outcome, 'win')
+        const seen = new Set(events.filter((e) => e.type === 'exchangeOver').map((e) => e.type === 'exchangeOver' && e.attack))
+        const swipes = events.filter((e) => e.type === 'tellStart' && e.double).length
+        assert.ok(seen.has('guard') && seen.has('double') && swipes === 2, `round ${rematches + 1} seed ${seed}: ${[...seen]} (${swipes} double swipes)`)
+      }
+    }
+    // round one stays the teaching round: the sharp player still KOs him before the double
+    const r1 = simulate({ controls: 'beginner', seed: 1, stepMs: 1000 / 60, endT: 60000, rematches: 0, bot: new SharpV2() })
+    assert.equal(r1.events.filter((e) => e.type === 'tellStart' && e.double).length, 0)
   })
   test('R3C2-02: a DUCK on the double\'s pulse beat is forgiven: up again in 250 ms, the "wait" hint, his shield up, both warnings still duckable', () => {
     for (const n of [1, 2] as const) {
