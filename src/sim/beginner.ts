@@ -675,8 +675,9 @@ export class BeginnerRound {
 
   /**
    * A DUCK on the double's pulse beat (R3C2-02): the pulse cocks the paw like the warning, so the duck is forgiven.
-   * Mango pancakes and is up again after beginner.pulseDuckMs: no shield, no pounce, no long wobble, and the first
-   * one of the exchange shows the "wait" hint. A press inside that short wobble is a wobble as usual.
+   * Mango pancakes and is up again after beginner.pulseDuckMs: no pounce and no long wobble. In the chew his flinch
+   * shield still comes up for the rest of it (a duck is not a free opening) and the first such duck of the exchange
+   * shows the "wait" hint; between the swipes, neither. A press inside that short wobble is a wobble as usual.
    */
   private pulseDuck(t: number): void {
     this.setOff(t + T.pulseDuckMs, 'pulse', true)
@@ -695,12 +696,12 @@ export class BeginnerRound {
   }
 
   /**
-   * He saw the flinch and pounces (R3C2-01): a chew that ends in a swipe (a swat's, a guard's re-chew) ends at the
-   * latest beginner.pounceMs after an early duck (seeded per flinch, its own stream) and the warning starts, so the
-   * paw comes back while Mango is still off balance and the swipe lands before he is up. A guard's first chew ends in
-   * his shield and a double's in its pulses, so neither is cut; the warning itself never changes. A thumb on a blind beat ducks early in nearly
-   * every chew, so it meets the paw on the way up; a player who watches waits for the paw. The double's pulses
-   * keep their own timing (its chew is never cut), and the warning itself never changes.
+   * He saw the flinch and pounces (R3C2-01): after an early duck in a swat's or a guard's chew, or behind a guard's
+   * shield, the warning starts at the latest beginner.pounceMs later (seeded per flinch, its own stream), so the paw
+   * comes back while Mango is still off balance and the swipe lands before he is up. A guard's first chew cut this way
+   * skips the shield and swipes at once (the exchange stays a guard's). A double's chew is never cut: its pulses keep
+   * their timing. The warning itself never changes. A thumb on a blind beat ducks early in nearly every chew, so it
+   * meets the paw on the way up; a player who watches waits for the paw.
    */
   private pounce(t: number): void {
     if (this.attack !== 'swat' && this.attack !== 'guard') return
