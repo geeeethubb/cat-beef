@@ -171,6 +171,13 @@ export const REPLY_DUCK = { db: 6, freshDb: 6, freshMs: 0, attackMs: 60, holdMs:
  */
 export const VOICE_DUCK = { db: 3, freshDb: 3, freshMs: 0, attackMs: 120, holdMs: 400, releaseMs: 300, targets: ['ambience', 'trainPass'], untilEnd: true } as const satisfies ContactDuck
 
+/**
+ * The double's stamps (pulseThump): each one dips the voices it falls under, Cash's phrase and the crowd's ooh from the
+ * quick slap before it, for its 80 ms, so the ear counts two stamps before the swipes. Seed 7 v2double, 300 Hz-4 kHz
+ * in 10 ms: the old soft "hup" rose 1-2 dB out of the ooh on the first pulse; the stamp rises 5 dB.
+ */
+export const PULSE_DUCK = { db: 6, freshDb: 6, freshMs: 0, attackMs: 4, holdMs: 80, releaseMs: 160, targets: ['cashPhrase', 'spectatorOoh', 'catGrumble'] } as const satisfies ContactDuck
+
 /** How late (ms) a play of this cue may arrive and still sound. */
 export function lateAllowanceMs(def: Pick<CueDef<never>, 'lateMs' | 'chokeOnTell'>): number {
   return def.lateMs ?? (def.chokeOnTell ? LATE_MS.strict : LATE_MS.lenient)
@@ -266,10 +273,11 @@ export const CUES: Registry = {
   mangoTaunt: { synth: mangoTaunt, bus: 'voice', gainDb: 10, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 420, needs: 'bank', duck: VOICE_DUCK, yieldsTo: ['growl'] },
   // beginner mode: the blocked bap, paw meeting paw (a hollow woody knock), not a slap
   clack: { synth: clack, bus: 'sfx', gainDb: -3, cooldownMs: 60, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 200 },
-  // beginner mode: the double swat's shoulder pumps (soft, under the chew; gone before the tell) and Mango dizzy. The
+  // beginner mode: the double swat's two paw stamps on the hood (pulseThump: each over the street bed by 15-17 dB in
+  // 300 Hz-4 kHz, seed 7, and dipping the phrase and the crowd under it; gone before the tell) and Mango dizzy. The
   // dizzy whistle is Mango's own mistake (an early duck, a press while wobbling), which nearly always falls in Cash's
   // warning: choked by the tell it was never heard (V2 review R2-07: -90 dBFS), so it plays through it, soft
-  pulseThump: { synth: pulseThump, bus: 'sfx', gainDb: 2, cooldownMs: 120, maxVoices: 2, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 220 },
+  pulseThump: { synth: pulseThump, bus: 'sfx', gainDb: 5, cooldownMs: 120, maxVoices: 2, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 240, duck: PULSE_DUCK },
   dizzy: { synth: dizzy, bus: 'sfx', gainDb: -11, cooldownMs: 500, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 500 },
   paperCrunch: { synth: paperCrunch, bus: 'sfx', gainDb: 2, cooldownMs: 80, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 300 },
 }

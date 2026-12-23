@@ -412,29 +412,41 @@ export const rematchWhoosh: Synth<CommonParams> = (s) => {
 }
 
 /**
- * V2: Cash's shoulder pump before a double swat (the pulse event, n = 1 then 2): a soft padded "hup" (a 340→200 Hz
- * body, where a phone speaker carries it, and a 110 Hz under it, both gone by 0.1 s) with a breath of fur, so the two
- * pumps count out loud. The second is a touch higher. It sits under Cash's phrase, never a hit.
+ * V2: Cash's paw stamping the hood before a double swat (the pulse event, n = 1 then 2; the picture since cycle 2 is a
+ * planted stamp, not a shoulder pump). A paw on a car hood: the pad's weight (a 170→95 Hz thud, for headphones), the
+ * sheet metal answering in three damped panel modes (430, 710, 1180 Hz: the dull "dunk" a phone speaker carries) and
+ * the pads' short "tup" on the paint. Its onset is 1.5 ms, where the soft "hup" it replaces took 6-8 ms and sat under
+ * Cash's yowl: each stamp is its own event, so the ear counts two. The second is a touch higher. Never a slap: no
+ * skin burst, no crack.
  */
 export const pulseThump: Synth<SlapParams> = (s, p) => {
   const k = st(s.semis + (p.n === 2 ? 2 : 0))
-  const d = 0.14
+  const d = 0.22
   const out = s.g.gain(1)
   toOut(s, out, p.pan ?? 0.25)
-  const body = s.g.osc('sine', 340 * k, s.t, s.t + d)
-  automate(body.frequency, s.t, [[0, 340 * k], [0.06, 200 * k]], 'exp')
-  const bg = s.g.gain(0)
-  perc(bg.gain, s.t, 0.6, 0.006, 0.03)
-  body.connect(bg)
-  bg.connect(out)
-  const sub = s.g.osc('sine', 110 * k, s.t, s.t + d)
-  const sg = s.g.gain(0)
-  perc(sg.gain, s.t, 0.3, 0.008, 0.04)
-  sub.connect(sg)
-  sg.connect(out)
-  band(s, out, 'pink', 'bandpass', 0.8, [[0, 1000 * k], [0.06, 700 * k]], [[0, 0], [0.012, 0.3], [0.05, 0.08], [0.08, 0]])
-  return { end: s.t + d + 0.04 }
+  const thud = s.g.osc('sine', 170 * k, s.t, s.t + d)
+  automate(thud.frequency, s.t, [[0, 170 * k], [0.05, 95 * k]], 'exp')
+  const tg = s.g.gain(0)
+  perc(tg.gain, s.t, 0.25, 0.002, 0.04)
+  thud.connect(tg)
+  tg.connect(out)
+  for (const [hz, tau, amp] of HOOD_MODES) {
+    const o = s.g.osc('sine', hz * k, s.t, s.t + d)
+    const g = s.g.gain(0)
+    perc(g.gain, s.t, amp, 0.0015, tau)
+    o.connect(g)
+    g.connect(out)
+  }
+  band(s, out, 'pink', 'bandpass', 0.9, [[0, 1700 * k], [0.02, 1100 * k]], [[0, 0], [0.0015, 0.5], [0.012, 0.1], [0.03, 0]])
+  return { end: s.t + d + 0.02 }
 }
+
+/** The hood's panel modes under Cash's stamp: [Hz, decay time constant s, peak]. */
+export const HOOD_MODES: ReadonlyArray<readonly [number, number, number]> = [
+  [430, 0.05, 0.6],
+  [710, 0.03, 0.4],
+  [1180, 0.018, 0.2],
+]
 
 /**
  * V2: Mango dizzy (the wobble event: a DUCK while off balance, and the early duck's wobble): a short slide-whistle
