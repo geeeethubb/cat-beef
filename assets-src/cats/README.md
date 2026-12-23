@@ -7,59 +7,89 @@ review.
 
 ## Hero profile (every cat)
 
-Playtest feedback: the cats "look like cardboard boxes". Two things made the slabs: the anatomy was carved from
-faceted primitives (`Gem`, six-sided `TaperPrism` limbs, flank `Chisel`s), and the 6.8k-triangle mesh was then grouped
-into designed planes of up to 73 cm² that each shaded as one flat normal, so neighbouring planes jumped in value. A
-first hero pass (24k triangles in tiny planarized planes, facet blend 0.55) went too far the other way and read as
-smooth vinyl. Every cat is now built with `--profile hero` (the default), `cat_base.glb` included:
+Playtest feedback: the cats "look like cardboard boxes". The classic profile carved the anatomy from faceted primitives
+and grouped a 6.8k-triangle mesh into designed planes of up to 73 cm² that each shaded as one flat normal. The first
+hero pass (24k triangles in tiny planarized planes) and the second (12k irregular facets, median 0.13 cm², facet blend
+0.8) read as smooth painted vinyl on stocky bodies. The current hero profile (`--profile hero`, the default for every
+cat, `cat_base.glb` included) is lean and leggy with medium, crisp facets:
 
-- **Rounded volumes.** `sdf.ROUND` (read when a primitive is constructed) mixes each faceted primitive with its smooth
-  counterpart: a `Gem` with its ellipsoid, a `TaperPrism` with a round cone of the same cross-section area, and a
-  `Chisel` cut moves out. Body 0.85 (`--round`), head 0.45 (`--round_head`), Cash's head 0.32 (`--round_head_cash`,
-  crisper cheek planes). `--tail_fluff 0.8`: the tail keeps its girth to the tip.
-- **Irregular facets.** The smoothed level set is collapse-decimated without the X mirror to 12,000 body triangles for
-  Mango and Cash (`--hero_tris 12000`) and 9,000 for `cat_base.glb` (`--base_tris 9000`), with
-  `build.hero_detail_weights` (`--hero_detail 0.15`): the face, ears and the whole mouth slot densest (0.92), the toes
-  0.55, the body the coarsest. Every triangle is its own facet; there is no planarize step. Mango: median edge 5.8 mm
-  (p90 19.6 mm), median facet 0.13 cm² (p90 1.37 cm², largest 5.9 cm²), dihedral angle between neighbours median 6.5°
-  (p90 22.6°); Cash's medians within 2% of those (largest facet 6.7 cm²); `cat_base` median edge 7.2 mm. The
-  asymmetric collapse leaves 0 non-manifold and 0 open edges on all three bodies (the symmetric collapse left 3-4
-  midline fins; the one on Mango's brisket showed as a dark triangle).
+- **Lean anatomy** (`anatomy._build_hero_body`; mesh only, no bone moved). A narrow rib cage over a deep keel that sits
+  at the elbows, a tucked waist, a slim croup, flat flanks; a slim shoulder and upper arm, a long forearm that tapers to
+  the wrist, round paws with four toes; a flat-sided haunch, a lean gaskin, a fine hock and a long metatarsus. Measured
+  on the SDF at 2.5 mm (Mango, metres; v1 is the 12k pass):
+
+  | Measure | v1 | Now |
+  |---|---|---|
+  | Withers top / width | 0.326 / 0.200 | 0.314 / 0.175 |
+  | Chest bottom at z 0.10 / brisket bottom | 0.111 / 0.106 | 0.129 / 0.114 |
+  | Mid-back top / bottom / width | 0.296 / 0.134 / 0.120 | 0.286 / 0.146 / 0.110 |
+  | Waist bottom (the tuck) | 0.139 | 0.169 |
+  | Croup width | 0.190 | 0.170 |
+  | Forearm / gaskin / metatarsus width | 0.060 / 0.048 / 0.030 | 0.043 / 0.040 / 0.025 |
+  | Tail thickness in profile | 0.050–0.078 | 0.073–0.153 |
+  | Nose to rump (SDF) | 0.59 | 0.60 |
+
+- **Fur volume.** The tail (`_hero_tail`) is a thick tube (radius 3.0 cm at the root to 4.95 cm past the middle,
+  3.45 cm at the end, `HERO_TAIL_RADII`) under 11 staggered rings of fur locks combed toward the tip (`_lock`: thin
+  triangular plates whose lifted tips break the outline into soft spikes, 5 a ring on Mango, 6 lifted further on
+  Cash's bottle brush) and an end plume. A chest ruff (`_chest_ruff`: a bib and nine locks combed down) under Mango's
+  chain; the chain guide is traced on the neck without the ruff tips, so the chain sinks into it. Cheek ruffs
+  (`_hero_cheek_ruffs`): one mass behind each jowl under three locks swept out, back and down (no crevice under the
+  eye, so no dark notch). Ears 5.3 cm tall (4.75 cm before) with a deeper hollow; the painted ear tufts stay.
+- **Hackles morph** (the ninth morph target, `hackles`, after the first eight). The fighters carry fur fins
+  (`parts.hackle_fins`: Mango 28 fins of 1.2–2.7 cm in a midline row and two staggered side rows, Cash 37 of
+  2.0–4.0 cm) whose rest positions sit 3 mm inside the back, so at 0 the back is smooth and nothing shows; the morph
+  stands them up and back out of the skin. On every cat the morph also puffs the tail (its locks move furthest, so the
+  outline gets spikier) and lifts the back's fur 3.5 mm. `cat_base.glb` gets the puff and the lift, no fins. The fins
+  are built as a separate object through the atlas and the bakes (their AO is a ramp from the skin to the tip), joined
+  into the body before rigging, and each fin copies the weights of the skin under its base. Drive it with
+  `rig.morph('hackles', w)`; a runtime that never drives it is unaffected, and `CatRig.morph` ignores a name a GLB
+  does not have.
+- **Medium facets.** The smoothed level set is collapse-decimated without the X mirror to 7,000 body triangles for
+  Mango and Cash (`--hero_tris 7000`, plus the fin triangles: 224 and 296) and 6,000 for `cat_base.glb`
+  (`--base_tris 6000`), with `build.hero_detail_weights` (`--hero_detail 0.40`, `HERO_DETAIL` body 0.02, paws 0.20,
+  head 0.30, face 0.45, ears 0.50, mouth slot 0.92, eye windows 0.80; `--hero_w "k=v,..."` overrides). Every triangle
+  is its own facet. Mango by region (median facet / p90 / largest, cm²; median dihedral between neighbours): torso
+  1.61 / 3.65 / 7.98, 14.9°; forelegs 1.47 / 2.86 / 6.61, 15.6°; hind legs 1.48 / 2.91 / 6.51, 17.1°; tail
+  1.19 / 2.71 / 6.57, 19.1°; paws 0.46, 20.4°; head 0.10 / 0.46 / 4.21, 6.1° (v1: torso 1.33 cm² at 8.5°, legs
+  0.65–0.82 cm², paws 0.15 cm², head 0.07 cm² at 4.6°). Whole body: median dihedral 10.2° (p90 41.7°; v1 6.5° and
+  22.6°), largest facet 7.98 cm² (Cash 9.34). 0 non-manifold and 0 open edges on all three bodies. The runtime facet
+  blend is 0.9 (`--facet`). The hero SDF is sampled in `build.HERO_GRID` (to z −0.405 and y 0.60): the classic box
+  cut the bigger tail plume off flat into 30–37 cm² caps.
 - **Smooth normals plus the facet.** The body ships smooth-by-angle normals (`planes.set_smooth_normals`, edges over
-  62° stay sharp: 338 on Mango) and smooth morph normals. The runtime mixes the true facet normal of the deformed
-  triangle back in (`src/render/cat/facets.ts`, the primitive extra `cbFacet`, 0.8 by `--facet`; the lab's `&facet=`
-  overrides it), so the volumes shade in soft gradients and every facet keeps a crisp edge. The patch is skipped under
-  `flatShading`, shares one program per material type (`customProgramCacheKey 'cbFacet'`), and a cloned material is
-  patched on its own (a `WeakMap` of the uniforms per material), so the spectators' cloned coats get it too.
-  `prepModel` in `cast.ts` and the lab call `applyFacetShadingTo(root)`.
+  62° stay sharp: 641 on Mango) and smooth morph normals. The runtime mixes the true facet normal of the deformed
+  triangle back in (`src/render/cat/facets.ts`, the primitive extra `cbFacet`; the lab's `&facet=` overrides it). The
+  patch is skipped under `flatShading`, shares one program per material type (`customProgramCacheKey 'cbFacet'`), and
+  a cloned material is patched on its own, so the spectators' cloned coats get it too. `prepModel` in `cast.ts` and
+  the lab call `applyFacetShadingTo(root)`.
 - **Hero head** (`anatomy.head_node(..., hero=True)`): a round forehead and a face mass that brings the face forward to
-  the eyeballs (the eyes sit in almond sockets under the brow instead of bulging from rings with an eye-bag crease),
-  one soft brow shelf per eye instead of the four-sided brow bars (no sausage rolls, no frown furrow, no forehead
-  chisel), a broad low nose bridge that starts below the brow line (no knob between the brows) and a nose leather set
-  back on it. Cash (`wedge`): narrower jowls whose side planes turn back toward the ears, lower and heavier lower
-  jowls, a narrower cheekbone block.
-- **Fur volume** (thin triangular `_tuft` plates blended into the surface): two broad cheek ruffs per side behind the
-  jaw hinge (the jaw never pulls on them), a pointed brush at the tail tip with a tuft either side, and on Mango and
-  Cash only (`hackles`) a crest of nine fight tufts along the spine from the withers to mid-back. Their ears also get
-  painted hair tufts (`ear_tuft`).
-- **Mouth.** `parts.mouth(hidden_rest=True)`: the closed mouth shows no tooth row (the incisors sit inside the lip
-  walls, the fangs shorter and further back). Each fang's tip vertex is partly skinned to the other jaw (upper tips
-  20% to `jaw`, lower tips 14% to `head`), so the fangs grow with the gape: about 1 cm upper and 6 mm lower at 35°.
-  The coat paints the gape walls gum pink (`mouth_corner`) and keeps little AO on them, the teeth, gums and tongue
-  (`mouth_ao 0.75`), so the open mouth reads pink and lit (art 03) instead of a black box. The slot's end walls, which
-  the open jaw stretches into panels at the corners of the gape, get pink along both lips and a maroon fold between
-  (`mouth_deep`), and no palate ridges (the lip colour used to cover them, and then the ridges striped them).
+  the eyeballs (almond sockets under the brow, no eye-bag crease), one soft brow shelf per eye, a broad low nose bridge
+  and the nose leather set back on it. Cash (`wedge`, `--round_head_cash 0.22`, crisper than Mango's 0.45): narrower
+  jowls whose side planes turn back toward the ears, lower and heavier lower jowls, the two-bite notch in the LEFT ear.
+- **Mouth.** `parts.mouth(hidden_rest=True)`: no tooth row at rest, the fangs grow with the gape (each tip vertex
+  partly skinned to the other jaw: upper tips 27% to `jaw`, lower tips 19% to `head`, a little thicker than before).
+  The gape walls are gum pink (`gape #a2464c`, `mouth_corner`). The slot's end walls, which the open jaw stretches at
+  the corners of the gape, are painted as the commissure (`commissure`, default on): the fur round them along both
+  lips, a deep shadowed crease down their middle (`fold_dark`) and the dark lip margin at the lips, instead of one
+  flat maroon plate.
+- **Whiskers** (`parts.whiskers`): a fan from 6° above level to 16° below, swept out to the side (the top one 6° back):
+  pointing forward and up, the near whiskers were foreshortened in the 3/4 growl close-up into a short pale stroke
+  under the eye. `WHISKER_GLOW` in `cast.ts` is 0.3.
 - **Weights.** `rig.brisket_weights`: the scapula, upper-arm and forearm weights fade out toward the midline of the
-  chest front (full at 3 cm from the midline, none within 8 mm), so the two raised forelegs of the finisher wind-up
-  pull less on the middle of the chest.
-- **Coats** (`paint.HERO_COATS`, and `paint.HERO_DEFAULT` for the sleeper and spectator coats): a soft painted key
-  light along the smooth normals (`plane_light`, +7% / −3.5%) but no plane-mean AO (the shading draws the facets now),
-  a ±3% per-facet value step and a small temperature jitter, dry brush, hair strokes along the fur flow (`hair`) and a
-  paper grain, little AO round the eyes (`eye_ao`, no eye bags) and under the jaw (`throat_ao`, no grey-brown throat
-  patch). Mango is a deeper, less pale ginger (`#b77a48` base,
-  `#9e6336` back, `#7f4621` stripes, `#dcbf98` cream); Cash a cool charcoal (`#27282b`, back `#1d1e21`) with a cool
-  sheen (`#5b5e66`) instead of the warm brown-black. Hero coats are 2048² (`--hero_res`, painted at 1×), the
-  `cat_base` coats 1024² (`--base_res`, painted at 2× and filtered down by `--base_ss 2`).
+  chest front (full at 4 cm from the midline, none within 10 mm), and the weights over the chest front
+  (`rig.brisket_region`) get three more smoothing passes, so the two raised forelegs of the finisher wind-up hand the
+  chest over across several rows of facets instead of pleating it.
+- **Coats** (`paint.HERO_COATS`, and `paint.HERO_DEFAULT` for the sleeper and spectator coats): a soft painted key along
+  the smooth normals (+7% / −3.5%), a ±3–4.5% per-facet value step and a temperature jitter, dry brush and hair strokes
+  along the fur flow, a paper grain, little AO round the eyes and under the jaw. Stripe and white edges break into
+  brush strokes along the fur flow (`stripe_break 0.28`, `white_break 0.18`); the tail rings now reach the whole
+  bushy tail (`tail_r 0.115`). Mango: base `#966f44`, back `#825c35`, stripes `#684323`, cream `#d6ba93`; in the game
+  (fur pixels of Mango's visibility mask, median) V 0.45–0.55, S 0.63–0.74, H 22.5–25.9° against art 02/03/05/08/12
+  V 0.39–0.53, S 0.67–0.70, H 23–26° (v1: V 0.55–0.60, S 0.63–0.76, H 21–25°). Cash: a cool charcoal (`#24272d`, back
+  `#1b1d22`, sheen `#5b5e66`): in the game V 0.13–0.15, S 0.36–0.38 against the art's V 0.14–0.15, S 0.35–0.37 (v1
+  S 0.38–0.42). Hero coats are 1536² (`--hero_res`, painted at 1×), the `cat_base` coats 512² (`--base_res`, painted
+  at 2× and filtered down by `--base_ss 2`): the cat textures take an estimated 33.0 MB of GPU memory with mipmaps
+  (w × h × 4 × 4/3 over the 13 cat textures in the scene) against 75.7 MB for the 2048² / 1024² coats.
 - **Own UVs.** `mango.glb` and `cash.glb` each have their own mesh and UVs; the sleeper and spectator coats share
   `cat_base.glb`'s. `--base_profile classic` (or `--profile classic` for everything) restores the designed-plane meshes,
   and `--hero_mesh planes` the earlier planarized hero mesh.
@@ -70,27 +100,27 @@ smooth vinyl. Every cat is now built with `--profile hero` (the default), `cat_b
 
 | File | Bytes | Body triangles | All triangles | Draw calls | Coat |
 |---|---|---|---|---|---|
-| `mango.glb` | 1,237,792 | 12,000 | 14,508 | 7 (unchanged) | 2048², `coat_mango.jpg` 525,238 |
-| `cash.glb` | 1,128,456 | 12,000 | 14,508 | 7 (unchanged) | 2048², `coat_cash.jpg` 415,594 |
-| `cat_base.glb` | 803,516 | 9,000 | 11,508 | 7 (unchanged) | 1024² sleeper and spectator coats |
+| `mango.glb` | 1,059,004 | 7,224 (7,000 + 224 fin) | 9,732 | 7 (unchanged) | 1536², `coat_mango.jpg` 446,381 |
+| `cash.glb` | 962,924 | 7,296 (7,000 + 296 fin) | 9,804 | 7 (unchanged) | 1536², `coat_cash.jpg` 330,270 |
+| `cat_base.glb` | 592,068 | 5,998 | 8,506 | 7 (unchanged) | 512² sleeper and spectator coats |
 
-Before this profile: 1,783,244 / 1,697,580 bytes and 23,966 / 23,964 body triangles for the first hero pass, and
-`cat_base.glb` 820,316 bytes with 6,754 classic body triangles and 512² coats.
+Before this profile (the 12k pass): 1,237,792 / 1,128,456 / 803,516 bytes, 12,000 / 12,000 / 9,000 body triangles,
+2048² hero coats and 1024² `cat_base` coats.
 
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
 |---|---|---|
-| `mango.glb` | 1,237,792 | Orange mackerel tabby. Its own mesh and UVs, embedded 2048² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, fight hackles |
-| `cash.glb` | 1,128,456 | Black tuxedo with a two-bite notch in the LEFT ear, heavier jowls and a wedge face. Its own mesh and UVs, embedded 2048² coat, yellow iris (`#f2c21a`), fight hackles |
-| `cat_base.glb` | 803,516 | Shared mesh and rig for the sleeper and spectators (no hackles). Embedded 1024² sleeper coat |
-| `coat_mango.jpg`, `coat_cash.jpg` | 525,238 / 415,594 | 2048² colour atlases (the same images are embedded in the hero GLBs) |
-| `coat_sleeper/brownTabby/black/calico/grey.jpg` | 224,442 / 221,761 / 109,399 / 230,304 / 168,533 | 1024² atlases on `cat_base.glb`'s UV layout |
-| `coats.json` | 1,596 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
+| `mango.glb` | 1,059,004 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
+| `cash.glb` | 962,924 | Black tuxedo with a two-bite notch in the LEFT ear, heavier jowls and a wedge face. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
+| `cat_base.glb` | 592,068 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² sleeper coat |
+| `coat_mango.jpg`, `coat_cash.jpg` | 446,381 / 330,270 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
+| `coat_sleeper/brownTabby/black/calico/grey.jpg` | 73,941 / 73,490 / 36,240 / 73,929 / 52,279 | 512² atlases on `cat_base.glb`'s UV layout |
+| `coats.json` | 1,591 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 5.07 MB. Mango and Cash hold 14,508 triangles each: body 12,000, eyes 2 × 440, lids
-2 × 456, mouth 524, whiskers 192. The base mesh holds 11,508 (body 9,000). That is 7 draw calls per cat plus a
-hidden LINES guide on Mango, and 4 shadow-pass draws (body, lids, mouth).
+All cat files total 3.70 MB (5.07 MB before). Mango holds 9,732 triangles: body 7,224, eyes 2 × 440, lids 2 × 456, mouth 524,
+whiskers 192; Cash 9,804; the base mesh 8,506 (body 5,998). That is 7 draw calls per cat plus a hidden LINES guide on
+Mango, and 4 shadow-pass draws (body, lids, mouth).
 
 ## Rebuild
 
@@ -98,13 +128,14 @@ Run from the repo root, with the portable Blender outside the repo:
 
 ```sh
 BL=../.cat-beef-tools/blender/blender-5.2.6-windows-x64/blender.exe
-# full build (about 13-14 min for all three on a Ryzen AI 9 365: 2-3 min a hero, 7-8 min for base with its five
+# full build (about 7.5 min for all three on a Ryzen AI 9 365: about 2.5 min a hero, 3 min for base with its five
 # coats). Writes the GLBs, coats, coats.json and _build/report.json. CATBEEF_CATS_OUT=<dir> writes to a scratch folder
 "$BL" -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- --only base,mango,cash --dump_maps
 #   hero options: --profile hero|classic (every cat), --base_profile hero|classic (cat_base only),
-#            --hero_tris 12000, --hero_res 2048, --hero_ss 1 (mango, cash), --base_tris 9000, --base_res 1024,
-#            --base_ss 2 (cat_base), --hero_detail 0.15, --hero_mesh facets|planes, --round 0.85, --round_head 0.45,
-#            --round_head_cash 0.32, --tail_fluff 0.8, --facet 0.8 (cbFacet);
+#            --hero_tris 7000, --hero_res 1536, --hero_ss 1 (mango, cash), --base_tris 6000, --base_res 512,
+#            --base_ss 2 (cat_base), --hero_detail 0.40, --hero_w "body=0.02,face=0.45" (HERO_DETAIL overrides),
+#            --hero_mesh facets|planes, --round 0.85, --round_head 0.45, --round_head_cash 0.22, --tail_fluff 0.8,
+#            --facet 0.9 (cbFacet);
 #   classic: --tris 6800 (decimation target), --res 1024 (atlas size), --ss 2 (bake and paint supersampling),
 #            --detail_factor 0.08 (head/face density bias); both: --voxel 1.5 (mm), --ao_spp 128,
 #            --dump_maps (also cache the bakes in _build/cache/ for repaint.py)
@@ -139,8 +170,8 @@ exactly like the runtime: `rebindNeutralWeights` and `limitLimbWeights` imported
 | `face` | Head close-ups |
 | `expressions` | Neutral; mouth 35° + snarl; blink (lids 58°); angry lids + brow; cheek puff; smug |
 | `coats` | All seven coats, plus Cash from the rear three-quarter |
-| `concept` | The concept-art poses as rig stress tests: 01 wide stance, 02 arched back, 04 flattened duck, 05 rear-up punch, 06 spread-eagle tumble, 08 sit with a raised paw (framed on the posed vertices) |
-| `poses`, `stress` | Jaw 35°, head roll 24°, ears back, lids closed + tilt, paw lifted, all morphs |
+| `concept` | The concept-art poses as rig stress tests: 01 wide stance, 02 arched back (with hackles 1), 04 flattened duck, 05 rear-up punch, 06 spread-eagle tumble, 08 sit with a raised paw (framed on the posed vertices) |
+| `poses`, `stress` | Jaw 35°, head roll 24°, ears back, lids closed + tilt, paw lifted, all morphs, hackles 1 (fins up, tail puffed) |
 | `checks` | Deformation close-ups: jaw profile, jaw + snarl, lids profile, lids + brow_angry, ears back, paw lifted |
 
 Parameters (defaults match the game):
@@ -156,7 +187,7 @@ Parameters (defaults match the game):
 | `&bounce=1` | `cat_base` coats get emissive = coat texture × `coats.json` `bounce` (the proposed `applyCoat` change) |
 | `&mat=normal\|albedo` | Debug shading of body, lids and mouth: shading normals, or the unlit coat |
 | `&src=<dir>` | Load the GLBs and coats from another served folder (for example a scratch build or `_build/repaint/`) |
-| `&facet=<0..1>` | Override the bodies' runtime facet blend (`cbFacet`, shipped 0.8) |
+| `&facet=<0..1>` | Override the bodies' runtime facet blend (`cbFacet`, shipped 0.9) |
 
 The page exposes `window.__lab = { ready, view(name), info() }`. `info()` reports draw calls, triangles, textures,
 `receiveShadow`, the vertices the runtime weight patches changed per mesh (`weightPatches`, 0 everywhere), and for each
@@ -175,7 +206,8 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
    profile rounds them (see above).
    - Body: rib barrel, brisket, abdomen pouch, croup, flank chisel; six-sided upper and lower legs; a six-sided tail
      tapering from 26 mm to 8 mm radius; paws 1.25× with a wrist bulge and four toe lumps; a throat fill under the jaw.
-     Hero: the tufted tail tip, and the hackle crest on the fighters.
+     Hero: the lean body, the bushy tail of locks, the chest and cheek ruffs (see above); the fighters' hackle fins
+     are a separate mesh (`parts.hackle_fins`) placed on the SDF's top line.
    - Head (classic): a faceted `Gem` cranium, a V brow, cheek, muzzle and chin planes, rounded-box whisker pads, a
      rounded inverted-triangle nose, almond eye windows with a lower-lid shelf that rises at the outer corner, thick ear
      rims with a deep hollow, and a mouth slot through the jaw hinge. Cash: head volume 1.10, wider jowls, a two-bite
@@ -213,10 +245,11 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
    chart borders and each chart is unwrapped angle-based, then the density is normalised per chart (head 1.8×) and
    everything is packed with free rotation. The mouth's small islands (red gums, white teeth, pink tongue) are packed a
    second time inflated, then shrunk back, so each keeps a moat of about 6 px per 1024: otherwise mipmaps and JPEG
-   chroma subsampling bled their colours into the neighbouring fur charts as red or white slivers. Mango: 98
-   charts (34 on the head), coverage 0.48, 9.6 px/cm on the body and 12.9 px/cm on the head
-   per 1024 px of atlas (twice that in the 2048² coat); Cash 0.47; `cat_base` 90 charts, coverage
-   0.50. 0 faces flipped after packing.
+   chroma subsampling bled their colours into the neighbouring fur charts as red or white slivers. Mango: 117
+   charts (37 on the head), coverage 0.42, 8.4 px/cm on the body and 11.3 px/cm on the head per 1024 px of atlas
+   (1.5× that in the 1536² coat); Cash 132 charts, 0.41, 8.0 and 10.8 px/cm; `cat_base` 116 charts, coverage 0.45
+   (half that density in its 512² coats). The hackle fins are packed as their own islands. 0 faces flipped after
+   packing on Mango and `cat_base`, 2 on Cash.
 6. **Bakes** (`catlib/bake.py`). Cycles EMIT bakes of position, normal, face centroid, plane centroid and part ids,
    then AO (128 spp, 5.5 cm), at the atlas size for the heroes and 2× for `cat_base` (and the classic profile). Cycles
    applies its bake margin object by object, so a part baked after the body spilled its margin over body texels within
@@ -244,7 +277,7 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
      +9% / −4%, Mango +6% / −3%; hero: along the smooth normal, +7% / −3.5%), and a value and temperature jitter
      (classic: per plane in a few steps; hero: ±3% per facet);
    - nose leather, lip line, eye rims on the upper margin and the corners only (all round on Mango), inner ears,
-     mouth interior (hero: pink gape walls, a maroon fold on the end walls);
+     mouth interior (hero: pink gape walls, the commissure crease on the end walls);
    - lids painted with the fur around the eye (sampled 1.3× out from the eye centre); only the last 1.5 mm is dark
      (about 2.4 mm on Mango);
    - warm-tinted AO (classic: 0.72 on the body and 0.45 on white or cream fur and the throat, partly the mean AO of
@@ -254,7 +287,8 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
    The optional per-coat keys are listed above `COATS` and `HERO_COATS`.
 8. **Rig** (`catlib/rig.py`). The contract armature `rig` (46 bones, identity rest). Weights are geometric, with region
    labels from the SDF nodes, and the runtime's limb falloff (`LIMB_RULES`, the same numbers as `limitLimbWeights` in
-   `cast.ts`) is baked in before the top-4 normalisation, then `brisket_weights` (hero). There are 8 shape keys.
+   `cast.ts`) is baked in before the top-4 normalisation, then `brisket_weights` and the chest-front smoothing (hero),
+   then the fin weights. There are 9 shape keys (`rig.MORPH_NAMES`, contract order).
 9. **Export** (`catlib/export.py`). Blender glTF export with normals (`export_morph_normal=False`), followed by a JSON
    post-process that:
    - reorders bone nodes so three.js keeps their exact names;
@@ -295,12 +329,14 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
   - `fur_parts` (lids and mouth, double-sided): the same atlas and factors.
   - `eye` (single-sided): iris texture × tint, emissive = iris texture × 0.28 tint, roughness 0.22.
   - `whisker`: untextured, double-sided. `prepModel` in `cast.ts` (and the cat lab) adds emissive = colour ×
-    `WHISKER_GLOW` (0.45): swept back along the cheek in the growl, a whisker otherwise shows its unlit side and
-    reads as a dark streak from the eye.
+    `WHISKER_GLOW` (0.3): swept back along the cheek in the growl, a whisker otherwise shows its unlit side and
+    reads as a dark streak from the eye (0.45 lit the near whiskers into a pale stroke under the eye).
 - **Morph targets.** On `body` only, in this order: `cheek_puff_L`, `cheek_puff_R`, `snarl`, `mouth_wu`, `smug`,
-  `brow_angry`, `brow_up`, `nose_wrinkle`.
-- **Chain guide.** A LINES loop of 24 points, parented to bone `neck`. At rest it spans y 0.217–0.332 and z
-  0.119–0.203, ±0.067 in x. It is meant to be hidden and sampled.
+  `brow_angry`, `brow_up`, `nose_wrinkle`, `hackles` (added after the first eight, whose order is unchanged; see
+  Hackles morph). Every cat body carries all nine, so the cats share one morph count in the program cache.
+- **Chain guide.** A LINES loop of 24 points, parented to bone `neck`. At rest it spans y 0.199–0.326 and z
+  0.123–0.217, ±0.057 in x (the slimmer neck; 0.217–0.332, 0.119–0.203 and ±0.065 before). It is meant to be hidden
+  and sampled.
 - **Coats.** The sleeper, brown tabby, black, calico and grey coats map onto `cat_base.glb` only (`coats.json` `glb`).
   `coat_mango.jpg` maps only onto `mango.glb` and `coat_cash.jpg` only onto `cash.glb`: each has its own mesh and UVs,
   so no other coat may go on them. Load coats with `flipY = false` and sRGB colour space.
@@ -330,46 +366,52 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
    whiskers.
 10. **Facet blend.** Keep `applyFacetShadingTo(root)` in `prepModel` (after any material clone or coat swap is fine:
     clones are patched on their own). Without it the cats render smooth.
-11. The `catbeef-blender` skill still says the cat bodies ship without NORMAL and does not mention the head proxies;
-    both are out of date (see Normals and Head proxies).
+11. The `catbeef-blender` skill still says the cat bodies ship without NORMAL and does not mention the head proxies
+    or the hackles morph; all three are out of date (see Normals, Head proxies and Hackles morph).
+12. **Hackles.** Drive `rig.morph('hackles', w)` with the fight stance (0 at rest, 1 in the arched face-off of art 02)
+    instead of, or on top of, the bone-scale hackles in `tuning.ts` (`faceOff.hackles` scales the spine, `tailPuff`
+    tail_1); the morph already puffs the tail, so a 1.32 tail scale on top of it doubles the puff.
 
 ## Contract deviations
 
-None to the bone names, hierarchy, rest positions, morph names or mesh names. Measured at rest on the shipped bodies
-against the `proportions` guidance (nose to rump: the nose tip to the rearmost midline point 0.12–0.22 m up;
-withers: the midline skin line over the upper-arm joints; head width: across the head in front of the neck, cheek
-ruffs included):
+None to the bone names, hierarchy or rest positions, the mesh names or the first eight morph names; the morph list
+gains `hackles` after them (backwards compatible: a GLB without it still binds, `CatRig.morph` ignores a missing name,
+and the actor reads the list from the contract). Measured at rest on the shipped bodies against the `proportions`
+guidance (nose to rump: the nose tip to the rearmost midline point 0.12–0.22 m up; withers: the highest midline
+skin point over the upper-arm joints; head width: across the head in front of the neck, cheek ruffs included):
 
-| Measure | Contract | Mango / base | Cash |
-|---|---|---|---|
-| Ear tip height | 0.42 | 0.426 | 0.426 |
-| Nose to rump | 0.575 | 0.570 | 0.572 |
-| Withers skin line (midline) | 0.285 shoulder height | 0.337 | 0.340 |
-| Head width including jowls | 0.13 | 0.167 | 0.171 |
+| Measure | Contract | Mango / base | Cash | v1 Mango / Cash |
+|---|---|---|---|---|
+| Ear tip height | 0.42 | 0.431 | 0.431 | 0.426 / 0.426 |
+| Nose to rump | 0.575 | 0.562 | 0.554 | 0.570 / 0.564 |
+| Withers skin line (midline) | 0.285 shoulder height | 0.320 | 0.320 | 0.324 / 0.334 |
+| Head width including jowls and ruffs | 0.13 | 0.179 | 0.184 | 0.167 / 0.171 |
 
-The withers sit higher because the thick neck and scruff blend over the shoulders. The heads are wider on purpose: the
-art calls for big jowly cheeks and ruffs, and Cash is the heavier cat.
+The withers sit higher than the shoulder joint because the neck and scruff blend over the shoulders. The heads are
+wider on purpose: the art calls for jowly cheeks with full ruffs. Nose to rump is shorter than before because the
+croup is slimmer; the legs, the reach and the joint positions are unchanged, so every pose, IK target and the combat
+reach (`ARM_REACH` in `actions.ts`, 0.172 m) still hold.
 
 ## Known gaps vs the concept art
 
-- **Facet scale.** The concept's planes are fewer and bigger on the body (art 08 and 12: hand-cut planes with soft
-  light inside each); the shipped facets are irregular decimation triangles (median about 0.13 cm²), so the body reads
-  as a faceted low-poly sculpt rather than designed planes, and at the game lens the facets are texture-scale.
-- **Coat value.** Mango is deeper than before but still lighter and more saturated than the art in game: median fur
-  value about 0.59 at the fight lens against about 0.46–0.50 on art 02 and 03 (the stage's cool fill and tone mapping
-  account for part of it).
-- **Cash's wedge.** Narrower jowls and angled cheek planes, but the face is still rounder and wider than art 08's
-  wedge.
-- **Brisket in the finisher wind-up.** With both forelegs raised (about 6.9–7.2 s of the attract round) a horizontal
-  crease with pleated facets still shows between the forelegs; `rig.brisket_weights` made it smaller, not gone. It is
-  linear-blend skinning of the chest under two raised forearms; a corrective shape or a pose change would fix it.
-- **Gape in profile.** In the growl (about 1.9 s of the attract round, seen from the side) the near end wall of the
-  mouth slot, stretched by the open jaw, fills the side of the gape as a flat maroon panel with vertical shading bands.
-  Art 03 shows the cheek and lip line there. Paint can only darken it (both faces of the wall share texels); a
-  commissure fold in the mouth mesh, lip skin from the upper fang back to the corner, would fix it.
-- **Fur volume.** No chest ruff (the chain sits there), the hackles are static geometry (raised in every state, no
-  morph) and read as a saw-tooth crest on Cash in profile, the tail brush is small next to art 02's bushy tail, and the
-  long-haired grey coat stays short-haired.
+- **Facet scale.** The planes are medium now (torso median 1.6 cm², legs 1.5 cm², largest 8–9 cm²), but they are
+  still decimation triangles, not the concept's hand-cut polygons: art 08 and 12 show fewer, bigger planes on the
+  body (several cm across) with fur brushwork inside each. More body triangles would round the volumes back into
+  vinyl; fewer would start to read as slabs.
+- **Coat pattern.** The stripes wrap the body and run as rings on the legs and the tail, the forehead M and cheek bars
+  are painted, and the stripe edges break into strokes, but the flank bands are still bolder and more regular than
+  art 02's, and the brushwork is finer than the planes, so at the combat lens the fur reads as painted rather than
+  sculpted.
+- **Gape in profile.** The end walls of the mouth slot still stretch into a panel at the corners of the open jaw; they
+  are painted as the commissure now (fur at the lips, a dark crease between), not a maroon plate, but a real
+  commissure fold (lip skin from the upper fang back to the corner, folding inward as the jaw opens) needs mouth
+  geometry and weights that do not exist yet. The long thin wall triangles also shade in vertical bands.
+- **Brisket in the finisher wind-up.** With both forelegs raised (about 6.95–7.25 s of the attract round) the chest
+  bulges smoothly instead of pleating, but a soft horizontal crease remains under the chest ruff.
+- **Tails.** The bushy tails read big and spiky, as in art 02 and 08; Cash's dark bottle brush can read as a mass of
+  black shards against the dark set in the KO close-up.
+- **Hackles.** The fins are in the GLBs and the morph raises them, but nothing drives `hackles` yet: the fight stance
+  still uses the bone-scale hackles in `tuning.ts` (spine 1.035, tail puff 1.32).
 - The rest stance is upright and level; the low, wide, menacing stances come from runtime poses (see the `concept`
   view).
 - Under the stage's current cool fill, planes facing down or away from the key still read grey-brown on the heroes
