@@ -99,8 +99,9 @@ curl -s "http://127.0.0.1:<ctl>/finish"
 the pointerdown of a CDP touch is trusted, pointerType touch, and its timeStamp equals the paused fake
 `performance.now()`; a DUCK pressed at a known game time is logged by `__catbeef.presses()` at that time (error
 0 ms, the budget was one 60 Hz frame) in the lesson and in the first real warning, and the round judged both as
-dodges at that time; the title tap is logged as the playful BAP at its game time; 214 frames for 7.11 s
-(frames / 30 = 7.13 s, one frame per started 1/30 s); `match.mp4` has all 214 frames at 30/1 fps.
+dodges at that time; the title tap is logged as the playful BAP at its game time; 214 frames for 7.11 s and 213
+for 7.09 s in two runs (frames / 30 = 7.13 s and 7.10 s, one frame per started 1/30 s); `match.mp4` has every
+frame at 30/1 fps. The stepper also ran at 360x800 and 430x932 (views 812x320 and 828x320, pads found by class).
 
 ### The cost of one stepped match (measured, one agent)
 
@@ -114,13 +115,27 @@ the result, REMATCH, a second fight won by KO, the result, REMATCH into a third 
 * All in (tool calls, JSON answers, the agent's short notes): about 15,000 tokens a match when the fight ends in
   a KO in 10-15 s. A fight that runs the full 25 s at 400 ms steps needs about 65 steps and 15-20 presses, about
   35,000-40,000 tokens. Two matches per agent fit in 30,000-80,000 tokens of play.
-* Wall time: stepping costs 1.2-2x the game time it covers (one screenshot and one JPEG per 1/30 s, more under
-  load), plus the agent's thinking. The session above took 9 minutes of wall time for 27.7 s of game time.
+* Wall time: a step costs 1.3-3x the game time it covers (one screenshot per 1/30 s and one ffmpeg call per
+  view; a 400 ms step took 0.7-1.8 s, a 3 s step 4.4 s, more under load), plus the agent's thinking. The session
+  above took 9 minutes of wall time for 27.7 s of game time.
 * Disk: frames are about 45 KB each (390x844 JPEG), 1,350 KB per game second, about 40-80 MB a match; views
   about 40 KB each. Keep them under captures/ (git-ignored).
 
-Default step 400 ms with 4 frames: the 850 ms warning always shows in at least two frames of one view and a DUCK
-pressed at the end of that step lands inside it; a reply (950 ms) the same.
+Default step 400 ms with 4 frames 100 ms apart: a DUCK pressed after the step in which the 850 ms warning first
+shows lands at most 400 ms into it, and one step later at most 800 ms in, still inside; a BAP after the step that
+shows the reply (950 ms) the same.
+
+### Briefing a player agent
+
+Give it the control port, the honesty label above and the API table, and tell it to decide from the views and
+looks only: no reading `summary.json`, `log.jsonl`, the game's source or its window state before `/finish`, and
+no rules beyond what the game itself shows (the lesson teaches the two pads). Ask it to note, per step, what it saw
+and why it pressed, so a reviewer can check its reading against `match.mp4` afterwards. One agent per stepper
+process and port; each session needs its own `--out` folder.
+
+On the build this was made on, a pad sometimes vanishes from the picture after a press in a rematch fight while
+its button still takes touches (see the bots' "pads not shown"). A person would tap where it was; `/press` still
+finds the button's box, and its answer says what the finger landed on.
 
 ## Real-time scripted players (bots)
 
@@ -153,4 +168,7 @@ real time; it loads the machine, so do not read latency from a video run) to `<p
 pressed look (the squash transform, or the face's dip with reduced motion). It is reported as the callback time
 minus the stamp (`medianMs`, `p95Ms`) and as the frame timestamp minus the stamp (`rafMedianMs`, `rafP95Ms`). A
 press whose pad never shows its pressed look within 30 frames counts under "pads not shown". It is not
-event-to-next-paint and not touch-to-photon (that needs a camera filming a phone).
+event-to-next-paint and not touch-to-photon (that needs a camera filming a phone). Measured here (two runs of
+all seven profiles, 3 matches each, production build, a desktop shared with other agents): about 1,030 samples
+per run, p50 40-41 ms and p95 about 50 ms, nearly all in the first frame after the press; it is the event's
+wait for the next frame on a loaded machine, not a phone figure.
