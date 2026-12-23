@@ -194,7 +194,12 @@ export async function startApp(): Promise<void> {
     outcome = null
     sleeperResult = false
     sleeperSeenAt = NaN
-    job = null // a new round drops any catch-up still running (a tap on the title during a demo's skip-in)
+    if (job) {
+      // a new round drops any catch-up still running (a tap on the title during a demo's skip-in); the loop slept
+      // through it
+      job = null
+      wake()
+    }
     audio.stopAll(t)
     round.start(t)
     roundAt = t
@@ -237,10 +242,10 @@ export async function startApp(): Promise<void> {
    * and is nearly all of the cost, runs every `strideMs` until the last flow.catchUp.tailMs and then
    * every step, so the scene lands where a live run leaves it. Nothing sounds. It runs as a job in slices of
    * render.catchUpSliceMs, back to back as their own tasks (a message per slice, not a frame per slice), so
-   * input is handled between slices and no task blocks the main thread for long, while the whole takes about
-   * as long as in one go; meanwhile the last frame stays up (nothing is drawn or stepped). The steps are those
-   * of one uninterrupted run, so the scene and the replay land exactly where they did. Capture mode runs it at
-   * once. `done` runs after the last pose.
+   * input is handled between slices and no task blocks the main thread for long; meanwhile the last frame stays
+   * up and the frame loop sleeps (no frame work between slices), and the slice that lands wakes it. The steps
+   * are those of one uninterrupted run, so the scene and the replay land exactly where they did. Capture mode
+   * runs it at once. `done` runs after the last pose.
    */
   function catchUp(kind: string, from: number, to: number | (() => number), strideMs: number, simAt: (t: number) => void, done: () => void = () => undefined): void {
     job = { kind, from, s: from, posed: from, poses: 1, to: typeof to === 'number' ? () => to : to, strideMs, simAt, done, ms: 0, slices: 0, wall: performance.now() }
@@ -258,8 +263,11 @@ export async function startApp(): Promise<void> {
   slicer.port1.onmessage = () => {
     sliceQueued = false
     if (!job || manual || paused()) return
-    if (runCatchUp(budget.catchUpSliceMs) && !job) wake() // landed: the next frame shows what comes next
-    else nextSlice()
+    if (runCatchUp(budget.catchUpSliceMs) && !job) {
+      // landed: the next frame shows what comes next (its interval spans the catch-up, not render cost)
+      governor.quiet(performance.now() + budget.quietMs.catchUp)
+      wake()
+    } else nextSlice()
   }
   interface CatchUpJob extends CatchUpCursor {
     kind: string
@@ -268,7 +276,7 @@ export async function startApp(): Promise<void> {
     strideMs: number
     simAt: (t: number) => void
     done: () => void
-    /** Main-thread ms so far, frames it ran in, wall clock at the start. */
+    /** Main-thread ms so far, slices it ran in, wall clock at the start. */
     ms: number
     slices: number
     wall: number
@@ -303,7 +311,7 @@ export async function startApp(): Promise<void> {
   }
   /**
    * Recent catch-ups (probes): what ran, how much sim time, how many director updates, main-thread ms in all,
-   * and the wall time from start to landing over how many frames.
+   * and the wall time from start to landing over how many slices.
    */
   const catchUps: Array<{ kind: string; simMs: number; poses: number; ms: number; wallMs: number; slices: number }> = []
 
@@ -840,17 +848,21 @@ export async function startApp(): Promise<void> {
       return
     }
     if (job) {
-      // a catch-up is running (in slices between frames): the last frame stays up and nothing steps until it lands;
-      // the HUD shows it is busy if it takes a while
+      // a catch-up is running (its slices are tasks of their own): the last frame stays up, the HUD shows it is busy
+      // if it takes a while, and the loop sleeps until the slice that lands wakes it (no frame work between slices,
+      // so the catch-up's wall time stays close to its work)
       hud.busy(true)
-      governor.quiet(realNow + budget.quietMs.catchUp)
-      return next()
+      return
     }
     if (!meter.shouldDraw(realNow, lastDrawn, inputDirty || canvasDirty || resizePending)) return next()
     inputDirty = false
     const now = clock(realNow)
     step(now)
-    if (job) return next() // the step started a catch-up (the title's next demo): keep the last frame up
+    if (job) {
+      // the step started a catch-up (the title's next demo): keep the last frame up and sleep until it lands
+      hud.busy(true)
+      return
+    }
     hud.busy(false)
     hud.update(buildView(now))
     applySize()

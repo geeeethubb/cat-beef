@@ -283,7 +283,7 @@ export const render = {
    * (10 pairs, -0.9 to +6.0 ms).
    */
   sampleEvery: 4,
-  /** Frames the governor does not judge (ms): after the first frame, a resume or a restored context, and after a catch-up slice, a tap or a camera cut. */
+  /** Frames the governor does not judge (ms): after the first frame, a resume or a restored context, and after a catch-up lands, a tap or a camera cut. */
   quietMs: { boot: 3000, resume: 1500, catchUp: 500, tap: 300, cut: 400 },
   /** A camera move between drawn frames this big is a cut (metres, degrees of fov). */
   cut: { moveM: 0.35, fovDeg: 2 },
