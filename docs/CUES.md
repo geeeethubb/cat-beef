@@ -2,7 +2,7 @@
 
 The cats are real cats. Every creature voice (Cash's LAWULAWU, Mango's growl and hurt, the reactions, hisses, spits, grumbles, purrs, startles and the spectators) plays from a bank of public-domain cat recordings: one MP3 sprite, decoded once (see [The voice bank](#the-voice-bank-recorded-cats); sources and licences in `assets-src/audio/SOURCES.md`). Everything else is original WebAudio synthesis in `src/audio/`. Transients such as smacks, slaps, chain ticks and the box crash are generated as seeded PCM in JavaScript, once per context; the rest is a live node graph. Until the bank is decoded, and if it ever fails to load, each creature cue plays its synthesized voice instead, so nothing goes silent. The registry in `src/audio/cues.ts` is the single tuning table for gain, cooldown, voice limit, pitch variation and the contact ducks; the held growl's shape and the layers' levels are `audio.growl` and `audio.layerDb` in `src/tuning.ts`. This sheet describes them.
 
-**The rule:** the tell is **silence**. On `tellStart` the la-wu is chopped (8 ms fade), the growl, charge ting, ring shimmer and spectators are choked, and the street bed ducks 10–12 dB for about 0.5 s. Nothing is triggered on the tell. The first sound after it is the player's own duck.
+**The rule:** the tell is **silence**. Cash's phrase is planned to end 10 ms before the tell (V2; faded if it must be cut). On `tellStart` anything left of it is chopped (20 ms fade; the V1 la-wu 8 ms), the growl, charge ting, ring shimmer and spectators are choked, and the street bed ducks 10–12 dB for about 0.5 s. Nothing is triggered on the tell. The first sound after it is the player's own duck.
 
 Levels come from offline renders. The setup is Edge, OfflineAudioContext at 48 kHz, cue trim and bus included, limiter off, default parameters. "Phone" is the loudest 400 ms RMS of a mono, 350 Hz high-passed signal. It approximates a phone speaker and is the number that was calibrated. The reference is Cash's chew at about −18.5 dB phone.
 
@@ -72,6 +72,182 @@ The decoded clips: onset to loop at 70–350 Hz −0.3 to +0.3 dB (it was +3.0 t
 
 The gapped loops were cut across the pauses between a long growl's breaths: three of the five held a near-silence of 175–435 ms (33–46 dB under), and a hold whose loop started near one went quiet. The loops now come from stretches voiced all the way through, levelled on the phone band to the onset takes' body, and the onset hands over with an equal-power crossfade. The build stops if any 50 ms of a loop falls 15 dB under its median, before or after the codec. `tests/audio-loops.test.ts` checks every loop in the decoded sprite (`assets-src/audio/levels.json`, tied to the sprite by its SHA-256). It also models 24 holds on the real engine and checks them: the body's median at most 1 dB under the bite, any 100 ms at most 3 dB under, any 50 ms at most 5 dB under, and no fade after the first half second. These are measurements only. Nobody has listened to it yet.
 
+## V2 sound
+
+None of this has been checked by ear. Every figure below comes from offline renders, loudness meters, envelopes, pitch tracks and spectrograms. They are evidence about level, timing and shape, not a listening test.
+
+### Cash's chew voice: one whole recorded yowl per breath
+
+V1 complaint: the cats sounded like "robots choking in water". The suspects in the V1 chain (`lawu`) were:
+
+- every yowl pitched to 330 Hz with its contour flattened;
+- each yowl cut into a la and a wu, each with a synthetic glide on top;
+- roughened "hot" takes near the tell;
+- a synthesized wet gum smack on every beat.
+
+V2 (`cashPhrase`, the default in both modes) plays one of seven whole yowls of one tom (`bsb-0903`, CC0, see `assets-src/audio/SOURCES.md`). Each is cut at its own onset and offset, faded 6/30 ms and levelled to −21 dB phone, with no change of pitch or speed and no roughening (`assets-src/audio/phrases.py` → `public/assets/audio/phrases.mp3`, 92 KiB, 9.39 s). Each take carries its jaw annotation every 10 ms (`src/audio/samples/phrases.ts`):
+
+- the opening, from level and vowel brightness;
+- the lip rounding (the "oww");
+- the peaks, the closures and its native pitch.
+
+`python -E -P assets-src/audio/phrases.py --preview` writes each take as a WAV to `captures/audio/phrases/`, and `assets-src/audio/phrases_sheet.py` draws their sheet: spectrogram, level and jaw curve per take (not committed).
+
+| Take | Length | Native f0 | Jaw peaks (ms) | Closures (ms) |
+|---|---|---|---|---|
+| cash.phrase.0 | 1.44 s | 412 Hz | 110, 290 | 400, 1430 |
+| cash.phrase.1 | 1.02 s | 412 Hz | 130, 270 | 420, 1010 |
+| cash.phrase.2 | 0.73 s | 367 Hz | 140, 370 | 540, 720 |
+| cash.phrase.3 | 0.62 s | 352 Hz | 140 | 550, 620 |
+| cash.phrase.4 | 2.36 s | 310 Hz | 80, 200 | 680, 2350 |
+| cash.phrase.5 | 1.74 s | 338 Hz | 80, 260 | 1620, 1730 |
+| cash.phrase.6 | 0.88 s | 364 Hz | 290 | 430, 880 |
+
+**The plan** (`phrasePlan` in `src/audio/pattern.ts`, `PHRASE_TIMING`) is deterministic for a seed and is shared by the jaw and the sound:
+
+- One phrase per breath, never restarted on a jaw tick.
+- It starts 40 ms into the chew, or 70 ms after Mango's grumble.
+- It is a take that fits the room before the tell, picked so the room left over is at most 150 ms.
+- Failing that, a longer take is cut by a 90 ms raised-cosine fade so it ends 10 ms before the tell.
+- The silence before the tell never opens early, or an early duck would read as a flinch.
+- The next chew avoids the last takes.
+- `?chew=C` plays two different takes a breath (140–260 ms) apart.
+- `?chew=A` brings back the V1 chain for comparison.
+
+The director (`chewStart`, `chewResume`, the loss gloat in `adoptBeats`) schedules `cashPhrase` 90 ms ahead. It hands the same plan to the renderer as `ChewPlan.voice` (`JawTrack`s). `tell()` still chokes a phrase with a 20 ms fade.
+
+**The jaw** (`src/render/cat/actor.ts` `chewVoice`, `acting.chew` in `src/tuning.ts`):
+
+- It opens on the take's own curve.
+- The `snarl` and `mouth_wu` morphs follow the opening and the rounding.
+- It shuts over 60 ms after the phrase.
+- Between and after phrases the gum chew runs: a 2.3 Hz sideways grind, cheek puffs and a head tilt.
+- Each peak flicks an ear 140 ms later, alternating sides.
+
+**Mango's taunt** (`mangoTaunt`) is the first 320 ms of one of his recorded grumbles, 3 semitones down (±0.3), with an 8 ms fade in and a 90 ms fade out. Cash answers 70 ms after it ends. It is planned only when Cash's phrase still fits before the tell, so the silent tell is kept.
+
+**The street under the voices** (`VOICE_DUCK`): while Cash's phrase, Mango's taunt, a grumble or Mango's hurt sounds, the ambience and the train ease down 3 dB (120 ms in, 300 ms out, held to the voice's end).
+
+### Cash's chew against V1
+
+Seed 7, `attract`, the same round as V1's review pack (`round.wav` at 522a909). The V1 chain kept as `?chew=A` measures the same as V1's own render, so A is a fair stand-in for V1.
+
+| Round | Integrated (LUFS) | LRA (LU) | Peak (dBFS) |
+|---|---|---|---|
+| V1 round.wav (522a909) | −16.1 | 5.5 | −5.1 |
+| V2, this branch | −16.1 | 5.5 | −4.8 |
+| The V1 chain in V2 (`?chew=A`) | −15.9 | 5.6 | −4.8 |
+
+Cash's voice alone, rendered with no street from the round's own calls:
+
+| Chew | Voice | Phone, loudest 400 ms | Onsets (a 6 dB rise in 6 ms) | Pitch: median, 5–95 % range, voiced share |
+|---|---|---|---|---|
+| 1 (1400–2210 ms, to the bap) | V1 chain | −21.7 dB | 9 | 321 Hz, 3.7 st, 80 % |
+| 1 | V2 | −19.4 dB | 1 | 448 Hz, 6.4 st, 37 % (the phrase starts at 1870 ms) |
+| 2 (4585–5629 ms, to the tell) | V1 chain | −18.7 dB | 9 | 339 Hz, 3.4 st, 85 % |
+| 2 | V2 | −18.7 dB | 1 | 364 Hz, 2.7 st, 84 % |
+
+The V1 chain's onsets come in pairs 25–40 ms apart: a syllable, then its smack. V2 has one onset per chew, the yowl's own start, at the yowl's own pitch.
+
+### A/B/C, matched in loudness
+
+`node tools/abc-audition.mjs --base <dev server> --plan loss --seed 7 --to 17000` renders the round three ways (A: V1 chain, B: one whole yowl per breath, C: two yowls a breath apart). Each version is rendered twice: Cash's voice alone (no street) and the whole mix. Each clip is measured with ffmpeg's EBU R128 filter and turned down to the quietest of its kind. None is ever made louder. The clips and `loudness.md` go to `captures/v2sound/abc/` (git-ignored).
+
+| Version | Kind | Integrated before (LUFS) | Gain (dB) | After (LUFS) | LRA (LU) | Peak after (dBFS) | Cash voice plays |
+|---|---|---|---|---|---|---|---|
+| A | voice | −18.0 | −1.0 | −19.0 | 1.8 | −7.1 | 48 |
+| B | voice | −19.0 | 0.0 | −19.0 | 5.8 | −6.0 | 5 |
+| C | voice | −18.7 | −0.3 | −19.0 | 4.2 | −6.5 | 8 |
+| A | mix | −16.3 | −1.2 | −17.5 | 1.6 | −6.5 | 48 |
+| B | mix | −17.4 | −0.1 | −17.5 | 3.5 | −5.4 | 5 |
+| C | mix | −17.5 | 0.0 | −17.5 | 2.5 | −5.3 | 8 |
+
+To listen, open `/lab/audition.html` on the dev server. It is dev only: the production build has `index.html` and its bundle only. The page plays the six clips under letters shuffled per kind on every load, the whole round or one chew. Make one pick per kind, then press reveal. It uses no microphone and sends nothing. B ships because it removes every suspect above; whether it sounds better has not been heard yet.
+
+### One encounter, cue by cue
+
+Seed 7, `loss`, B. The onsets come from the offline render's debug log (sim ms). The tell's silence holds 460 ms in each exchange. Every phrase ends 10 ms before its tell.
+
+| Sim ms | Game event | Cue onset (take; end) |
+|---|---|---|
+| 1400 | chewStart (1854 ms) | |
+| 1480 | | mangoTaunt (mango.grumble.3, rate 0.843; ends 1800) |
+| 1870 | | cashPhrase (cash.phrase.0, faded; ends 3244) |
+| 3254 | tellStart | `tell()`: the street ducks, voices are choked |
+| 3714 | struck, exchangeEnd | struck (ends 4020) |
+| 3759 | | catSpit, Cash (spit.0; +45 ms) |
+| 3809 | | collarTick (+95 ms) |
+| 3834 | | mangoHurt (mango.hurt.3; +120 ms) |
+| 3874 | | spectatorOoh (crowd.6) |
+| 4474 | chewStart (1646 ms) | |
+| 4514 | | cashPhrase (cash.phrase.5; ends 6110) |
+| 6120 | tellStart | `tell()` |
+| 6580 | struck | struck, catSpit 6625, collarTick 6675, mangoHurt 6700, spectatorOoh 6776 |
+| 7340 | chewStart (1790 ms) | |
+| 7380 | | cashPhrase (cash.phrase.4, faded; ends 9120) |
+| 8417 | | trainPass |
+| 9130 | tellStart | `tell()` |
+| 9590 | struck | struck, catSpit 9635, collarTick 9685, mangoHurt 9710, spectatorOoh 9767 |
+| 10350 | chewStart (1428 ms) | |
+| 10762 | | mangoTaunt (mango.grumble.1; ends 11082) |
+| 11152 | | cashPhrase (cash.phrase.3; ends 11768) |
+| 11778 | tellStart | `tell()` |
+| 12238 | struck, roundEnd (loss) | struck, catSpit 12283, collarTick 12333, mangoHurt 12358, spectatorOoh 12399 |
+| 13138 | | loseSting |
+| 13392 | (the loss gloat) | cashPhrase (cash.phrase.4; ends 15748) |
+
+### Contacts and voices
+
+- **The BIG SLAP leads the hits.** The finisher's split is in `audio.finisher` (`src/tuning.ts`):
+  - three paws 18 ms apart;
+  - the paws, the crack and the thwack driven through a tanh (span 4, body 0.8) after a 300 Hz high-pass;
+  - the boom, punch and room 60 ms later and lower;
+  - the cue at 0 dB.
+
+  Over 20 rounds (`attract`, `clean`, `whiff`, `bapko`; seeds 7, 3, 11, 23, 42), the loudest 50 ms in the phone band, own sound (the mix minus the mix without it):
+
+  | Cue | n | Before (V1) | Now |
+  |---|---|---|---|
+  | BIG SLAP | 15 | −14.0 to −13.4 dB | −10.4 to −10.0 dB |
+  | Counter slaps | 45 | −12.3 to −11.3 dB | unchanged |
+  | Bap hit | 10 | −11.9 to −11.5 dB | unchanged |
+
+  Its lead over the loudest counter slap is small, at least 0.9 dB, because the master compressor holds every hit near −11 dB. Alone with the limiter off it peaks at −0.9 dBFS.
+- **Cash's spit lands 45 ms after his strike** (the `struck` layer, as Mango's on his bap). At 0 ms the spit's own attack came 16 ms after the slap's and 4 dB over it, which made one fused hit. The order is now: the slap, the spit (+45 ms), the collar tick (+95 ms), Mango's hurt (+120 ms). The collar tick always follows the impact.
+- **One mouth** (`CueDef.mouth`, `CASH_MOUTH` in `cues.ts`). As Cash's phrase starts, his own grumble, hiss or reaction still sounding fades out over 60 ms and is silent at the onset. After the cheap shot his grumble (3793–4480 ms) ran 151–255 ms into the next phrase in 4 of 5 `attract` seeds. In the phrase's first 250 ms the grumble's loudest 50 ms (phone band) fell from −21.1 to −24.2 dB to under −44.6 dB, below the street bed alone (−32).
+- **The reply duck spares the growl.** `REPLY_DUCK` dips Mango's grumble and the crowd while Cash grumbles back, never the player's growl. A growl re-pressed during the grumble came in 6 dB down (`tests/audio-duck.test.ts`).
+
+### clack: the beginner mode's blocked bap
+
+`play('clack', t, { pan? })`: a hollow paw-on-paw knock, short and woody, fully synthesized.
+
+- three damped modes: 720 Hz (τ 40 ms), 1620 Hz (18 ms) and 2950 Hz (9 ms);
+- a 1 ms noise tap band-passed at 2.4 kHz;
+- a 170 Hz pad thump (τ 14 ms);
+- panned 0.12, 0.16 s long, on the sfx bus at −3 dB, cooldown 60 ms, 2 voices, ±0.6 st;
+- alone: peak −7.9 dBFS, phone −27.6 dB over 400 ms, −18.9 dB over 50 ms.
+
+It has no voice and needs no recording, so it plays even when both sprites failed. The integrator wires it to the beginner mode's blocked bap at the paws' contact.
+
+### No synthesized creature; the debug log; failure modes
+
+Every cat cue names the recording it needs (`CueDef.needs`: `'bank'` for `cats.mp3`, `'phrases'` for `phrases.mp3`). Until that sprite is decoded, or if it failed, the cue plays nothing. The jaw, the tell and the rest of the round are unchanged, and the street and every contact still sound. The synthesized voices remain only behind `setSynthFallback(true)` (the lab's **real cats** switch). Both sprites are preloaded by `prewarm()` and `unlock()`. An offline render waits for them, up to 10 s.
+
+`?audiodebug=1` logs every voice the engine starts or skips to the console and to `window.__catbeefAudioDebug.log`. Each entry has the cue, the sim time and start, the source (recorded, synth, silent), both sprites' decode state, the take, the pitch ratio, the voices sounding on the voice bus, the smack count, and why a voice was skipped.
+
+`e2e/audio.spec.ts` (phone-390) checks the decoded audio itself, `loss` seed 7:
+
+| Case | Result |
+|---|---|
+| Cold load | Both sprites decoded: `cats.mp3` 678,400 bytes, `phrases.mp3` 94,563 bytes and 9.39 s, decoded in 14 ms, sync pulse 1.000. One recorded phrase this chew, rate 1, no smack. The voice bus is −25.5 dB in the phone band against a −33.3 dB street. |
+| Reload | Both sprites asked for again (HTTP 200, about 6 ms) and decoded. The chew renders the same to 0.01 dB. |
+| Offline after decode | Nothing refetched. The first chew renders as it did online (0.0000 dB). The second chew still sounds (−18.1 dBFS RMS). |
+| `phrases.mp3` aborted | Cash's phrases are logged silent (skipped: phrases). No synthesized creature. Mango's taunt still plays. The street matches to 0.05 dB. The frame at the phrase's peak is identical: 0 of 585 × 1266 pixels differ. |
+| Both MP3s aborted | Nothing over the street in the chew (−132 dB). The street is unchanged. The frame is identical. |
+| Live in real time against offline | The same cues, sources, takes, rates and smacks. Starts within 40 ms (measured 0–23 ms). |
+
+Muted, the live engine starts no one-shots, while the director still calls them and the offline render plays them. After a mute the bank's "never the same take twice" memory can therefore pick a different take than the render (catSpit spit.0 against spit.1). Cash's planned phrases never differ.
+
 ## Cues
 
 Timing column legend:
@@ -83,12 +259,15 @@ Timing column legend:
 
 | Cue | Trigger (GameEvent) | Recipe | Duration | Gain dB / peak dBFS / phone dB | CD · V · ±st | Visual equivalent | Notes |
 |---|---|---|---|---|---|---|---|
-| **lawu** | `chewStart`: one call per beat from `chewPattern()` | **Recorded:** Cash's yowls (7 takes from one big tom, pitched to about 330 Hz). Each yowl is cut into its opening (the la) and its closing (the wu) and held on its pitch. The la plays from its onset and the wu is end-aligned, so the yowl's own closing lands on the beat's jaw snap. A la and the wu after it come from the same yowl. Each syllable gets a glide on top (`ARTIC` in `synth/sampled.ts`): la −1.7→+1.7 st opening brighter; wu +1.0→−3.8 st, closing darker and quieter. From intensity 0.62 the takes switch to rough ones (the throat pulsing of a real growl through the yowl). Intensity also raises pitch (1.6 st per unit), level and brightness. Wet gum smack at the end of each beat ("tk" after la, "pop" after wu). **Fallback:** the formant voice (saw at f0 ≈ 468 Hz, three formants, nasal notch, lip lowpass, breath noise; la "lya" with an arching pitch, wu rounded with a 6 st fall). | 112–340 ms per syllable; chew 1.2–1.9 s | 0 / −7.2 (chew) / −18.5 (chew); one la at 0.6: −8.1 / −24.4 | 60 · 3 · 0.15 | Cash's jaw: open on onset, snap shut on smack | **Signature.** Measured over the voiced part of every beat of three lab chews, the la rises 1.8–2.3 st and the wu falls 2.1–2.7 st on every beat (the synth: +2.6, −2.9 to −3.9). The last beat has `cut: true`: it holds an opening vowel and is chopped exactly at the tell. Choked by `tell()`. |
+| **lawu** | V1 chain, now only with `?chew=A`: `chewStart`, one call per beat from `chewPattern()` | **Recorded:** Cash's yowls (7 takes from one big tom, pitched to about 330 Hz). Each yowl is cut into its opening (the la) and its closing (the wu) and held on its pitch. The la plays from its onset and the wu is end-aligned, so the yowl's own closing lands on the beat's jaw snap. A la and the wu after it come from the same yowl. Each syllable gets a glide on top (`ARTIC` in `synth/sampled.ts`): la −1.7→+1.7 st opening brighter; wu +1.0→−3.8 st, closing darker and quieter. From intensity 0.62 the takes switch to rough ones (the throat pulsing of a real growl through the yowl). Intensity also raises pitch (1.6 st per unit), level and brightness. Wet gum smack at the end of each beat ("tk" after la, "pop" after wu). **Fallback:** the formant voice (saw at f0 ≈ 468 Hz, three formants, nasal notch, lip lowpass, breath noise; la "lya" with an arching pitch, wu rounded with a 6 st fall). | 112–340 ms per syllable; chew 1.2–1.9 s | 0 / −7.2 (chew) / −18.5 (chew); one la at 0.6: −8.1 / −24.4 | 60 · 3 · 0.15 | Cash's jaw: open on onset, snap shut on smack | **Signature.** Measured over the voiced part of every beat of three lab chews, the la rises 1.8–2.3 st and the wu falls 2.1–2.7 st on every beat (the synth: +2.6, −2.9 to −3.9). The last beat has `cut: true`: it holds an opening vowel and is chopped exactly at the tell. Choked by `tell()`. |
 | **smack** | Automatic inside `lawu`; standalone for the jaw-close beat | Click, gliding resonant pop, jaw knock, saliva crackles, lips-parting burst. 6 PCM variants (tk/pop). | 60–120 ms | 0 / −9.0 / −33 | 40 · 3 · 1 | Jaw snap | Never on the cut beat. |
-| **lawuMango** | `chewStart`: Mango's idle taunt, `mangoTaunt()` (wu-la-wu) | **Recorded:** a studio cat's meows (8 takes), pitched to about 520 Hz and articulated as Cash's (same glides), with no rough takes and no smack, panned left. **Fallback:** the formant voice, lower (335 Hz), rounder, less drive. | 3 syllables ≈ 0.75 s | +1 / −8.6 / −21.3 | 80 · 2 · 0.2 | Mango's head roll (24° / 320 ms) | Must end before the tell (the director checks). Choked by `tell()`. |
+| **lawuMango** | V1 chain, only with `?chew=A`: `chewStart`, Mango's idle taunt, `mangoTaunt()` (wu-la-wu) | **Recorded:** a studio cat's meows (8 takes), pitched to about 520 Hz and articulated as Cash's (same glides), with no rough takes and no smack, panned left. **Fallback:** the formant voice, lower (335 Hz), rounder, less drive. | 3 syllables ≈ 0.75 s | +1 / −8.6 / −21.3 | 80 · 2 · 0.2 | Mango's head roll (24° / 320 ms) | Must end before the tell (the director checks). Choked by `tell()`. |
+| **cashPhrase** | `chewStart` / `chewResume` (director, V2 default): one call per phrase from `phrasePlan()`; the loss gloat | **Recorded:** one whole yowl of seven (`phrases.mp3`), uncut, at its native speed and pitch (310–412 Hz), 4 ms in; a planned cut fades out over 90 ms (raised cosine) and ends 10 ms before the tell. No smack. Ducks the street 3 dB (`VOICE_DUCK`); his own grumble, hiss or reaction ends at its onset (`mouth`). Silent until `phrases.mp3` is decoded. | 0.62–2.36 s | +7 / about −4.4 (take 0) / −18.5 (take 0) | 120 · 1 · 0 | Cash's jaw on the take's annotation (`ChewPlan.voice`), ear flicks 140 ms after each peak | **V2 signature** ([V2 sound](#v2-sound)). Choked by `tell()` (20 ms) if anything is left. |
+| **mangoTaunt** | `chewStart` (director, V2): Mango's grumble before Cash speaks (ex 0 at +80 ms, later exchanges 55 % at +180–440 ms) | **Recorded:** the first 320 ms of one of Mango's grumbles, 3 st down (±0.3), 8 ms in, 90 ms out, panned −0.25. Ducks the street 3 dB. Planned only when Cash's phrase still fits before the tell. | 0.32 s | +10 / −5.8 / −24.3 (50 ms −19.3) | 300 · 1 · 0.3 | Mango's taunt head roll; Cash's answer tilt | Lower and shorter than V1's wu-la-wu, so Cash's phrase has the room. Choked by `tell()`. |
+| **clack** | The beginner mode's blocked bap (integrator: at the paws' contact) | Synthesized: three damped modes 720 / 1620 / 2950 Hz (τ 40 / 18 / 9 ms), a 1 ms noise tap at 2.4 kHz, a 170 Hz pad thump (τ 14 ms). A hollow, woody paw-on-paw knock. Needs no recording. | 0.16 s | −3 / −7.9 / −27.6 (50 ms −18.9) | 60 · 2 · 0.6 | Paw meets paw | See [clack](#clack-the-beginner-modes-blocked-bap). |
 | **ambience** | `roundStart` (`startAmbience()`); runs between rounds | Held bed. Brown traffic roar, pink mid texture with slow swell, wandering car band, 120/240/360 Hz deli hum (left), air. Distant honk or siren every 7–16 s. | Held loop | +5 / −12.9 / −31.9 | 0 · 1 · 0 | The street | World bus: the only bus the tell ducks. |
 | **trainPass** | Once per round (director, mid-round) | Girder rumble (brown and pink), steel roar and rail hiss bands for phones. 4 cars × 2 trucks × 2 axles of PCM wheel clacks, motor whine with doppler drop, flange squeal. Pan from far right to near right and back. | 6.4 s | −1 / −3.7 / −29.0 | 8000 · 1 · 0.3 | Elevated train on the right | World bus, so a tell during the pass still ducks it. |
-| **growl** | `growlStart` → `play`; `growlStop` → `stop(handle)`; also `growlHold` (alias) | Held. **Recorded:** Mango's growl. An onset take (4 hard-starting growls, the first 100 ms lifted for phones) rises 0.94→1.04 in rate over 400 ms as the charge builds. From 0.26 to 0.36 s an equal-power crossfade hands it to a seamless loop (5 stretches of long growls voiced all the way through, 1.23–1.54 s, levelled to the onset's body on the phone band), which starts anywhere in its first half. Every take's 70–350 Hz sits 6.5 dB under its phone band, and its peaks through the game's filters are trimmed under the master limiter (see [the held growl](#the-held-growl)). The press bites: 0→`GROWL_ONSET.body` × 1.5 in 12 ms, settling by 70 ms, with 90 ms of a real hiss's breath band-passed at 2.8 kHz as the "grr". The body is back at full level by 0.4 s and swells 1.4 dB by 1 s (`audio.growl` in `src/tuning.ts`, read as `GROWL_HOLD` in `synth/sampled.ts`). A landed bap, the BIG SLAP and the swing dip it for a moment (`DUCK`), and so does Cash's grumble back (`REPLY_DUCK`). Lowpass opening 2.2→6 kHz, a 1.5 kHz presence lift (+9 dB) for phones. The release drops the rate to 0.82 in 90 ms. **Fallback:** two detuned saws 70→96 Hz, AM flutter, drive, breath hiss, /ə/-/o/ formants, the same `GROWL_ONSET` bite and rasp. | Held (max 8 s) | −2 / −9.2 (was −3.9) / −23.1 (bite, the loudest 50 ms of the first 100 ms: −24.3 to −26.8 over 16 holds; synth −25.5 to −26.8) | 120 · 1 · 0.3 | Mango's growl pose, ring filling | See the press rows and [the held growl](#the-held-growl) above. Choked by `tell()` if still held. |
+| **growl** | `growlStart` → `play`; `growlStop` → `stop(handle)`; also `growlHold` (alias) | Held. **Recorded:** Mango's growl. An onset take (4 hard-starting growls, the first 100 ms lifted for phones) rises 0.94→1.04 in rate over 400 ms as the charge builds. From 0.26 to 0.36 s an equal-power crossfade hands it to a seamless loop (5 stretches of long growls voiced all the way through, 1.23–1.54 s, levelled to the onset's body on the phone band), which starts anywhere in its first half. Every take's 70–350 Hz sits 6.5 dB under its phone band, and its peaks through the game's filters are trimmed under the master limiter (see [the held growl](#the-held-growl)). The press bites: 0→`GROWL_ONSET.body` × 1.5 in 12 ms, settling by 70 ms, with 90 ms of a real hiss's breath band-passed at 2.8 kHz as the "grr". The body is back at full level by 0.4 s and swells 1.4 dB by 1 s (`audio.growl` in `src/tuning.ts`, read as `GROWL_HOLD` in `synth/sampled.ts`). A landed bap, the BIG SLAP and the swing dip it for a moment (`DUCK`). Cash's grumble back no longer does (V2: the player's own voice is input feedback). Lowpass opening 2.2→6 kHz, a 1.5 kHz presence lift (+9 dB) for phones. The release drops the rate to 0.82 in 90 ms. **Fallback:** two detuned saws 70→96 Hz, AM flutter, drive, breath hiss, /ə/-/o/ formants, the same `GROWL_ONSET` bite and rasp. | Held (max 8 s) | −2 / −9.2 (was −3.9) / −23.1 (bite, the loudest 50 ms of the first 100 ms: −24.3 to −26.8 over 16 holds; synth −25.5 to −26.8) | 120 · 1 · 0.3 | Mango's growl pose, ring filling | See the press rows and [the held growl](#the-held-growl) above. Choked by `tell()` if still held. |
 | **charged** | `charged` (400 ms of growl) | Gold "ting": 6 inharmonic bell partials from 2093 Hz with detuned twins (τ 45–130 ms), hiss, rising glint, chain jingle. | 0.35 s audible (0.7 s tail) | −5 / −7.0 / −27.9 | 300 · 1 · 0 | Gold ring locks on | Decision cue. Short, so it never covers the chew climax. Choked by `tell()`. |
 | **duckSwish** | `dodge` (immediate input feedback) | High-passed white noise band 3.4→1.3 kHz plus a falling 1100→520 Hz "zip" chirp. Pan left. | 0.16 s | −2 / −8.2 / −29.8 | 120 · 2 · 1 | Mango ducks | The first sound after the silent tell. |
 | **swipeWhoosh** | Cash's strike whiffs (dodge success; director plays it 40–60 ms after the duck); also `bapSwing` (alias, from the left) | Pink band 380→1500→520 Hz plus brown body. `pan` is the side the swing starts from (default 0.45: right to left). Layer: Cash's spit (`catSpit`, −3 dB) as the paw passes. | 0.3 s | +4 / −6.5 / −26.1 (bare: −6.9 / −29.1) | 120 · 2 · 1 | Cash's paw passing over Mango | Recovery of Cash's anticipation. |
@@ -151,7 +330,7 @@ The six combat cues measured as a round plays them. Seed 7 was rendered whole th
 - **A dense paw** (`pawSlap`; `PAW` in `synth/procedural.ts`). A short crack, then four pads 6–7 ms apart, each a 1.5 kHz body and a 2.6 kHz skin burst held 4 ms, with fur and a 300→170 Hz knock, driven hard (tanh ×4.5). Its peak sits at most 9 dB over its loudest 50 ms in the phone band. The old slap's crest was 11–14 dB, so the compressor took the slap down before a phone heard its body. The counter slaps, the bap hit and the BIG SLAP all hit with it (`tests/audio-hit.test.ts`).
 - **Contact ducks** (`DUCK` in `cues.ts`). The engine schedules them at the contact's sim time, so a replay ducks the same way. A landed bap and a counter slap dip everything else 5 dB, the BIG SLAP and the swing 6 dB: 4–6 ms in, held 50–70 ms, 150–200 ms out. A voice that began at most 90 ms before the contact is held 12 dB down. Mango re-presses the growl 50 ms before his paw lands, and that bite was the hit's masker. A cue's own layers never dip (`tests/audio-duck.test.ts`).
 - **Mango's spit 45 ms after the paw.** On the contact its peak stacked on the paw's and the limiter took 1 dB off the hit. At 30 ms it still met the paw's last pads: the hit alone peaked at +0.9 dBFS with the limiter off. At 45 ms it peaks at −1.7, and the hit measures the same in the round.
-- **The BIG SLAP keeps its −2.5 dB.** At +2.5 it gained only 0.4–0.9 dB in the round and peaked at +2.3 dBFS alone.
+- **The BIG SLAP keeps its −2.5 dB.** At +2.5 it gained only 0.4–0.9 dB in the round and peaked at +2.3 dBFS alone. (Superseded in V2: a driven, high-passed body at 0 dB leads every counter slap and bap hit; see [V2 sound](#v2-sound).)
 
 Measured over twenty whole rounds: seed 7 and seeds 3, 11, 23 and 42, each as `attract`, `whiff`, `bapko` and `clean`, with the street bed, limiter on. Each round was rendered again with one cue muted, and again without it. Muted, the cue is silent but its ducks still act: that is the rest of the mix as heard while the cue sounds. Without, the cue never played, which is how the review at 265908a measured; before this change the two are the same. A cue's own sound is the mix minus that rest. The lead is own minus rest in the 50 ms phone-band window where own is loudest, within 120 ms of the contact (the swing 220 ms, the blocked bap 320 ms). The la-wu beat is each beat's loudest 50 ms of the la-wu alone.
 
@@ -182,7 +361,8 @@ Cash grumbles when his guard comes up (`guardUp`): 260 ms after a landed bap, 15
 
 - it is +6 dB (`audio.layerDb.guardGrumble`);
 - it waits for Mango's hurt: the layer's `after` starts it as soon as the hurt's voice has ended, at most 500 ms late (no hurt, no wait);
-- while it speaks, Mango's growl and grumble and the crowd dip 6 dB (`REPLY_DUCK`: 60 ms in, held 520 ms, 200 ms out). Nothing else dips (`tests/audio-duck.test.ts`).
+- while it speaks, Mango's grumble and the crowd dip 6 dB (`REPLY_DUCK`: 60 ms in, held 520 ms, 200 ms out). Nothing else dips (`tests/audio-duck.test.ts`). Until V2 the growl dipped too, which also took 6 dB off a growl re-pressed for the next bap; it no longer does;
+- when Cash's next phrase starts, the grumble ends at its onset (60 ms fade, `CueDef.mouth`).
 
 The five `attract` rounds (seeds 7, 3, 11, 23, 42), measured as in [the bap in the round](#the-bap-in-the-round), at the grumble's loudest 50 ms within 1.3 s of the guard:
 
@@ -327,13 +507,13 @@ The compressor's automatic makeup gain was measured with a 997 Hz sine in an Edg
 | GameEvent | Audio call |
 |---|---|
 | `roundStart` | `startAmbience()` (idempotent) |
-| `chewStart` | Beats from `chewPattern(e.t, e.durationMs, seed)` → `play('lawu', …)` per beat (or `scheduleChew`); optional Mango taunt via `mangoTaunt` → `lawuMango` |
+| `chewStart` | V2: `phrasePlan(e.t, e.durationMs, seed, takes, { tauntAt, avoid })` → `play('mangoTaunt', m.t, { durMs })` if planned, then `play('cashPhrase', p.t, { take, durMs, fadeMs })` per phrase (90 ms ahead); the same plan drives the jaw (`ChewPlan.voice`). `chewResume` likewise, without Mango. `?chew=A`: the V1 beats (`chewPattern` → `lawu`, `lawuMango`) |
 | `growlStart` / `growlStop` | `h = play('growl', t)` / `stop(h, t)` |
 | `charged` | `play('charged', t)` |
-| `tellStart` | `tell(t, 480–560, 10–12)`. Stop the lawu handles, play nothing. |
+| `tellStart` | `tell(t, 480–560, 10–12)`. Stop the phrase (or lawu) handles, play nothing. |
 | `preSwipe` | Nothing (deliberate: the lesson is "listen for the silence") |
 | `dodge` | `play('duckSwish', t)`; Cash's whiffed strike → `play('swipeWhoosh', t + 40…60)` |
-| `struck` | `play('struck', t)`, `collarTick` +80…120, `mangoHurt` +100…150 |
+| `struck` | `play('struck', t)` (Cash's spit layer +45), `collarTick` +80…120, `mangoHurt` +100…150 |
 | `counterTap` | `play('slap', t, { n })`, `collarTick` +80…150, `cashReact` +80…150 |
 | `finisherOpen` | `play('ringOpen', t + 30)` |
 | `finisherPress` | `h = play('finisherWindup', t)` |
@@ -350,6 +530,7 @@ Integration rules:
 - The procedural buffers (smacks, jingle, slaps, hits, chain, crack, clacks, box crash) are built ahead of use, in order of first use, a slice at a time. `prewarm()` runs on the title screen on an offline context at 48 kHz (no AudioContext is created and nothing sounds); the first unlock adopts those buffers at any live rate and builds anything left after the tap, on about half the main thread during the round intro and a quarter after (`tuning.audio.warm`). The long ones (jingle, box crash) are generators that yield between partials, and the ring partial uses running-product decays (about 2.5x faster; three samples in all the buffers move by under 4e-12). So no call runs long: the worst is 3.5-5.7 ms, where a box crash took 74-107 ms in one piece (Edge, dev desktop). A cue that needs a buffer first builds it whole, with identical bytes. `info().warmLeft` and `info().prewarmed` report progress. Measured: the title prewarm finishes 0.6 s after the title is up at 60 fps with no long task (6.8 s at 4x CPU), and the fight intro has no long task where it had two of 94-143 ms.
 - A 48 kHz prewarm buffer plays on a 44.1 kHz context (some phones and audio routes run at 44.1 kHz) because a buffer source resamples it, as it already does for every pitch offset. The synths time buffers by `duration`, never by sample count, and the shaper curves do not depend on the rate. Measured (Edge, 4x CPU, live context forced to 44.1 kHz): before, the context adopted none of the 35 prewarmed buffers and rebuilt them on the fight's main thread, with 513–535 ms of warm-up timer work in the first 3 s after the tap (worst callback 51–56 ms). Now all 35 are adopted, nothing is built and that work is 0.4–0.6 ms. `tests/audio-warm.test.ts` checks 44.1 and 48 kHz.
 - The recorded voices need no call: `prewarm()` on the title fetches and decodes the bank and `unlock()` makes sure it is coming. A headless capture or the lab gets the same voices from the same buffer. `setSamplesEnabled(false)` switches them off (the lab's **real cats** switch).
+- V2: Cash's phrases (`phrases.mp3`) load with the bank, from `prewarm()` and `unlock()`. A cat cue whose sprite is not decoded plays nothing (`CueDef.needs`); the synthesized voices play only with `setSynthFallback(true)` (the lab).
 - Call `syncClock(simNow)` every frame.
 - On pause call `suspend()`. Resume with `unlock()` inside the resuming tap. Both clocks freeze together, so scheduled cues keep their sim times.
 - A late play sounds immediately within its cue's allowance (`lateAllowanceMs` in `cues.ts`). The chew's syllables and smacks and every cue the tell chokes keep 60 ms, so a stale syllable never lands after its beat or in the tell's silence. Everything else (slaps, hits, reactions, whooshes, stings, UI, the crowd's ooh) allows 400 ms: the director fires contacts from its timed queue on the next frame, and after a hitch a hit you saw must still be heard. Anything later is dropped.
@@ -362,9 +543,8 @@ Integration rules:
   - The mute state survives a reload.
   - Unmuting mid-round brings back the ambience with no burst.
 - [ ] **Phone speaker (iPhone and Android, about 40% volume):**
-  - The la-wu is the loudest, most recognizable sound.
-  - la and wu are distinguishable.
-  - The smacks are audible.
+  - Cash's yowl is the loudest, most recognizable sound, and Mango's grumble before it is heard.
+  - (`?chew=A`, V1:) la and wu are distinguishable, and the smacks are audible.
   - The tell silence is obvious with the street running.
   - Slaps cut through.
   - The car alarm is not painful.
@@ -382,11 +562,12 @@ Integration rules:
   - The first counter slap sounds on the press, not the release.
 - [ ] **Bluetooth:** note the output latency (`info().outputLatencyMs`). The sim never waits for audio, so a 150–250 ms Bluetooth lag only delays sound, never outcomes.
 - [ ] **Replay:** the same seed sounds identical: the same syllables, recorded takes, smack variants and pitch offsets.
+- [ ] **V2 blind A/B/C** (`/lab/audition.html` after `node tools/abc-audition.mjs`, headphones then a phone speaker): pick the most natural Cash for the voice alone and for the whole round before revealing. Does B (one whole yowl per breath) beat A (V1) for "a cat that wants to fight"? Does C (two yowls) read better in long chews? Does the jaw read as the yowl at quarter speed (`?chew=B`, the anim lab)?
 - [ ] **Real cats against the synth** (lab, the **real cats** switch, headphones then a phone speaker):
   - Cash's chew reads as one cat yowling la-wu-la-wu: the la rising, the wu falling and closing on the smack. Each beat sounds like a yowl, not a clip cut short.
   - The hot syllables near the tell sound rougher, not distorted.
   - Mango's growl answers the press at once, and the loop under a long hold does not audibly repeat.
   - The hurt, the squall at the KO, the chirps, the hiss on the cheap shot and the spits read as the cats in the scene.
   - The victory purr is heard after the fanfare.
-- [ ] **Slow network:** with the bank still loading, the first round chews with the synthesized voices and switches to the recorded ones on later beats without a glitch. With `cats.mp3` blocked, the whole game still sounds.
+- [ ] **Slow network:** with the sprites still loading, the first chew is silent (the jaw still moves) and the recorded voices come in on later cues without a glitch; no synthesized creature. With `cats.mp3` or `phrases.mp3` blocked, the street and every contact still sound (`e2e/audio.spec.ts`).
 - [ ] **Safari and Firefox:** the MP3 decodes (`info().audio.samples.state` is `ready`) and the measured codec delay stays under a millisecond. Not tested yet: only Edge was measured.

@@ -34,8 +34,9 @@ export interface Alias {
 }
 
 export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
-  // Cash's strike: a spit as the paw lands on Mango, or as it swishes past his ducked head
-  struck: [{ cue: 'catSpit', dt: 0, params: { who: 'cash' } }],
+  // Cash's strike: a spit after the paw lands on Mango (45 ms, as Mango's on his bap: at 0 the spit's own attack came
+  // 16 ms after the slap's and 4 dB over it, one fused hit; V2, docs/CUES.md), or as it swishes past his ducked head
+  struck: [{ cue: 'catSpit', dt: 45, params: { who: 'cash' } }],
   swipeWhoosh: [{ cue: 'catSpit', dt: 0, params: { who: 'cash', gainDb: tuning.layerDb.swipeSpit } }],
   // Mango's finisher: his own spit inside the big slap, 30 ms after the paw (on it, the limiter took the spit's
   // peak off the slap)
