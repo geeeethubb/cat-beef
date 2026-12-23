@@ -51,9 +51,10 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   // the proactive attack (combat track): a spit on a landed bap, a frustrated growl when it is blocked,
   // Cash's hiss on his cheap shot, his grumble when his guard comes up. The two grumbles are lifted over
   // the cheap shot that follows them (docs/CUES.md, "The bap in the round").
-  // (Mango's spit 30 ms after the paw lands: on the contact its peak stacked on the paw's, and the master limiter
-  // took 1 dB off the hit for it)
-  bapHit: [{ cue: 'catSpit', dt: 30, params: { who: 'mango' } }],
+  // (Mango's spit lands 45 ms after the paw. At 0 ms its peak stacked on the paw's and the master limiter
+  // took 1 dB off the hit; at 30 ms it still met the paw's last pads, so the hit alone peaked at +0.9 dBFS
+  // with the limiter off. At 45 ms that is -1.7 dBFS, and the hit's loudest 50 ms in a round is unchanged.)
+  bapHit: [{ cue: 'catSpit', dt: 45, params: { who: 'mango' } }],
   bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango', gainDb: tuning.layerDb.blockedGrumble } }],
   cheapShot: [{ cue: 'catHiss', dt: 0, params: { who: 'cash' } }],
   // Cash's grumble as his guard comes up: after a landed bap Mango's growl is still held under it, and after the

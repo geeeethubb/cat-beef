@@ -282,7 +282,8 @@ describe('contact ducks', () => {
     const own = twice((e) => {
       e.play('bapHit', 1000, { n: 2 })
     })
-    for (const T of [1036, 1045, 1060, 1100]) near(duckDb(own, spit, T), 0, 1e-6, `own spit at ${T}`)
+    const dt = LAYERS.bapHit?.find((l) => l.cue === 'catSpit')?.dt ?? 0
+    for (const T of [6, 15, 30, 70].map((x) => 1000 + dt + x)) near(duckDb(own, spit, T), 0, 1e-6, `own spit at ${T}`)
     const other = twice((e) => {
       e.play('catSpit', 1010, { who: 'cash' })
       e.play('bapHit', 1030, { n: 2 })
