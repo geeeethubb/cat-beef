@@ -96,7 +96,7 @@ def planarize_body(ob, L, zones_cfg=None, caps=None, vsa_iters=12, flat_iters=5,
     lock = paint.sstep(0.0015, 0.005, win)
     rel = P - L["slot_H"]
     sa, sb = rel @ L["slot_n"], rel @ L["slot_f"]
-    near_slot = (np.abs(sa) < L["slot_t"] / 2 + 0.004) & (np.abs(x) < L["slot_w"] + 0.006) & (sb > L["slot_back"] - 0.004)
+    near_slot = (np.abs(sa) < L["slot_t"] / 2 + 0.004) & (np.abs(x) < anatomy.slot_w_at(L, sb) + 0.006) & (sb > L["slot_back"] - 0.004)
     lock = np.where(near_slot, 0.0, lock)
     vh = (np.linalg.norm((P - HEAD_C) / HEAD_R, axis=1) < 1.0) & (z > 0.17)
     cap = np.where(vh, cp["head"], np.where(y < 0.04, cp["paws"], cp["body"]))
@@ -177,3 +177,265 @@ def set_smooth_normals(ob, sharp_deg=62.0):
         me.free_normals_split()
     me.update()
     return n
+
+
+# ----------------------------------------------------------------------------- designed planes (cats3)
+
+# The hero cats' designed planes (build.py --hero_mesh designed): the decimated body is cut into the concept's
+# anatomy-aligned crisp planes (art 02, 03, 08, 12), counted on the art: torso and shoulder planes 3-20 cm2
+# (median about 6), limb planes 3-5 cm2 (three across a forearm, two or three along it), the head 1.5-3 cm2,
+# the muzzle, eyes and nose 0.5-1 cm2, a toe about 1 cm2. VSA with a weak compactness term lets the planes run
+# along the limbs and round the ribs (the L2,1 metric follows the directions of least curvature), the merge
+# removes borders too faint to read, the flatten makes every plane flat with straight borders, and each plane
+# gets ONE normal (set_plane_normals), averaged with its neighbours only across soft anatomical turns.
+# Per zone: (seed angle deg, seed area cap m2, merge deg, merged area cap m2, VSA normal weight, flatten cap m)
+DESIGN_ZONES = {
+    "torso": (24.0, 0.00120, 9.0, 0.00140, 1.0, 0.0040),
+    "limbs": (20.0, 0.00060, 8.0, 0.00070, 1.0, 0.0028),
+    "tail": (22.0, 0.00080, 8.0, 0.00100, 1.0, 0.0035),
+    "head": (18.0, 0.00030, 7.0, 0.00035, 1.2, 0.0012),
+    "face": (16.0, 0.00010, 6.0, 0.00012, 1.4, 0.0008),
+    "paws": (16.0, 0.00014, 6.0, 0.00016, 1.2, 0.0014),
+}
+# planes smaller than this fraction of their zone's merged-area cap join their flattest neighbour (slivers left
+# where the seeds met)
+DESIGN_MIN_FRAC = 0.22
+ZONE_NAMES = ("torso", "limbs", "tail", "head", "face", "paws")
+
+
+def _tail_zone(cen, J):
+    """Faces on the tail: near the tail curve, past its root."""
+    T = [J[n] for n in anatomy.TAIL_NAMES]
+    pts = anatomy.catmull_rom(T, 6)
+    best = np.full(len(cen), np.inf)
+    bs = np.zeros(len(cen))
+    sl = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+    for i in range(len(pts) - 1):
+        a, d = pts[i], pts[i + 1] - pts[i]
+        ln = float(np.linalg.norm(d))
+        t = np.clip((cen - a) @ (d / ln), 0.0, ln)
+        q = a + t[:, None] * (d / ln)
+        d2 = ((cen - q) ** 2).sum(1)
+        m = d2 < best
+        best[m] = d2[m]
+        bs[m] = sl[i] + t[m]
+    return (np.sqrt(best) < 0.075) & (bs > 0.012) & (cen[:, 2] < -0.20)
+
+
+def design_zone_ids(cen, J):
+    """Zone index (ZONE_NAMES) of every face centroid (glTF)."""
+    head, face, paws = zones(cen)
+    tail = _tail_zone(cen, J) & ~head
+    limbs = (cen[:, 1] < 0.135) & ~paws & ~head & ~tail
+    z = np.zeros(len(cen), np.int64)
+    z[limbs] = 1
+    z[tail] = 2
+    z[head] = 3
+    z[face] = 4
+    z[paws] = 5
+    return z
+
+
+def _region_adjacency(V, T, label):
+    """(region a, region b, shared border length) for every pair of neighbouring regions."""
+    e = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])
+    f = np.tile(np.arange(len(T)), 3)
+    es = np.sort(e, axis=1)
+    key = es[:, 0] * (int(T.max()) + 1) + es[:, 1]
+    o = np.argsort(key, kind="stable")
+    ks, fs, eo = key[o], f[o], es[o]
+    same = ks[1:] == ks[:-1]
+    fa, fb = fs[:-1][same], fs[1:][same]
+    ea = eo[:-1][same]
+    la, lb = label[fa], label[fb]
+    diff = la != lb
+    ln = np.linalg.norm(V[ea[diff, 0]] - V[ea[diff, 1]], axis=1)
+    a = np.minimum(la[diff], lb[diff])
+    b = np.maximum(la[diff], lb[diff])
+    K = int(label.max()) + 1
+    pk = a * K + b
+    u, inv = np.unique(pk, return_inverse=True)
+    L = np.bincount(inv.ravel(), ln, len(u))
+    return u // K, u % K, L
+
+
+def _wquant(v, w, q):
+    o = np.argsort(v)
+    cw = np.cumsum(w[o])
+    return float(v[o][min(len(v) - 1, int(np.searchsorted(cw, q * cw[-1])))])
+
+
+def design_stats(V, T, label, zid):
+    """Plane counts and areas per zone, and the dihedral angles between neighbouring planes (border-length
+    weighted): the numbers the README compares with the concept's planes."""
+    Nc, Cc, Ac = facets.region_planes(V, T, label)
+    K = len(Ac)
+    # a plane's zone: the zone holding most of its area
+    _, area, _ = facets.face_data(V, T)
+    za = np.zeros((K, len(ZONE_NAMES)))
+    np.add.at(za, (label, zid), area)
+    rz = za.argmax(1)
+    out = {"planes": int(K), "tris": int(len(T))}
+    for i, name in enumerate(ZONE_NAMES):
+        m = rz == i
+        if not m.any():
+            continue
+        A = Ac[m] * 1e4
+        out[name] = {"planes": int(m.sum()), "area_cm2_median": round(float(np.median(A)), 2),
+                     "p10": round(float(np.percentile(A, 10)), 2), "p90": round(float(np.percentile(A, 90)), 2),
+                     "total_cm2": round(float(A.sum()), 1)}
+    a, b, L = _region_adjacency(V, T, label)
+    ang = np.degrees(np.arccos(np.clip((Nc[a] * Nc[b]).sum(1), -1.0, 1.0)))
+    out["dihedral_deg"] = {"median": round(_wquant(ang, L, 0.5), 1), "p10": round(_wquant(ang, L, 0.1), 1),
+                           "p90": round(_wquant(ang, L, 0.9), 1), "pairs": int(len(ang))}
+    for i, name in enumerate(ZONE_NAMES):
+        m = (rz[a] == i) & (rz[b] == i)
+        if m.sum() > 5:
+            out[name]["dihedral_median"] = round(_wquant(ang[m], L[m], 0.5), 1)
+    return out
+
+
+def absorb_small(V, T, label, min_area):
+    """Merge every plane smaller than its faces' min_area (per face, the largest applies) into the neighbour whose
+    plane is closest in angle (ties: the longer border). Smallest first; returns (labels, merges)."""
+    n, area, _ = facets.face_data(V, T)
+    K = int(label.max()) + 1
+    Nr = np.zeros((K, 3))
+    np.add.at(Nr, label, n * area[:, None])
+    Ar = np.bincount(label, area, K)
+    lim = np.zeros(K)
+    np.maximum.at(lim, label, min_area)
+    a, b, Lb = _region_adjacency(V, T, label)
+    nbrs = [dict() for _ in range(K)]
+    for i, j, l in zip(a.tolist(), b.tolist(), Lb.tolist()):
+        nbrs[i][j] = nbrs[i].get(j, 0.0) + l
+        nbrs[j][i] = nbrs[j].get(i, 0.0) + l
+    parent = list(range(K))
+
+    def find(r):
+        while parent[r] != r:
+            parent[r] = parent[parent[r]]
+            r = parent[r]
+        return r
+    done = 0
+    for r in np.argsort(Ar).tolist():
+        if parent[r] != r or Ar[r] >= lim[r]:
+            continue
+        best, key = -1, None
+        nr = Nr[r] / (np.linalg.norm(Nr[r]) + 1e-20)
+        for q, l in nbrs[r].items():
+            q = find(q)
+            if q == r:
+                continue
+            nq = Nr[q] / (np.linalg.norm(Nr[q]) + 1e-20)
+            k = (-float(nr @ nq), -l)
+            if key is None or k < key:
+                best, key = q, k
+        if best < 0:
+            continue
+        parent[r] = best
+        Nr[best] += Nr[r]
+        Ar[best] += Ar[r]
+        for q, l in nbrs[r].items():
+            if q != best:
+                nbrs[best][q] = nbrs[best].get(q, 0.0) + l
+                nbrs[q][best] = nbrs[q].get(best, 0.0) + l
+        done += 1
+    root = np.array([find(i) for i in range(K)])
+    _, out = np.unique(root[label], return_inverse=True)
+    return out.ravel(), done
+
+
+def design_planes(ob, L, J, cfg=None, vsa_iters=10, lam=0.03, flat_iters=5):
+    """Cut the decimated hero body into designed planes (DESIGN_ZONES): seeds -> VSA -> merge -> VSA -> flatten.
+    Not mirrored (the hero decimation is not symmetric). Writes the face attributes `region` (plane id) and `cc`
+    (plane centroid, the painter's per-plane value) and returns design_stats plus the flatten moves."""
+    cz = dict(DESIGN_ZONES, **(cfg or {}))
+    me = ob.data
+    P = bl_to_gl(bl.verts_np(me))
+    T = bl.tris_np(me).astype(np.int64)
+    _, _, cen = facets.face_data(P, T)
+    zid = design_zone_ids(cen, J)
+    tab = np.array([cz[n] for n in ZONE_NAMES], np.float64)
+    ang, amax, mdeg, marea, wgt, capz = (tab[zid, i] for i in range(6))
+    seed = facets.cluster(P, T, ang, amax, symmetric=False)
+    label = facets.vsa(P, T, seed, iters=vsa_iters, lam=lam, weight=wgt, symmetric=False)
+    label, merged = facets.merge_regions(P, T, label, mdeg, marea, symmetric=False)
+    label = facets.vsa(P, T, label, iters=max(2, vsa_iters // 2), lam=lam, weight=wgt, symmetric=False)
+    label, absorbed = absorb_small(P, T, label, marea * DESIGN_MIN_FRAC)
+    # locks: the eye windows and the mouth slot stay put (eyeballs, lids and teeth fit them)
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    win = np.minimum(anatomy.Almond(L, "L").fn(x, y, z), anatomy.Almond(L, "R").fn(x, y, z))
+    lock = paint.sstep(0.0015, 0.005, win)
+    rel = P - L["slot_H"]
+    sa, sb = rel @ L["slot_n"], rel @ L["slot_f"]
+    near_slot = (np.abs(sa) < L["slot_t"] / 2 + 0.004) & (np.abs(x) < anatomy.slot_w_at(L, sb) + 0.006) & (sb > L["slot_back"] - 0.004)
+    lock = np.where(near_slot, 0.0, lock)
+    vcap = np.full(len(P), np.inf)
+    np.minimum.at(vcap, T.ravel(), np.repeat(capz, 3))
+    P2 = facets.flatten_ls(P, T, label, lock=lock, cap=vcap, iters=flat_iters, sym_planes=False)
+    bl.set_verts(me, gl_to_bl(P2))
+    cc = gl_to_bl(facets.cluster_centroids(P2, T, label))
+    a = me.attributes.get("cc") or me.attributes.new("cc", "FLOAT_VECTOR", "FACE")
+    a.data.foreach_set("vector", np.ascontiguousarray(cc, np.float32).ravel())
+    r = me.attributes.get("region") or me.attributes.new("region", "INT", "FACE")
+    r.data.foreach_set("value", np.ascontiguousarray(label, np.int32))
+    moved = np.linalg.norm(P2 - P, axis=1)
+    st = design_stats(P2, T, label, zid)
+    st.update({"merged": int(merged), "absorbed": int(absorbed), "max_move_mm": round(float(moved.max()) * 1000, 2),
+               "mean_move_mm": round(float(moved.mean()) * 1000, 3)})
+    return st
+
+
+def set_plane_normals(ob, soft_deg=8.0):
+    """One normal per designed plane (custom split normals), averaged with the neighbouring planes at a vertex
+    only where they meet at less than `soft_deg` (a soft anatomical turn shades as a gradient, every other border
+    is a crisp edge). Returns (corners, soft corners)."""
+    me = ob.data
+    P = bl_to_gl(bl.verts_np(me))
+    T = bl.tris_np(me).astype(np.int64)
+    label = region_labels(me)
+    n, area, _ = facets.face_data(P, T)
+    K = int(label.max()) + 1
+    Nc = np.zeros((K, 3))
+    np.add.at(Nc, label, n * area[:, None])
+    Nc /= np.linalg.norm(Nc, axis=1, keepdims=True) + 1e-20
+    # (vertex, plane) incidences weighted by the corner angle
+    cv = T.ravel()
+    cp = np.repeat(label, 3)
+    A = P[T]
+    ang = np.zeros((len(T), 3))
+    for k in range(3):
+        u = A[:, (k + 1) % 3] - A[:, k]
+        v = A[:, (k + 2) % 3] - A[:, k]
+        ang[:, k] = np.arccos(np.clip((u * v).sum(1) / (np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1) + 1e-20), -1, 1))
+    key = cv * K + cp
+    uk, inv = np.unique(key, return_inverse=True)
+    wv = np.bincount(inv.ravel(), ang.ravel(), len(uk))
+    pv, pp = uk // K, uk % K
+    # for every corner: sum of the normals of the planes at its vertex within soft_deg of its own plane
+    order = np.argsort(pv, kind="stable")
+    pv_s, pp_s, w_s = pv[order], pp[order], wv[order]
+    start = np.searchsorted(pv_s, np.arange(len(P)))
+    stop = np.searchsorted(pv_s, np.arange(len(P)), side="right")
+    cos_lim = np.cos(np.radians(soft_deg))
+    out = Nc[cp].copy()
+    soft = 0
+    multi = np.nonzero((stop - start)[cv] > 1)[0]
+    for c in multi.tolist():
+        v = cv[c]
+        p = cp[c]
+        acc = np.zeros(3)
+        mix = False
+        for j in range(start[v], stop[v]):
+            q = pp_s[j]
+            if q == p or float(Nc[p] @ Nc[q]) > cos_lim:
+                acc += Nc[q] * w_s[j]
+                mix = mix or q != p
+        if mix:
+            out[c] = acc / (np.linalg.norm(acc) + 1e-20)
+            soft += 1
+    me.polygons.foreach_set("use_smooth", np.ones(len(me.polygons), bool))
+    me.normals_split_custom_set(gl_to_bl(out).tolist())
+    me.update()
+    return int(len(cv)), int(soft)

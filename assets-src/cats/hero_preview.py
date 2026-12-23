@@ -1,12 +1,13 @@
 """Hero shape iteration (no UVs, bakes or paint): the hero-profile SDF -> high mesh -> irregular facets -> Workbench.
 
   blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/hero_preview.py -- [variant] [--head] [--tris N]
-          [--voxel MM] [--views face,face34,faceside] [--tag NAME] [--smooth]
+          [--voxel MM] [--views face,face34,faceside] [--tag NAME] [--smooth] [--hero_mesh designed]
 
 variant: base (Mango and the spectators) or cash. --head evaluates only the head block at 1 mm (about 15 s), the
 default is the whole cat at --voxel (1.5 mm). The decimated mesh (--tris, the hero default) is rendered flat-shaded,
-so every facet shows at full strength (the runtime blends it with the smooth normal by cbFacet); --smooth renders
-the smoothed high mesh instead. Writes assets-src/cats/_build/preview/<tag>_<view>.png and a sheet.
+so every facet shows at full strength (the runtime blends it with the smooth normal by cbFacet); --hero_mesh designed
+cuts it into the designed planes and renders their normals (planes.design_planes, set_plane_normals); --smooth
+renders the smoothed high mesh instead. Writes assets-src/cats/_build/preview/<tag>_<view>.png and a sheet.
 """
 import os
 import sys
@@ -64,7 +65,14 @@ else:
     tris = int(opt["hero_tris"]) if not head_only else int(int(opt["hero_tris"]) * 0.45)
     w = build.hero_detail_weights(mesher.verts_gl(high), L, build.hero_weight_cfg(opt))
     n = mesher.decimate(high, tris, detail=w, detail_factor=float(opt["hero_detail"]), symmetric=False)
-    bl.shade_flat(high.data)
+    if opt["hero_mesh"] == "designed":
+        # the designed planes with their normals (one per plane, soft turns averaged), as the build ships them
+        from catlib import planes
+        st = planes.design_planes(high, L, J)
+        print("[preview] designed planes", st)
+        print("[preview] plane normals (corners, soft)", planes.set_plane_normals(high, soft_deg=float(opt["soft_deg"])))
+    else:
+        bl.shade_flat(high.data)
     print("[preview] tris", n, "facets", mesher.facet_stats(high))
     import numpy as np
     Pg = mesher.verts_gl(high)

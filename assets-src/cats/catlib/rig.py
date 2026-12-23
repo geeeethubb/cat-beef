@@ -124,12 +124,17 @@ def jaw_weight(P, L):
     a = d @ n_s                 # height above the slot plane
     b = d @ f_s                 # forward of the hinge
     x = np.abs(P[:, 0])
-    in_slot_lat = x < L["slot_w"] + 0.0018
+    from .anatomy import slot_w_at
+    in_slot_lat = x < slot_w_at(L, b) + 0.0018
     in_slot_fwd = b > L["slot_back"] - 0.0015
     near_slot = in_slot_lat & in_slot_fwd & (np.abs(a) < L["slot_t"] / 2 + 0.0035)
     hard = (a < 0).astype(np.float64)
     soft = np.clip((0.0045 - a) / 0.0135, 0, 1)
     soft = soft * soft * (3 - 2 * soft)
+    # in front of the commissure the slot cuts the muzzle through: everything below it is the lower jaw (the
+    # soft band there pulled the lower lip's sides into the upper lip as the jaw opened)
+    cut = np.clip((b - L["slot_c0"]) / (L["slot_c1"] - L["slot_c0"]), 0, 1)
+    soft = soft + (hard - soft) * (cut * (np.abs(a) < 0.012))
     w = np.where(near_slot, hard, soft)
     # fade out behind the hinge and below / behind the chin into the throat
     front = np.clip((b + 0.004) / 0.022, 0, 1)
@@ -236,7 +241,7 @@ def body_weights(body, J, L, contract, smooth_iters=2):
     # and the weights over the chest front are smoothed once more along the surface, so the hand-over from the
     # raised forelegs to the chest is spread over several rows of facets (a steep step folded into a crease)
     reg = brisket_region(P)[:, None]
-    W = W * (1 - reg) + bl.laplacian_smooth_values(W, rows, cols, n, iters=3, lam=0.5) * reg
+    W = W * (1 - reg) + bl.laplacian_smooth_values(W, rows, cols, n, iters=8, lam=0.5) * reg
     fd = fin_data(body)
     if fd is not None:
         W = fin_weights(P, W, fd)
@@ -260,9 +265,11 @@ LIMB_RULES = [(b + s, e + s, par, r0, r1) for s in ("_L", "_R")
 
 
 def brisket_region(P):
-    """0..1 mask of the chest front between the forelegs (the brisket)."""
+    """0..1 mask of the chest front between the forelegs (the brisket), from the elbows up under the chain: its top
+    used to stop at y 0.245, and the raised forelegs' full weights above that line folded a horizontal crease across
+    the chest in the finisher wind-up (cats2 review, 6317-6750 ms); it now fades out over the throat."""
     y, z = P[:, 1], P[:, 2]
-    return np.clip((y - 0.095) / 0.025, 0, 1) * np.clip((0.245 - y) / 0.025, 0, 1) * np.clip((z - 0.09) / 0.03, 0, 1)
+    return np.clip((y - 0.095) / 0.025, 0, 1) * np.clip((0.290 - y) / 0.045, 0, 1) * np.clip((z - 0.09) / 0.03, 0, 1)
 
 
 def brisket_weights(P, W, names):
@@ -276,7 +283,10 @@ def brisket_weights(P, W, names):
     W = W.copy()
     x = np.abs(P[:, 0])
     region = brisket_region(P)
-    keep = np.clip((x - 0.010) / 0.030, 0.0, 1.0)
+    # the chest front within 3 cm of the midline follows the chest alone: the wind-up swings an upper arm through
+    # 150 degrees, and any share of it on the brisket folded a fan of vertical pleats (linear blend skinning
+    # collapses a vertex between two so different rotations); the hand-over sits at the leg's own front instead
+    keep = np.clip((x - 0.030) / 0.026, 0.0, 1.0)
     keep = keep * keep * (3 - 2 * keep)
     keep = 1 - region * (1 - keep)
     for s in ("_L", "_R"):
@@ -423,8 +433,8 @@ def shape_keys(body, L, J):
     over_fang = np.exp(-((np.abs(x) - 0.0125) / 0.0095) ** 2)
     lift = np.clip(lip * 1.6, 0, 1) * (0.3 + 0.7 * over_fang)
     d = np.zeros_like(P)
-    d += n_s[None, :] * (0.0062 * lift)[:, None]
-    d += -f_s[None, :] * (0.0016 * lift)[:, None]
+    d += n_s[None, :] * (0.0070 * lift)[:, None]       # the upper lip curls up off the fangs (art 03) ...
+    d += -f_s[None, :] * (0.0022 * lift)[:, None]      # ... and back, baring the gum
     nose = _ell_fall(P, np.array([0.0, 0.340, 0.302]), (0.018, 0.016, 0.018))
     d += np.array([0, -0.0018, -0.0010])[None, :] * nose[:, None]
     low = _ell_fall(P, np.array([0.0, 0.290, 0.294]), (0.030, 0.014, 0.022)) * lower

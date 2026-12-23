@@ -149,7 +149,30 @@ class Regions:
         rel = P - H
         self.sa = rel @ n_s
         self.sb = rel @ f_s
-        self.in_slot = (np.abs(self.sa) < L["slot_t"] / 2 + 0.0009) & (self.ax < L["slot_w"] + 0.0012) & (self.sb > L["slot_back"] - 0.002)
+        self.slot_w = anatomy.slot_w_at(L, self.sb)    # the slot's half width here (wide in front of the commissure)
+        self.in_slot = (np.abs(self.sa) < L["slot_t"] / 2 + 0.0009) & (self.ax < self.slot_w + 0.0012) & (self.sb > L["slot_back"] - 0.002)
+        # how far inside the lips' outer edge a slot texel lies, in the slot plane (hero builds: L["lip_out"])
+        self.lip_in = None
+        if L.get("lip_out") is not None:
+            self.lip_in = np.full(len(P), 1.0)
+            idx = np.nonzero(self.in_slot)[0]
+            if len(idx):
+                ob = np.asarray(L["lip_out"], np.float64)
+                ob = ob[ob[:, 1] > 0]
+                q = np.stack([self.ax[idx], self.sb[idx]], 1)
+                seg_a = np.stack([ob[:-1, 1], ob[:-1, 0]], 1)
+                seg_b = np.stack([ob[1:, 1], ob[1:, 0]], 1)
+                # close the outline at the front (x = 0 past the last sample)
+                seg_a = np.vstack([seg_a, [ob[-1, 1], ob[-1, 0]]])
+                seg_b = np.vstack([seg_b, [0.0, ob[-1, 0] + 0.002]])
+                best = np.full(len(idx), np.inf)
+                for a0, b0 in zip(seg_a, seg_b):
+                    d = b0 - a0
+                    t = np.clip(((q - a0) @ d) / max(float(d @ d), 1e-12), 0, 1)
+                    best = np.minimum(best, np.linalg.norm(q - (a0 + t[:, None] * d), axis=1))
+                xo = np.interp(self.sb[idx], ob[:, 0], ob[:, 1], right=0.0)
+                inside = self.ax[idx] < xo
+                self.lip_in[idx] = np.where(inside, best, -best)
         # eye windows
         self.win = np.full(len(P), 1.0)
         for side in ("L", "R"):
@@ -315,7 +338,7 @@ class Regions:
 
     def lips(self):
         t = self.L["slot_t"]
-        edge = (np.abs(self.sa) < t / 2 + 0.0026) & (self.ax < self.L["slot_w"] + 0.003) & (self.sb > 0.035)
+        edge = (np.abs(self.sa) < t / 2 + 0.0026) & (self.ax < self.slot_w + 0.003) & (self.sb > 0.035)
         return edge.astype(np.float64) * sstep(0.0028, 0.0012, np.abs(self.sa) - t / 2) * self.head
 
     def mouth_inside(self):
@@ -414,7 +437,7 @@ HERO_COATS = {
 # Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
 # without per-coat colour changes (soft painted key, no plane AO, gentle per-facet jitter, hair strokes, no eye
 # bags, pink gape walls; the ear tufts need ear_tuft and stay off)
-HERO_DEFAULT = dict(tail_r=0.115, ruff_under=0.75, gape="#a2464c", plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
+HERO_DEFAULT = dict(tail_r=0.115, ruff_under=0.75, gape="#6a262c", plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
                     hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
                     mouth_ao=0.75)
 
@@ -744,7 +767,23 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     mi = R.mouth_inside()
     depth = sstep(0.065, 0.02, R.sb)
     sbf = 0.0686 - 0.035 * np.clip(R.ax / 0.0245, 0, 1.2) ** 2
-    if "mouth_corner" in cfg:
+    if "mouth_corner" in cfg and R.lip_in is not None:
+        # cats3 (art 03): the slot leaves through the sides of the muzzle in front of the commissure, so the open
+        # jaw shows the inside of the lips from the side. Measured from the lips' outer edge (R.lip_in): the dark
+        # lip margin (2-3 mm), gum pink for about a centimetre, then the palate and the floor going maroon toward
+        # the throat. The cavity's side walls behind the commissure (and the commissure's own ramp) are the inner
+        # cheek deep in the gape: dark maroon, warming only along the lips, no bands
+        li = R.lip_in
+        # art 03: a dark maroon gape that goes almost black toward the throat behind the tongue
+        depth = sstep(0.072, 0.034, R.sb)
+        deep = mix(np.tile(hex_lin(cfg.get("gape", "#8a3a3a")), (M, 1)), np.tile(hex_lin("#240b0e"), (M, 1)), depth)
+        gum = mix(deep, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), sstep(0.013, 0.005, li) * (1 - 0.6 * depth))
+        end_wall = sstep(R.slot_w - 0.0045, R.slot_w - 0.0015, R.ax)
+        h = np.abs(R.sa) / (R.L["slot_t"] / 2)
+        wall = mix(np.tile(hex_lin(cfg.get("fold_dark", "#2e1416")), (M, 1)), gum, sstep(0.55, 1.0, h) * 0.45)
+        gum = mix(gum, wall, end_wall)
+        gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(0.0034, 0.0012, li))
+    elif "mouth_corner" in cfg:
         # the gape's corner walls are gum pink (art 03): only the throat behind the tongue goes dark, and the lip
         # band is the front 4 mm, so the walls the open jaw stretches at the corners read pink, not black
         corner = sstep(0.010, 0.020, R.ax)

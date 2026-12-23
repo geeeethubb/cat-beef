@@ -77,9 +77,15 @@ def landmarks(J):
     L["slot_n"] = n_s
     L["slot_f"] = f_s
     L["slot_t"] = 0.0030      # thickness (rest gap between the lips)
-    L["slot_w"] = 0.0245      # half width
+    L["slot_w"] = 0.0245      # half width of the mouth cavity behind the commissure
     L["slot_back"] = 0.010    # starts this far in front of the hinge
     L["slot_front"] = 0.13
+    # in front of the commissure the cut is wider than the muzzle and leaves through its sides (the lip line runs
+    # back to the corner), so the open jaw shows the gape from the side (art 02, 03) instead of stretching a fur
+    # wall across it; it widens from slot_w to slot_wf between slot_c0 and slot_c1 (the commissure)
+    L["slot_wf"] = 0.0420
+    L["slot_c0"] = 0.0350
+    L["slot_c1"] = 0.0470
     # --- nose and muzzle
     L["nose_tip"] = np.array([0.0, 0.3295, 0.3105])
     L["nose_pts"] = [(-0.0076, 0.0031), (0.0076, 0.0031), (0.0, -0.0057)]  # nose leather (x, y about nose_tip)
@@ -91,7 +97,7 @@ def landmarks(J):
     L["cheek_R"] = _mx(L["cheek_L"])
     L["brow_L"] = np.array([0.027, 0.3650, 0.2865])
     L["brow_R"] = _mx(L["brow_L"])
-    L["mouth_corner_L"] = np.array([0.0245, 0.2985, 0.279])
+    L["mouth_corner_L"] = np.array([0.0370, 0.2993, 0.2756])   # the commissure, where the lip line meets the cheek
     L["mouth_corner_R"] = _mx(L["mouth_corner_L"])
     # --- ears: base frame
     for s, side in _sides():
@@ -155,16 +161,64 @@ class Almond(Custom):
         super().__init__(fn, E - ext, E + ext)
 
 
-class SlotBox(RoundBox):
+def slot_w_at(L, b):
+    """Half width of the mouth slot at distance b in front of the hinge (along slot_f): slot_w behind the
+    commissure, slot_wf in front of it (through the sides of the muzzle)."""
+    u = np.clip((np.asarray(b, np.float64) - L["slot_c0"]) / (L["slot_c1"] - L["slot_c0"]), 0.0, 1.0)
+    return L["slot_w"] + (L["slot_wf"] - L["slot_w"]) * u * u * (3 - 2 * u)
+
+
+def lip_outline(L, sample, n=56):
+    """The head's outline in the mouth slot's plane: (b, x) rows, for each distance b in front of the hinge the
+    largest |x| still inside the head just above and just below the cut (the outer edge of the lips), 0 past the
+    front of the muzzle. `sample` evaluates the body's signed distance at (N, 3) glTF points. The painter's lip
+    band and gum zone follow it (paint.Regions.lip_in)."""
+    H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
+    bs = np.linspace(L["slot_back"], 0.090, n)
+    xs = np.linspace(0.0, 0.085, 341)
+    out = []
+    for b in bs:
+        ext = []
+        for a in (L["slot_t"] / 2 + 0.0015, -(L["slot_t"] / 2 + 0.0015)):
+            Q = H[None, :] + np.outer(xs, (1.0, 0.0, 0.0)) + a * n_s[None, :] + b * f_s[None, :]
+            inside = sample(Q) < 0
+            ext.append(float(xs[inside].max()) if inside.any() else 0.0)
+        out.append((float(b), min(ext)))
+    return np.array(out)
+
+
+class SlotBox(Custom):
+    """The mouth slot: a thin rounded cut in the plane through the jaw hinge (landmarks), from slot_back to the
+    front, slot_w_at(b) wide: the cavity behind the commissure, the full lip line in front of it."""
+
     def __init__(self, L, extra_w=0.0, extra_t=0.0):
+        self.L = L
+        self.t = L["slot_t"] + extra_t
+        self.extra_w = extra_w
         H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
-        t = L["slot_t"] + extra_t
-        w = L["slot_w"] + extra_w
         z0, z1 = L["slot_back"], L["slot_front"]
-        c = H + f_s * (z0 + z1) / 2
-        R = np.stack([np.array([1.0, 0.0, 0.0]), n_s, f_s])
-        rnd = t / 2
-        super().__init__(c, (w - rnd, 1e-5, (z1 - z0) / 2 - rnd), rnd, R)
+        w = L["slot_wf"] + extra_w
+        ends = [H + f_s * z0, H + f_s * z1]
+        lo = np.min(ends, axis=0) - np.array([w, self.t, self.t])
+        hi = np.max(ends, axis=0) + np.array([w, self.t, self.t])
+        lo[0], hi[0] = -w, w
+        self.bmin, self.bmax = lo, hi
+
+    def dist(self, x, y, z):
+        L = self.L
+        H, n_s, f_s = L["slot_H"], L["slot_n"], L["slot_f"]
+        dx, dy, dz = x - H[0], y - H[1], z - H[2]
+        a = dx * n_s[0] + dy * n_s[1] + dz * n_s[2]
+        b = dx * f_s[0] + dy * f_s[1] + dz * f_s[2]
+        r = self.t / 2
+        z0, z1 = L["slot_back"], L["slot_front"]
+        W = slot_w_at(L, b) + self.extra_w
+        qx = np.abs(x) - (W - r)
+        qa = np.abs(a)
+        qb = np.abs(b - (z0 + z1) / 2) - ((z1 - z0) / 2 - r)
+        qx, qa, qb = np.broadcast_arrays(qx, qa, qb)
+        out = np.sqrt(np.maximum(qx, 0) ** 2 + np.maximum(qa, 0) ** 2 + np.maximum(qb, 0) ** 2)
+        return out + np.minimum(np.maximum(np.maximum(qx, qa), qb), 0.0) - r
 
 
 # ----------------------------------------------------------------------------- ears
@@ -386,104 +440,164 @@ def _hero_neck(hv, variant):
     return neck
 
 
-def _lock(base, tip, half_w, thick=0.0055, rnd=0.0014, normal=None):
-    """A lock of fur: a thin triangular plate from a base edge (half width half_w across `normal` x the lock's
-    direction) to a pointed tip. Locks overlap like shingles; their lifted tips break the outline into soft
-    spikes (art 02, 03, 08)."""
-    base = np.asarray(base, np.float64)
-    tip = np.asarray(tip, np.float64)
-    d = normalize(tip - base)
-    n = normalize(np.asarray(normal, np.float64) if normal is not None else np.cross(d, (1.0, 0.0, 0.0)))
-    side = normalize(np.cross(n, d))
-    return _tuft(base - side * half_w, base + side * half_w, tip, thick=thick, rnd=rnd)
-
-
 def _chest_ruff(hv, heavy):
-    """Fluffy chest ruff (art 03): a full bib of fur on the breastbone, thick locks combed down over the chest that
-    melt into it, only their ends lifting a little (a soft, broken lower edge, not a fringe)."""
+    """Chest ruff / bib (art 03, 08, 12): one broad soft mass of fur on the breastbone that melts into the chest,
+    its lower edge broken by three chunky soft points (round cones with a broad base, blended wide). No thin locks:
+    their plates read as a torn-paper fringe on Cash's bib and as a crumpled lump under Mango's chain."""
     ruff = Node("ruff")
     ruff.add(Ellipsoid((0, 0.2290, 0.1890), (0.0400 * hv, 0.0450, 0.0255), rot_euler(rx=-28.0)))
-    fwd = normalize(np.array([0.0, 0.42, 0.91]))      # the bib's outward normal (front and a little up)
-    for x, y, z, ln in ((0.000, 0.236, 0.206, 0.036), (0.020, 0.240, 0.202, 0.034), (0.035, 0.246, 0.193, 0.030),
-                        (0.010, 0.216, 0.210, 0.032), (0.028, 0.222, 0.203, 0.030)):
+    for x, y, z, ln, r in ((0.0, 0.2030, 0.2030, 0.0150, 0.0120), (0.0215, 0.2070, 0.1985, 0.0130, 0.0110)):
         for s in ((1.0,) if x == 0.0 else (1.0, -1.0)):
-            base = np.array([s * x * hv, y, z])
-            out = normalize(np.array([s * x * 1.6, 0.0, 0.0]) + fwd * 0.04) if x else fwd
-            tip = base + np.array([s * x * 0.30, -ln, 0.0]) + out * 0.0035
-            ruff.add(_lock(base, tip, 0.0120, thick=0.0090, rnd=0.0022, normal=out), 0.0070)
+            base = np.array([s * x * hv, y + 0.010, z - 0.003])
+            tip = np.array([s * x * hv * 1.12, y - ln, z + 0.002])
+            ruff.add(RoundCone(base, tip, r, 0.0032), 0.0110)
     return ruff
 
 
+class TuftTube(Custom):
+    """A tube of fur round a polyline whose radius carries chunky tufts (art 02: Mango's plume, Cash's bottle
+    brush; art 01, 06, 08: the resting tails are full, softly tufted tubes). The radius is r0(s) * (1 + h), h the
+    highest tuft over the point: tufts sit in staggered rings, each one rising slowly from its base to a soft
+    point combed toward the tip, then falling back over `drop` (a shallow step, not a flap), its width narrowing to
+    the point. One continuous surface: no thin plates, no crevices for the AO to darken, the outline gently
+    spiky where the tuft points pass the silhouette. The field is |p - c(s)| - R(s, theta) divided by `lip`
+    (a Lipschitz bound for the radius slopes), so blends and the voxel extraction stay well behaved."""
+
+    def __init__(self, pts, rad, ups, rings, amp, length, drop, width, fade_in=(0.015, 0.06), lip=1.35):
+        self.pts = np.asarray(pts, np.float64)
+        self.rad = np.asarray(rad, np.float64)
+        seg = np.diff(self.pts, axis=0)
+        self.seg_len = np.linalg.norm(seg, axis=1)
+        self.sl = np.concatenate([[0.0], np.cumsum(self.seg_len)])
+        self.tan = seg / self.seg_len[:, None]
+        U = np.asarray(ups, np.float64)
+        self.ups = U / np.linalg.norm(U, axis=1, keepdims=True)
+        self.rings = rings            # list of (s_tip, [theta...])
+        self.amp, self.length, self.drop, self.width = float(amp), float(length), float(drop), float(width)
+        self.fade_in = fade_in
+        self.lip = float(lip)
+        rmax = float(self.rad.max()) * (1.0 + self.amp) + 0.004
+        self.bmin = self.pts.min(0) - rmax
+        self.bmax = self.pts.max(0) + rmax
+
+    def radius(self, s, th):
+        """Tufted radius at arc length s (m) and angle th (rad, round the 'up' frame)."""
+        r0 = np.interp(s, self.sl, self.rad)
+        h = np.zeros_like(s)
+        a0, a1 = self.fade_in
+        fade = np.clip((s - a0) / (a1 - a0), 0.0, 1.0)
+        fade = fade * fade * (3 - 2 * fade)
+        for s_tip, thetas in self.rings:
+            u = (s - s_tip) / self.length                       # -1 at the tuft's base, 0 at its point
+            live = (u > -1.0) & (u < self.drop / self.length)
+            if not live.any():
+                continue
+            rise = np.clip(u + 1.0, 0.0, 1.0) ** 1.5
+            fall = np.clip(1.0 - u * self.length / self.drop, 0.0, 1.0)
+            fall = fall * fall * (3 - 2 * fall)
+            f = np.where(u <= 0.0, rise, fall)
+            w = self.width * (0.40 + 0.60 * np.clip(-u, 0.0, 1.0)) + 1e-6   # narrows to the point
+            for t0 in thetas:
+                dth = np.angle(np.exp(1j * (th - t0)))
+                g = np.clip(1.0 - (dth / w) ** 2, 0.0, 1.0)
+                h = np.maximum(h, f * g)
+        return r0 * (1.0 + self.amp * h * fade)
+
+    def dist(self, x, y, z):
+        X, Y, Z = np.broadcast_arrays(x, y, z)
+        shp = X.shape
+        P = np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1).astype(np.float64)
+        out = np.empty(len(P), np.float32)
+        A = self.pts[:-1]
+        for c0 in range(0, len(P), 400000):
+            Q = P[c0:c0 + 400000]
+            best = np.full(len(Q), np.inf)
+            bi = np.zeros(len(Q), np.int64)
+            bt = np.zeros(len(Q))
+            for i in range(len(A)):
+                v = Q - A[i]
+                t = np.clip(v @ self.tan[i], 0.0, self.seg_len[i])
+                d2 = ((v - t[:, None] * self.tan[i]) ** 2).sum(1)
+                m = d2 < best
+                best[m] = d2[m]
+                bi[m] = i
+                bt[m] = t[m]
+            c = A[bi] + bt[:, None] * self.tan[bi]
+            fr = (bt / self.seg_len[bi])[:, None]
+            up = self.ups[bi] * (1 - fr) + self.ups[bi + 1] * fr
+            tg = self.tan[bi]
+            up = up - tg * (up * tg).sum(1, keepdims=True)
+            up /= np.linalg.norm(up, axis=1, keepdims=True) + 1e-12
+            sd = np.cross(tg, up)
+            v = Q - c
+            th = np.arctan2((v * sd).sum(1), (v * up).sum(1))
+            s = self.sl[bi] + bt
+            out[c0:c0 + 400000] = (np.sqrt(best) - self.radius(s, th)) / self.lip
+        return out.reshape(shp)
+
+
+def tail_tufts(heavy):
+    """Tuft layout of the hero tails: (ring spacing m, tufts per ring, amplitude, tuft length / spacing, drop /
+    spacing, half width as a fraction of the angle between tufts). Mango (art 02, 03): a curled plume of broad
+    soft tufts; Cash (art 02, 12): a fuller bottle brush, more and narrower points."""
+    if heavy:
+        return {"spacing": 0.031, "per": 7, "amp": 0.19, "length": 1.45, "drop": 0.42, "width": 0.80}
+    return {"spacing": 0.037, "per": 5, "amp": 0.16, "length": 1.50, "drop": 0.45, "width": 0.78}
+
+
 def _hero_tail(J, heavy, brush=1.0):
-    """Big bushy tail (art 02, 03, 08): a thick tube full to the end, covered in locks of fur combed toward the
-    tip in staggered rings, their lifted tips a soft spiky outline, a plume at the end. Cash's bottle brush is
-    fuller and lifts its locks further."""
+    """Big bushy tail (art 02, 03, 08): a thick tube full to the end (TuftTube), its fur in chunky tufts combed
+    toward the tip in staggered rings, the outline gently spiky, the end a soft plume. Cash's bottle brush has more,
+    narrower tufts. The 'hackles' morph puffs the whole tube out from its curve (rig.hackles_key)."""
     tail = Node("tail")
     tb = 1.03 if heavy else 1.0
     tail.add(RoundCone((0, 0.243, -0.232), J["tail_1"] + np.array([0, -0.002, 0.004]), 0.0290 * tb, HERO_TAIL_RADII[0] * tb))
     P = [J[n] for n in TAIL_NAMES]
-    tip = P[-1] + normalize(P[-1] - P[-2]) * 0.010
+    tip = P[-1] + normalize(P[-1] - P[-2]) * 0.022
     P = P[:-1] + [tip]
-    pts = catmull_rom(P, 5)
+    pts = catmull_rom(P, 8)
     seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
     sl = np.concatenate([[0], np.cumsum(seg)])
     knots = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(np.array(P), axis=0), axis=1))])
     knots = knots / knots[-1] * sl[-1]
-    rad = np.interp(sl, knots, HERO_TAIL_RADII) * tb
-    frames = _tube_frames(pts)
-    for i in range(len(pts) - 1):
-        tail.add(TaperPrism(pts[i], pts[i + 1], rad[i] * 0.97, rad[i + 1] * 0.97, n=6, up=frames[i], phase=0.0, end_round=1.02), 0.003)
+    radii = list(HERO_TAIL_RADII)
+    rad = np.interp(sl, knots, radii) * tb
+    # the plume's end: the last 4 cm round off to a soft point (the end cap of the closest-point field)
     total = float(sl[-1])
-    n_ring = 11
-    per = 6 if heavy else 5
-    lift = (0.28 if heavy else 0.24) * brush
+    endw = np.clip((sl - (total - 0.045)) / 0.045, 0.0, 1.0)
+    rad = rad * (1.0 - 0.80 * endw ** 1.6)
+    frames = _tube_frames(pts)
+    cfg = tail_tufts(heavy)
+    sp = cfg["spacing"]
+    per = cfg["per"]
     rng = np.random.default_rng(11 if heavy else 7)
-    for k in range(n_ring):
-        u = 0.05 + 0.88 * k / (n_ring - 1)
-        s0 = u * total
-        c = np.array([np.interp(s0, sl, pts[:, j]) for j in range(3)])
-        i = int(np.clip(np.searchsorted(sl, s0) - 1, 0, len(pts) - 2))
-        t = normalize(pts[i + 1] - pts[i])
-        up = normalize(frames[i] - t * float(np.dot(frames[i], t)))
-        sd = np.cross(t, up)
-        r = float(np.interp(s0, sl, rad))
-        ln = (0.034 + 0.012 * u) * (1.05 if heavy else 1.0)
-        for j in range(per):
-            th = 2 * math.pi * (j + 0.5 * (k % 2)) / per + rng.uniform(-0.22, 0.22)
-            d = up * math.cos(th) + sd * math.sin(th)
-            base = c + d * r * 0.78
-            tipp = c + d * r * (1.0 + lift * (0.8 + 0.4 * u)) + t * ln
-            tail.add(_lock(base, tipp, r * 0.52, thick=0.0060, rnd=0.0016, normal=d), 0.0040)
-    end, d_end = pts[-1], normalize(pts[-1] - pts[-2])
-    up = normalize(frames[-1])
-    sd = np.cross(d_end, up)
-    r_end = float(rad[-1])
-    tail.add(RoundCone(end - d_end * 0.008, end + d_end * 0.024, r_end * 0.85, 0.0030), 0.006)
-    for j in range(5):
-        th = 2 * math.pi * j / 5 + 0.3
-        d = up * math.cos(th) + sd * math.sin(th)
-        tail.add(_lock(end - d_end * 0.012 + d * r_end * 0.6, end + d_end * 0.020 + d * r_end * (0.9 + lift), r_end * 0.55,
-                       thick=0.0058, rnd=0.0016, normal=d), 0.004)
+    rings = []
+    s_tip = 0.055
+    k = 0
+    while s_tip < total + 0.004:
+        th = [2 * math.pi * (j + 0.5 * (k % 2)) / per + 0.35 + float(rng.uniform(-0.18, 0.18)) for j in range(per)]
+        rings.append((s_tip, th))
+        s_tip += sp
+        k += 1
+    tail.add(TuftTube(pts, rad, frames, rings, amp=cfg["amp"] * brush, length=cfg["length"] * sp, drop=cfg["drop"] * sp,
+                      width=cfg["width"] * math.pi / per), 0.006)
     return tail
 
 
 def _hero_cheek_ruffs(heavy):
-    """Cheek ruffs (art 03, 08): a full fan of fur behind each jowl, under the ear: one mass per side under
-    locks combed out, back and down (no crevice under the eye for the AO to darken). The locks' flat faces tilt up
-    a little (normal y 0.30): upright plates showed the low combat lens a rim that faced down and out, which the
-    key light missed, the dark notches behind Mango's eye."""
+    """Cheek ruffs (art 03, 08): a full mass of fur behind each jowl, under the ear (behind the jaw hinge), with
+    two chunky soft points combed back, out and down: round cones from a broad base to a soft tip, blended wide,
+    so the outline is gently spiky and the ruff shades like the head (the thin lock plates of cats2 read as black
+    blades on Cash and pale angular plates on Mango)."""
     node = Node("ruffs")
-    w = 1.03 if heavy else 1.0
+    w = 0.96 if heavy else 1.0          # Cash's wedge (art 08, 12): the ruffs tuck in under the cheek planes
+    sc = 0.88 if heavy else 1.0
     for s, side in _sides():
         R = rot_euler(ry=s * 24.0, rz=s * 12.0)
-        node.add(Ellipsoid(np.array([s * 0.0520 * w, 0.2990, 0.2195]), (0.0185, 0.0265, 0.0195), R))
-        for base, tip, hw in (((0.0570, 0.3135, 0.2190), (0.0830, 0.3080, 0.2025), 0.0100),
-                              ((0.0585, 0.2960, 0.2185), (0.0840, 0.2850, 0.2015), 0.0105),
-                              ((0.0555, 0.2805, 0.2200), (0.0750, 0.2640, 0.2070), 0.0095)):
-            b = _sx(base, s, w)
-            tp = _sx(tip, s, w)
-            out = normalize(np.array([s * 1.0, 0.30, -0.35]))
-            node.add(_lock(b, tp, hw, thick=0.0085, rnd=0.0020, normal=out), 0.0065)
+        node.add(Ellipsoid(np.array([s * 0.0520 * w, 0.2990, 0.2195]), np.array([0.0190, 0.0265, 0.0200]) * sc, R))
+        for base, tip, rb in (((0.0555, 0.3060, 0.2190), (0.0745, 0.3010, 0.2080), 0.0120),
+                              ((0.0545, 0.2860, 0.2200), (0.0700, 0.2740, 0.2115), 0.0110)):
+            node.add(RoundCone(_sx(base, s, w), _sx(tip, s, w * (0.97 if heavy else 1.0)), rb * sc, 0.0058 * sc), 0.0090)
     return node
 
 
@@ -664,7 +778,10 @@ def head_node(L, J, variant, hero=False):
           (0.55, 0.83, 0.0), (-0.55, 0.83, 0.0), (0.9, 0.42, 0.1), (-0.9, 0.42, 0.1), (1, 0.0, 0.12), (-1, 0.0, 0.12),
           (0, 0.75, -0.66), (0.5, 0.65, -0.57), (-0.5, 0.65, -0.57), (0, 0.15, -1), (0.75, 0.2, -0.63), (-0.75, 0.2, -0.63),
           (0, -1, 0), (0.7, -0.7, 0.1), (-0.7, -0.7, 0.1), ((0, -0.3, 0.95), 0.96), (0.85, -0.2, 0.5), (-0.85, -0.2, 0.5)]
-    head.add(Gem((0, 0.3485, 0.2285), (0.0565, 0.0452, 0.0525), dirs=cr, shrink=0.985, k=0.0015))   # bigger skull (art 02 head/chest)
+    if wedge:   # Cash (art 08, 12): a broader, flatter skull, the top of the wedge
+        head.add(Gem((0, 0.3478, 0.2275), (0.0590, 0.0428, 0.0530), dirs=cr, shrink=0.985, k=0.0015))
+    else:
+        head.add(Gem((0, 0.3485, 0.2285), (0.0565, 0.0452, 0.0525), dirs=cr, shrink=0.985, k=0.0015))   # bigger skull (art 02 head/chest)
     # forehead block between the brows (flat front, two side planes)
     fh = [((0, 0.42, 0.91), 0.97), (0.7, 0.35, 0.62), (-0.7, 0.35, 0.62), (0, -1, 0.3), (0, 0, -1), (1, 0, 0), (-1, 0, 0), (0, 0.8, 0.6),
           (0.5, 0.7, 0.5), (-0.5, 0.7, 0.5)]
@@ -681,12 +798,14 @@ def head_node(L, J, variant, hero=False):
         jw = [((s, 0.05, -0.45 if wedge else 0.0), 0.97), (s * 0.75, -0.65, 0.05), (0, -1, 0.1), ((s * 0.25, -0.1, 1), 0.96), (s * 0.7, 0.0, 0.7),
               (s * 0.35, -0.6, 0.72), (s * 0.6, 0.8, 0.1), (s * 0.3, 0.62, 0.72), (0, 0, -1), (s * 0.7, 0, -0.7), (-s, 0, 0), (0, 1, 0),
               (s * 0.85, 0.45, 0.25), (s * 0.85, -0.3, 0.42), (s * 0.55, -0.82, -0.15)]
-        head.add(Gem(np.array([s * (0.0350 if wedge else 0.0385 + 0.003 * (hjw[0] - 1) / 0.13), 0.3105, 0.2425]),
-                     np.array([0.0350, 0.0318, 0.0365]) * (np.array([0.97, 1.10, 1.06]) if wedge else hjw), dirs=jw, shrink=0.955), 0.012)
+        head.add(Gem(np.array([s * (0.0340 if wedge else 0.0398 + 0.003 * (hjw[0] - 1) / 0.13), 0.3115 if wedge else 0.3105, 0.2425]),
+                     np.array([0.0350, 0.0318, 0.0365]) * (np.array([0.95, 1.06, 1.06]) if wedge else hjw * np.array([1.04, 1.0, 1.0])),
+                     dirs=jw, shrink=0.955), 0.012)
         lj = [((s, -0.1, 0.0), 0.97), (s * 0.7, -0.7, 0.1), ((0, -1, 0.15), 0.96), (s * 0.4, -0.3, 0.86), (s * 0.7, 0.3, 0.6), (0, 0, -1),
               (s * 0.7, 0, -0.7), (-s, 0, 0), (0, 1, 0)]
-        head.add(Gem(np.array([s * (0.0395 if wedge else 0.0440 + 0.003 * (hjw[0] - 1) / 0.13), 0.2905 if wedge else 0.2935, 0.2335]),
-                     np.array([0.0305, 0.0228, 0.0310]) * (np.array([0.90, 1.15, 1.04]) if wedge else hjw), dirs=lj, shrink=0.955), 0.01)
+        head.add(Gem(np.array([s * (0.0375 if wedge else 0.0448 + 0.003 * (hjw[0] - 1) / 0.13), 0.2915 if wedge else 0.2935, 0.2335]),
+                     np.array([0.0305, 0.0228, 0.0310]) * (np.array([0.86, 1.08, 1.04]) if wedge else hjw * np.array([1.04, 1.0, 1.0])),
+                     dirs=lj, shrink=0.955), 0.01)
         # cheekbone block under the eye
         if wedge:
             head.add(Gem(np.array([s * 0.0380, 0.3325, 0.2590]), (0.0178, 0.0122, 0.0212), dirs=14, shrink=0.95), 0.008)
@@ -699,14 +818,19 @@ def head_node(L, J, variant, hero=False):
     # muzzle block: flat front, angled sides, sloping top
     mz = [((0, -0.1, 1), 0.95), (0, 1, 0.35), (0.95, 0.05, 0.3), (-0.95, 0.05, 0.3), (0.6, 0.1, 0.8), (-0.6, 0.1, 0.8),
           (0, -1, 0.1), (0, 0, -1), (0.6, 0.6, 0.5), (-0.6, 0.6, 0.5)]
-    head.add(Gem((0, 0.3205, 0.2835), (0.0225, 0.0165, 0.0195), dirs=mz, shrink=0.96), 0.009)
+    if wedge:   # Cash (art 08, 12): a longer muzzle block with a flat top that runs up into the bridge
+        mzw = [((0, -0.1, 1), 0.95), (0, 1, 0.16), (0.95, 0.05, 0.3), (-0.95, 0.05, 0.3), (0.6, 0.1, 0.8), (-0.6, 0.1, 0.8),
+               (0, -1, 0.1), (0, 0, -1), (0.62, 0.62, 0.45), (-0.62, 0.62, 0.45)]
+        head.add(Gem((0, 0.3212, 0.2850), (0.0222, 0.0160, 0.0218), dirs=mzw, shrink=0.96), 0.008)
+    else:
+        head.add(Gem((0, 0.3205, 0.2835), (0.0225, 0.0165, 0.0195), dirs=mz, shrink=0.96), 0.009)
     # whisker pads: rounded boxes, turned out and tipped down
     pad_dirs = [((0, -0.05, 1), 0.97), (1, 0, 0.25), (-1, 0, 0.25), (0, 1, 0.3), (0, -1, 0.2), (0.62, 0.55, 0.55), (-0.62, 0.55, 0.55),
                 (0.62, -0.55, 0.55), (-0.62, -0.55, 0.55), (0.75, 0, 0.66), (-0.75, 0, 0.66), (0, 0.7, 0.71), (0, -0.7, 0.71), (0, 0, -1)]
     for s, side in _sides():
         R_pad = rot_euler(rx=6.0, ry=s * 20.0, rz=-s * 8.0)
         head.add(Gem(L["pad_c_" + side] + np.array([s * 0.0022, -0.0002, -0.0030]), (0.0178, 0.0128, 0.0132), R_pad, dirs=pad_dirs,
-                     shrink=0.975, k=0.0012), 0.0070)
+                     shrink=0.975, k=0.0012), 0.0052 if wedge else 0.0070)
     # philtrum notch: the pads meet in a W along the upper lip
     head.sub(Ellipsoid((0, 0.2965, 0.3055), (0.0032, 0.0052, 0.012)), 0.0018)
     nt = L["nose_tip"]
@@ -716,8 +840,11 @@ def head_node(L, J, variant, hero=False):
         # no knob between the brows (the old four-sided bar's round top end), and the nose sits on it, not as a beak
         bdir = normalize(np.array([0.0, -0.81, 0.59]))
         head.add(Ellipsoid((0, 0.3440, 0.2985), (0.0135, 0.0130, 0.0062), rot_from_axes((1.0, 0.0, 0.0), bdir)), 0.012)
+        if wedge:
+            head.add(TaperPrism((0, 0.3560, 0.2860), (0, 0.3370, 0.3030), 0.0108, 0.0088, n=4, up=(0, 0.62, 0.78), phase=45.0), 0.0065)
+        nsc = 1.08 if wedge else 1.0
         head.add(TriPrism(np.array([0.0, nt[1] + 0.0004, nt[2] - 0.0060]), R_nose,
-                          [(-0.0084, 0.0034), (0.0084, 0.0034), (0.0, -0.0064)], 0.0052, 0.0018), 0.0040)
+                          [(-0.0084 * nsc, 0.0034 * nsc), (0.0084 * nsc, 0.0034 * nsc), (0.0, -0.0064 * nsc)], 0.0052, 0.0018), 0.0040)
     else:
         # nose bridge: four-sided, broad flat top, from between the eyes down to the nose leather
         head.add(TaperPrism((0, 0.3580, 0.2880), (0, 0.3375, 0.3035), 0.0082, 0.0066, n=4, up=(0, 0.62, 0.78), phase=45.0), 0.0072)
@@ -739,14 +866,24 @@ def head_node(L, J, variant, hero=False):
     if hero:
         # a soft brow shelf over each eye (art 03, 08): one flattened mass along the brow line that melts into the
         # forehead and the face mass (no bar, no crease above it), its outer end inside the skull outline
+        # heavier than cats2 (art 03: Mango's brow overhangs the almond eye; art 08, 12: Cash's is a hard ridge, its
+        # inner end low, a standing scowl that brow_angry deepens)
         for s, side in _sides():
-            b_out = np.array([s * 0.0405, 0.3650, 0.2715])
-            b_in = np.array([s * 0.0100, 0.3548, 0.2950])
+            if wedge:
+                b_out = np.array([s * 0.0420, 0.3668, 0.2712])
+                b_in = np.array([s * 0.0092, 0.3522, 0.2982])
+            else:
+                b_out = np.array([s * 0.0412, 0.3656, 0.2722])
+                b_in = np.array([s * 0.0096, 0.3540, 0.2962])
             ax = normalize(b_out - b_in)
             nb = normalize(np.array([0.0, 0.42, 0.91]))
-            c = (b_out + b_in) / 2 - nb * 0.0015
             half = float(np.linalg.norm(b_out - b_in)) / 2 + 0.003
-            head.add(Ellipsoid(c, (half, 0.0066, 0.0072), rot_from_axes(ax, nb)), 0.009)
+            if wedge:
+                c = (b_out + b_in) / 2 - nb * 0.0002
+                head.add(Gem(c, (half, 0.0086, 0.0094), rot_from_axes(ax, nb), dirs=14, shrink=0.95), 0.0080)
+            else:
+                c = (b_out + b_in) / 2 - nb * 0.0008
+                head.add(Ellipsoid(c, (half, 0.0074, 0.0082), rot_from_axes(ax, nb)), 0.009)
         for s, side in _sides():
             head.add(Sphere(L["eye_c_" + side], L["eye_rim"]), 0.004)
     else:

@@ -50,9 +50,9 @@ def tick(key, t0):
 def parse_args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2, "profile": "hero",
-           "hero_tris": 7000, "hero_res": 1536, "hero_ss": 1, "base_tris": 6000, "base_res": 512, "base_ss": 2,
+           "hero_tris": None, "hero_res": 1536, "hero_ss": 1, "base_tris": None, "base_res": 512, "base_ss": 2,
            "base_profile": "hero", "round": 0.85, "round_head": 0.45, "round_head_cash": 0.22, "tail_fluff": 0.8,
-           "facet": 0.9, "hero_detail": 0.40, "hero_mesh": "facets", "hero_w": ""}
+           "facet": None, "hero_detail": 0.40, "hero_mesh": "designed", "hero_w": "", "soft_deg": 8.0}
     i = 0
     while i < len(a):
         k = a[i].lstrip("-")
@@ -62,6 +62,12 @@ def parse_args():
         else:
             opt[k] = True
             i += 1
+    # mode defaults: the designed planes (cats3) carry more body triangles and a light facet blend; the cats2
+    # irregular facets (--hero_mesh facets) fewer triangles and a strong one
+    designed = opt["hero_mesh"] == "designed"
+    for k, dv in (("hero_tris", (11000, 7000)), ("base_tris", (8500, 6000)), ("facet", (0.3, 0.9))):
+        if opt[k] is None:
+            opt[k] = dv[0] if designed else dv[1]
     opt["only"] = [s.strip() for s in str(opt["only"]).split(",") if s.strip()]
     opt["voxel"] = float(opt["voxel"]) / 1000.0
     opt["tris"] = int(opt["tris"])
@@ -69,7 +75,7 @@ def parse_args():
     opt["ss"] = max(1, int(opt["ss"]))
     for k in ("hero_tris", "hero_res", "hero_ss", "base_tris", "base_res", "base_ss"):
         opt[k] = max(1, int(opt[k]))
-    for k in ("round", "round_head", "round_head_cash", "tail_fluff", "facet"):
+    for k in ("round", "round_head", "round_head_cash", "tail_fluff", "facet", "soft_deg"):
         opt[k] = float(opt[k])
     return opt
 
@@ -91,10 +97,13 @@ def hero_round_head(opt, variant):
 
 # keep-detail weights of the hero facets by region (--hero_w "face=0.7,body=0.1" overrides for experiments)
 HERO_DETAIL = {"body": 0.02, "paws": 0.20, "head": 0.30, "face": 0.45, "ears": 0.50, "slot": 0.92, "eyes": 0.80}
+# the designed planes (--hero_mesh designed) need fewer triangles in the face (its planes are 0.5-3 cm2, not single
+# triangles) and more on the body, whose planes must keep a round silhouette
+DESIGN_DETAIL = {"body": 0.10, "paws": 0.22, "head": 0.22, "face": 0.30, "ears": 0.45, "slot": 0.92, "eyes": 0.80}
 
 
 def hero_weight_cfg(opt):
-    cfg = dict(HERO_DETAIL)
+    cfg = dict(DESIGN_DETAIL if opt.get("hero_mesh") == "designed" else HERO_DETAIL)
     for kv in str(opt.get("hero_w") or "").split(","):
         if "=" in kv:
             k, v = kv.split("=")
@@ -119,7 +128,7 @@ def hero_detail_weights(P, L=None, cfg=None):
     if L is not None:
         rel = P - L["slot_H"]
         sa, sb = rel @ L["slot_n"], rel @ L["slot_f"]
-        slot = (np.abs(sa) < 0.007) & (np.abs(P[:, 0]) < L["slot_w"] + 0.008) & (sb > L["slot_back"] - 0.004) & (P[:, 2] > 0.2)
+        slot = (np.abs(sa) < 0.007) & (np.abs(P[:, 0]) < anatomy.slot_w_at(L, sb) + 0.008) & (sb > L["slot_back"] - 0.004) & (P[:, 2] > 0.2)
         w = np.where(slot, c["slot"], w)
         x, y, z = P[:, 0], P[:, 1], P[:, 2]
         win = np.minimum(anatomy.Almond(L, "L").fn(x, y, z), anatomy.Almond(L, "R").fn(x, y, z))
@@ -205,6 +214,8 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
                     wgt = (fr[:, 0] if dx else 1 - fr[:, 0]) * (fr[:, 1] if dy else 1 - fr[:, 1]) * (fr[:, 2] if dz else 1 - fr[:, 2])
                     acc = acc + wgt * f[i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
         return acc
+    if hero:   # the lips' outer edge in the slot plane, for the painter's lip band (paint.Regions.lip_in)
+        L["lip_out"] = anatomy.lip_outline(L, sample)
     t0 = time.perf_counter()
     high, _ = mesher.build_high("high_" + geo_variant, f, grid, smooth_iters=3)
     tick(geo_variant + ".extract", t0)
@@ -214,7 +225,8 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     low.data.name = "body_geo"
     bl.link(low)
     facets_mesh = hero and opt["hero_mesh"] == "facets"
-    if facets_mesh:
+    designed = hero and opt["hero_mesh"] == "designed"
+    if facets_mesh or designed:
         # irregular facets: collapse decimation without the X mirror (the mirror left non-manifold fins on the
         # midline), the face, ears and toes densest, the body the coarsest, so the planes differ in angle enough
         # for the runtime facet blend to show them (art 02, 08, 12: big crisp planes on the body)
@@ -230,7 +242,15 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     REPORT[geo_variant]["body_tris"] = n
     bpy.data.objects.remove(high, do_unlink=True)
     t0 = time.perf_counter()
-    if facets_mesh:
+    if designed:
+        # the concept's designed planes (art 02, 03, 08, 12): the decimated triangles grouped into anatomy-aligned
+        # planes, flattened, one normal per plane (averaged only across soft turns); the runtime adds a little of
+        # the deformed triangle's own normal (cbFacet) so the planes stay crisp when skinning bends them
+        REPORT[geo_variant]["planes"] = planes.design_planes(low, L, J)
+        REPORT[geo_variant]["plane_normals"] = dict(zip(("corners", "soft"), planes.set_plane_normals(low, soft_deg=opt["soft_deg"])))
+        REPORT[geo_variant]["facets"] = mesher.facet_stats(low)
+        REPORT[geo_variant]["non_manifold"] = dict(zip(("many_faces", "open"), mesher.non_manifold_edges(low)))
+    elif facets_mesh:
         # every triangle is its own facet: smooth normals split only at sharp edges (eye windows, the lip line, ear
         # rims); the runtime mixes the deformed triangle's own normal in by cbFacet
         REPORT[geo_variant]["sharp_edges"] = planes.set_smooth_normals(low)
