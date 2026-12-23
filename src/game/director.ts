@@ -9,7 +9,7 @@
 import * as THREE from 'three'
 import type { GameEvent } from '../sim/types.ts'
 import type { Cast } from '../render/cat/cast.ts'
-import type { CatActor } from '../render/cat/actor.ts'
+import { CatActor } from '../render/cat/actor.ts'
 import { comWorld, type ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
@@ -1371,6 +1371,8 @@ export class Director {
     const glow = Math.max(0, 1 - (simNow - this.chargeGlowT) / 700)
     const chainMat = this.cast.mango.chain?.mesh.material as THREE.MeshStandardMaterial | undefined
     if (chainMat) chainMat.emissiveIntensity = 0.35 + 1.4 * glow
+    // the eyeline cheat aims at the lens (last frame's camera: one frame behind is invisible)
+    CatActor.lens = this.cam.camera.position
     for (const a of this.cast.all) if (a.holder.visible && !this.cast.culling?.skip(a, now)) a.update(now)
     // contacts and IK after every cat has posed, so paws read this frame's cheeks
     for (const a of this.cast.all) if (a.holder.visible && !this.cast.culling?.skip(a, now)) a.solveContacts()

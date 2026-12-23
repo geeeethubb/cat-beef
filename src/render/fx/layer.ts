@@ -54,6 +54,8 @@ export interface FxHeadStat {
   world: { x: number; y: number; z: number }
   /** Each eye's aim against the direction to the lens (deg). */
   eyeLens: { L: number; R: number } | null
+  /** World positions (m) of the forepaw and cheek sockets, for contact checks. */
+  sockets: Record<'pawL' | 'pawR' | 'cheekL' | 'cheekR', [number, number, number]>
 }
 export interface FxCast {
   readonly mango: FxActor
@@ -408,10 +410,15 @@ export class ImpactFx {
       this.toScreen(q.x, q.y, q.z)
       return { x: r((0.5 + this.sc.x) * w), y: r(h / 2 - this.sc.y * w) }
     }
+    const sock = (n: string): [number, number, number] => {
+      const q = a.rig.worldPos(n, this.v4)
+      return [Math.round(q.x * 1e4) / 1e4, Math.round(q.y * 1e4) / 1e4, Math.round(q.z * 1e4) / 1e4]
+    }
+    const sockets = { pawL: sock('socket_paw_L'), pawR: sock('socket_paw_R'), cheekL: sock('socket_cheek_L'), cheekR: sock('socket_cheek_R') }
     const hw = a.rig.worldPos('head', this.v4)
     const m = (v: number): number => Math.round(v * 1000) / 1000
     const world = { x: m(hw.x), y: m(hw.y), z: m(hw.z) }
-    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), w: r(x1 - x0), wSkull: r(s1 - s0), inFrame, paws: { L: paw('L'), R: paw('R') }, world, eyeLens: a.eyeLensDeg ? { L: r(a.eyeLensDeg.L), R: r(a.eyeLensDeg.R) } : null }
+    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), w: r(x1 - x0), wSkull: r(s1 - s0), inFrame, paws: { L: paw('L'), R: paw('R') }, world, sockets, eyeLens: a.eyeLensDeg ? { L: r(a.eyeLensDeg.L), R: r(a.eyeLensDeg.R) } : null }
   }
 
   dispose(): void {

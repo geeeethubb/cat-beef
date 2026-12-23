@@ -408,8 +408,13 @@ export const actingV2 = {
    * blink and an expressive clip (actor.ts LID_ACCENTS) the lids never close past lidMax, so the iris and the slit pupil
    * show at phone size (before: Cash's duel lids summed to 0.48-0.69, hiding 55-79% of the eye). The eyes turn at most
    * limitDeg toward the rival, so the pupil stays toward the lens instead of in the far corner.
+   * The eyeline cheat (V2 face-off, cycle 3): a painted pupil reads only when the eye points within about 20 degrees of
+   * the lens, and glaring straight at the rival left Cash's near eye 50-100 degrees off it in the chew and the warning.
+   * The eyes aim cheat* of the way from the rival's head toward the lens and the head turns headCheat* degrees to it (neck
+   * and head share it like the chew's attitude), so the near pupil faces the camera while the glare still crosses to the
+   * rival.
    */
-  eyes: { cashLids: 0.2, mangoLids: 0.24, lidMax: 0.4, limitDeg: 28 },
+  eyes: { cashLids: 0.2, mangoLids: 0.24, lidMax: 0.4, limitDeg: 28, cheatCash: 0.3, cheatMango: 0.22, headCheatCash: 12, headCheatMango: 8 },
   /**
    * V2's fighting crouch (WIP, after the stance branch): degrees and metres on the rest skeleton, weighted by the face-off
    * and eased out over easeMs while a strike, the duck, a hit reaction or the ending runs (actor.ts CROUCH_OFF).

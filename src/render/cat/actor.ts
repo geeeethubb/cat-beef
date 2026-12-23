@@ -95,6 +95,8 @@ const _v = new THREE.Vector3()
 const _v2 = new THREE.Vector3()
 const _v3 = new THREE.Vector3()
 const _v4 = new THREE.Vector3()
+const _v5 = new THREE.Vector3()
+const _v6 = new THREE.Vector3()
 const _s1 = new THREE.Vector3()
 const _s2 = new THREE.Vector3()
 const _s3 = new THREE.Vector3()
@@ -125,6 +127,13 @@ export class CatActor {
   tension = 0
   /** V2's fighting crouch (actingV2.crouch) for this round: 1 in a beginner round, 0 in a classic one (the director). */
   crouchK = 0
+  /**
+   * The lens's world position (the director points it at the live camera every frame): the eyeline cheat (Pose.lensCheat)
+   * aims toward it. Null in the labs and node tests that never set it.
+   */
+  static lens: THREE.Vector3 | null = null
+  /** Diagnostics: how far (deg) each eye's final aim is from the direction to the lens (NaN without a lens). */
+  readonly eyeLensDeg = { L: Number.NaN, R: Number.NaN }
   /** The crouch the running clips allow, eased (CROUCH_OFF). */
   private crouchW = 1
   /** Face-off intensity of the fight stance (anim time ramp from `from` to `to`); see setFaceOff. */
@@ -743,6 +752,17 @@ export class CatActor {
           p.whisker.lift += 2 * w
           if (w > 0) arch(p, F.archM * 1.25 * w)
         }
+        // V2's eyeline cheat (actingV2.eyes): the eyes and a little of the head toward the lens, so the near pupil reads;
+        // only while the eyes are on the rival (the ending's looks, focus and gaze, keep their own aim)
+        if (this.crouchK > 0 && !this.focus && !this.gaze) {
+          const E = actingV2.eyes
+          const mango = this.style === 'mango'
+          p.lensCheat = (mango ? E.cheatMango : E.cheatCash) * this.crouchK
+          // the head's share eases out with the crouch while a strike, a duck or a hit reaction runs (CROUCH_OFF), so a
+          // recoil never swings the turned head further out of the frame
+          const turn = (mango ? E.headCheatMango : E.headCheatCash) * this.crouchK * this.crouchW * this.lensSide
+          p.rot('neck', 0, 0.4 * turn, 0).rot('head', 0, 0.6 * turn, 0.2 * turn)
+        }
         if (w > 0) {
           p.tailPuff = Math.max(p.tailPuff, 1 + (F.tailPuff - 1) * w)
           // hackles: the mid-back segment fluffs up; the chest scales back so the shoulders and head keep their size
@@ -1152,23 +1172,34 @@ export class CatActor {
     }
     this.holder.updateWorldMatrix(true, true)
 
-    // eyes locked on the rival (or look target)
-    const target = this.gaze ?? (this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt)
+    // eyes locked on the rival (or look target); the V2 face-off cheats the eyeline toward the lens (Pose.lensCheat)
+    let target = this.gaze ?? (this.focus ? this.focus.headPos(_v) : this.rival ? this.rival.headPos(_v) : this.lookAt)
+    const lens = CatActor.lens
+    if (target && lens && p.lensCheat > 0) target = _v.copy(target).lerp(lens, Math.min(1, p.lensCheat))
+    this.eyeLensDeg.L = Number.NaN
+    this.eyeLensDeg.R = Number.NaN
     if (target && p.look > 0) {
       for (const s of ['L', 'R'] as const) {
         const eye = rig.bone(`eye_${s}`)
         if (!eye) continue
         eye.getWorldPosition(_v2)
+        const at = _v4.copy(_v2)
         const dir = _v2.subVectors(target, _v2)
         const d = rig.dirInJointFrame(`eye_${s}`, dir, new THREE.Vector3())
         const yaw = Math.atan2(d.x, d.z) / DEG
         const pitch = Math.atan2(-d.y, Math.hypot(d.x, d.z)) / DEG
         const lim = p.eyeLimit
         const ej = p.j.get(`eye_${s}`) ?? { rx: 0, ry: 0, rz: 0 }
-        rig.rotate(`eye_${s}`, {
-          rx: ej.rx + Math.max(-lim, Math.min(lim, pitch)) * p.look,
-          ry: ej.ry + Math.max(-lim, Math.min(lim, yaw)) * p.look,
-        })
+        const rx = Math.max(-lim, Math.min(lim, pitch)) * p.look
+        const ry = Math.max(-lim, Math.min(lim, yaw)) * p.look
+        rig.rotate(`eye_${s}`, { rx: ej.rx + rx, ry: ej.ry + ry })
+        if (lens) {
+          // the aim in the joint frame (yaw about y from +z, pitch down +) against the lens direction there
+          const c = rig.dirInJointFrame(`eye_${s}`, _v5.subVectors(lens, at), _v6).normalize()
+          const cp = Math.cos(rx * DEG)
+          const a = _v5.set(Math.sin(ry * DEG) * cp, -Math.sin(rx * DEG), Math.cos(ry * DEG) * cp)
+          this.eyeLensDeg[s] = Math.acos(Math.max(-1, Math.min(1, a.dot(c)))) / DEG
+        }
       }
     }
   }

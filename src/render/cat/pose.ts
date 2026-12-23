@@ -97,6 +97,11 @@ export class Pose {
   whisker = { fan: 0, lift: 0 }
   /** Eye look-at limit (deg) for this frame. */
   eyeLimit = 34
+  /**
+   * The eyeline cheat (0..1): the eyes aim this share of the way from the rival's head toward the lens (CatActor.lens),
+   * so the near pupil faces the camera while the cat still glares at the rival (actingV2.eyes; V2's face-off sets it).
+   */
+  lensCheat = 0
 
   clear(): void {
     this.j.clear()
@@ -123,6 +128,7 @@ export class Pose {
     this.whisker.fan = 0
     this.whisker.lift = 0
     this.eyeLimit = 34
+    this.lensCheat = 0
     this.rear = 0
     this.reach.length = 0
     Object.assign(this.lunge, { x: 0, z: 0, m: 0 })
