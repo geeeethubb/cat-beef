@@ -83,6 +83,19 @@ export const BAP_MARK_SVG =
   '<path d="M50 2 L60 30 L88 14 L74 42 L98 50 L74 58 L88 86 L60 70 L50 98 L40 70 L12 86 L26 58 L2 50 L26 42 L12 14 L40 30 Z" fill="#2b1a00" stroke="#ffd34a" stroke-width="6" stroke-linejoin="round"/>' +
   '<path d="M31 52 L45 65 L70 37" fill="none" stroke="#ffe27a" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>'
 
+/**
+ * A laurel branch for the win banner (03-Hood), the left one: gold leaves up a curved stem. The right one is the same
+ * drawing mirrored (CSS). viewBox 0 0 60 120.
+ */
+export const LAUREL_SVG =
+  '<path d="M46 116 C20 98 10 70 16 36 C18 24 24 12 30 4" fill="none" stroke="#c98a0a" stroke-width="4" stroke-linecap="round"/>' +
+  '<g fill="#ffc21a" stroke="#6a4200" stroke-width="1.8" stroke-linejoin="round">' +
+  '<path d="M30 6 C38 8 42 16 38 24 C32 20 28 14 30 6 Z"/><path d="M22 22 C14 18 6 22 6 30 C14 32 20 28 22 22 Z"/>' +
+  '<path d="M24 34 C32 34 38 42 34 50 C26 48 22 42 24 34 Z"/><path d="M16 46 C8 42 0 48 2 56 C10 58 16 52 16 46 Z"/>' +
+  '<path d="M22 60 C30 60 36 68 32 76 C24 74 20 68 22 60 Z"/><path d="M16 72 C8 70 2 76 4 84 C12 86 18 80 16 72 Z"/>' +
+  '<path d="M28 84 C36 86 40 94 34 100 C28 98 26 92 28 84 Z"/><path d="M24 96 C16 96 12 104 16 110 C24 110 26 102 24 96 Z"/>' +
+  '</g>'
+
 /** A ghost thumb (lesson demo): pad of a thumb from above, pressing down. viewBox 0 0 100 140. */
 export const THUMB_SVG =
   '<path d="M30 140 L28 70 C28 40 36 18 52 18 C68 18 76 40 76 70 L74 140 Z" fill="#ffffff" fill-opacity="0.9" stroke="#0d0b09" stroke-opacity="0.45" stroke-width="3"/>' +

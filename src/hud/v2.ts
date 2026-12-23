@@ -13,7 +13,7 @@ import type { GameEvent, HintId, LessonStep } from '../sim/types.ts'
 import type { HudHandlers, HudPad, HudView } from './types.ts'
 import { button, div, svg, txt } from './dom.ts'
 import { pawSvg } from './art.ts'
-import { BAP_MARK_SVG, CROWN_SVG, DUCK_MARK_SVG, THUMB_SVG, V2_ICONS, bapSvg, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
+import { BAP_MARK_SVG, CROWN_SVG, DUCK_MARK_SVG, LAUREL_SVG, THUMB_SVG, V2_ICONS, bapSvg, cashStuckSvg, cashTwiceSvg, cashWarnSvg, duckSvg, mangoDizzySvg, pulseWaitSvg } from './v2art.ts'
 
 /** What the HUD needs from createHud. */
 export interface V2Ctx {
@@ -60,6 +60,12 @@ export const CUE_TEXT = { wait: 'Wait', duck: 'Duck!', bap: 'Bap!' } as const
 export const REPLY_CUE_MS = 300
 /** How long each cue word holds (ms): the guard's shield (1100 ms), the warning (850 ms), the rest of the reply. */
 const B2CUE = { guardMs: 1100, tellMs: 850, replyMs: 650 } as const
+
+/** The result banner's gag title (the red stripe under who won). */
+type HudResultKey = 'win' | 'loss' | 'tie' | 'stolen'
+export const RESULT_SUB: Readonly<Record<HudResultKey, string>> = { win: 'Beef settled', stolen: 'Hood stolen', loss: 'Chewed out', tie: 'Car alarm' }
+/** The result's one coaching line (none after a win). */
+export const RESULT_COACH: Readonly<Partial<Record<string, string>>> = { win: '', loss: 'Paw pulled back? DUCK!', tie: 'Duck, then BAP when he\'s stuck!' }
 
 /** The lesson's line for each step (the lit pad says the rest). */
 export const LESSON_TEXT: Readonly<Record<LessonStep, string>> = {
@@ -409,9 +415,31 @@ export function createV2(ctx: V2Ctx): V2Part {
   const exitSlop = div('cbh-slop cbh-v2exit__slop')
   exit.append(exitSlop)
 
+  // ------------------------------------------------------------------ the result banner (V3, after 03-Hood)
+  // One banner low over the grille: who won ("MANGO WINS", "CASH WINS", "DRAW"), the round's gag title on a red
+  // stripe under it (HOOD STOLEN, BEEF SETTLED, CHEWED OUT, CAR ALARM), at most one short coaching line. The REMATCH
+  // plate and a small Replay link (hud.ts's own buttons, moved here by v2.css) sit under it; the cats above stay clear.
+  const ban = div('cbh-v3ban')
+  ban.setAttribute('aria-hidden', 'true')
+  const banTitle = div('cbh-v3ban__title')
+  const banWho = document.createElement('span')
+  banWho.className = 'cbh-v3ban__who'
+  const banWins = document.createElement('span')
+  banWins.className = 'cbh-v3ban__wins'
+  banTitle.append(banWho, banWins)
+  const laurelL = div('cbh-v3ban__laurel cbh-v3ban__laurel--l')
+  laurelL.append(svg('0 0 60 120', 'cbh-v3ban__lsvg', LAUREL_SVG))
+  const laurelR = div('cbh-v3ban__laurel cbh-v3ban__laurel--r')
+  laurelR.append(svg('0 0 60 120', 'cbh-v3ban__lsvg', LAUREL_SVG))
+  const banStripe = div('cbh-v3ban__stripe')
+  const banSub = txt('cbh-v3ban__sub', '')
+  banStripe.append(banSub)
+  const banCoach = txt('cbh-v3ban__coach', '')
+  ban.append(laurelL, laurelR, banTitle, banStripe, banCoach)
+
   const vignette = div('cbh-v2vig')
   const layer = div('cbh-v2')
-  layer.append(vignette, box, pauseBtn, res, exit)
+  layer.append(vignette, box, pauseBtn, res, exit, ban)
 
   // ------------------------------------------------------------------ state
   const ds = layer.dataset
@@ -769,6 +797,8 @@ export function createV2(ctx: V2Ctx): V2Part {
 
   // ------------------------------------------------------------------ per-frame view
   let resOutcome = ''
+  /** The banner's gag title on screen ('' until the result shows). */
+  let banSubText = ''
   let lastDemo = false
   let fightCh = ''
   function update(v: HudView, t: number): void {
@@ -817,7 +847,7 @@ export function createV2(ctx: V2Ctx): V2Part {
         if (!ctx.rm()) play(card, [{ opacity: 0, transform: 'scale(.92)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.3,1)' })
       }
     }
-    // result card
+    // result: one banner (V3, 03-Hood)
     const r = v.screen === 'result' && on ? v.result : null
     const ro = r ? r.outcome : ''
     if (ro !== resOutcome) {
@@ -826,8 +856,31 @@ export function createV2(ctx: V2Ctx): V2Part {
       if (r) {
         const s = verdict.firstElementChild as HTMLElement
         s.textContent = ro === 'win' ? 'You win!' : ro === 'loss' ? 'You lose' : 'Draw'
-        if (!ctx.rm()) play(resCard, [{ opacity: 0, transform: 'translateY(-14%)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.2,.8,.3,1)' })
+        banWho.textContent = ro === 'win' ? 'Mango' : ro === 'loss' ? 'Cash' : 'Draw'
+        banWins.textContent = ro === 'tie' ? '' : ' wins'
+        const coachLine = RESULT_COACH[ro] ?? ''
+        ;(banCoach.firstElementChild as HTMLElement).textContent = coachLine
+        set('coach', coachLine ? '1' : '0')
+        banSubText = ''
+        if (!ctx.rm()) {
+          play(banTitle, [{ opacity: 0, transform: 'scale(1.7)' }, { opacity: 1, transform: 'scale(.94)', offset: 0.6 }, { opacity: 1, transform: 'none' }], { duration: 340, easing: 'cubic-bezier(.2,.8,.3,1)' })
+          play(banStripe, [{ opacity: 0, transform: 'scaleX(0)' }, { opacity: 1, transform: 'scaleX(1.04)', offset: 0.7 }, { opacity: 1, transform: 'none' }], { duration: 300, delay: 140, easing: 'cubic-bezier(.2,.8,.3,1)', fill: 'backwards' })
+        } else play(ban, [{ opacity: 0 }, { opacity: 1 }], { duration: 200 })
         announce(ro === 'win' ? 'Mango wins.' : ro === 'loss' ? 'Cash wins. Duck when his paw pulls back.' : 'Draw.')
+      }
+    }
+    if (r) {
+      // the gag title: HOOD STOLEN once the sleeper shows (it replaces BEEF SETTLED on the same stripe)
+      const sub = RESULT_SUB[ro === 'win' && r.sleeper && r.sleeperRevealed ? 'stolen' : (ro as HudResultKey)]
+      if (sub !== banSubText) {
+        const first = banSubText === ''
+        banSubText = sub
+        ;(banSub.firstElementChild as HTMLElement).textContent = sub
+        set('sub', sub === RESULT_SUB.stolen ? 'stolen' : ro)
+        if (!first) {
+          if (!ctx.rm()) play(banSub, [{ opacity: 0, transform: 'scale(1.8) rotate(-4deg)' }, { opacity: 1, transform: 'scale(.95)', offset: 0.6 }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.3,1)' })
+          announce(sub)
+        }
       }
     }
     set('portrait', on && x!.portrait ? '1' : '0')

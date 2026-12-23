@@ -1045,3 +1045,183 @@
   top: calc(var(--u) * -18);
   bottom: calc(var(--u) * -30);
 }
+
+/* ------------------------------------------------------------------ the result banner (V3, after 03-Hood) */
+/* One banner low over the grille instead of the portrait, the coaching diagram and a second headline: who won, the
+   round's gag title on a red stripe, the REMATCH plate (hud.ts's, moved down here), a small Replay link and at most
+   one coaching line. B (units above the bottom safe inset), bottom to top: coaching 14-52, Replay 58-112 (its slop
+   to 128), REMATCH 144-230 (its slop from 128), stripe 246-306, title 312-424. Everything above B 430 stays the
+   scene's: the seated rivals and the sleeper. */
+.cbh-v3ban {
+  position: absolute;
+  left: 0;
+  bottom: var(--sb);
+  width: calc(var(--u) * 941);
+  height: calc(var(--u) * 440);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease-out, visibility 0s linear 0.18s;
+}
+.cbh-v2[data-res='win'] .cbh-v3ban,
+.cbh-v2[data-res='loss'] .cbh-v3ban,
+.cbh-v2[data-res='tie'] .cbh-v3ban {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.14s ease-out, visibility 0s;
+}
+.cbh-v3ban__title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--u) * 312);
+  height: calc(var(--u) * 112);
+  font-size: calc(var(--u) * 112);
+  line-height: 1;
+  white-space: nowrap;
+  text-align: center;
+  letter-spacing: 0.01em;
+  transform-origin: 50% 60%;
+}
+.cbh-v3ban__title > span {
+  display: inline-block;
+  transform: skewX(-8deg) scaleX(1.04);
+  text-shadow: 0 calc(var(--u) * 6) 0 #2a1200, calc(var(--u) * 3) calc(var(--u) * 3) 0 #1c0e00, calc(var(--u) * -3) calc(var(--u) * 3) 0 #1c0e00, calc(var(--u) * 3) calc(var(--u) * -2) 0 #1c0e00, calc(var(--u) * -3) calc(var(--u) * -2) 0 #1c0e00, 0 0 calc(var(--u) * 24) rgba(0, 0, 0, 0.7);
+}
+.cbh-v3ban__who {
+  color: #ffa514;
+}
+.cbh-v3ban__wins {
+  color: #f8f6f1;
+  white-space: pre;
+}
+.cbh-v2[data-res='loss'] .cbh-v3ban__who {
+  color: #45ecff;
+}
+.cbh-v2[data-res='tie'] .cbh-v3ban__who {
+  color: #ffd9c4;
+}
+/* the laurels frame a win only */
+.cbh-v3ban__laurel {
+  display: none;
+  position: absolute;
+  bottom: calc(var(--u) * 292);
+  width: calc(var(--u) * 74);
+  height: calc(var(--u) * 148);
+  filter: drop-shadow(0 calc(var(--u) * 3) calc(var(--u) * 3) rgba(0, 0, 0, 0.6));
+}
+.cbh-v2[data-res='win'] .cbh-v3ban__laurel {
+  display: block;
+}
+.cbh-v3ban__laurel--l {
+  left: calc(var(--u) * 22);
+}
+.cbh-v3ban__laurel--r {
+  right: calc(var(--u) * 22);
+  transform: scaleX(-1);
+}
+.cbh-v3ban__lsvg {
+  width: 100%;
+  height: 100%;
+}
+/* the gag title on a red brush stripe with ragged ends and a thin rule either side of the words */
+.cbh-v3ban__stripe {
+  position: absolute;
+  left: calc(var(--u) * 70);
+  right: calc(var(--u) * 70);
+  bottom: calc(var(--u) * 246);
+  height: calc(var(--u) * 60);
+  background: linear-gradient(180deg, #c01a12 0%, #9a0f0a 55%, #6e0806 100%);
+  clip-path: polygon(0 18%, 4% 0, 30% 8%, 62% 0, 97% 6%, 100% 30%, 98% 74%, 100% 100%, 66% 92%, 34% 100%, 3% 94%, 1% 70%);
+  transform-origin: 50% 50%;
+}
+.cbh-v2[data-res='loss'] .cbh-v3ban__stripe {
+  background: linear-gradient(180deg, #146f80 0%, #0c4c59 55%, #07323b 100%);
+}
+.cbh-v3ban__sub {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1em;
+  margin-top: -0.5em;
+  font-size: calc(var(--u) * 50);
+  letter-spacing: 0.08em;
+  color: #fbfaf6;
+  text-shadow: 0 calc(var(--u) * 3) 0 rgba(0, 0, 0, 0.6);
+}
+.cbh-v3ban__sub > span::before,
+.cbh-v3ban__sub > span::after {
+  content: '';
+  display: inline-block;
+  width: 1.3em;
+  height: 0.08em;
+  margin: 0 0.45em 0.22em;
+  vertical-align: middle;
+  background: rgba(251, 250, 246, 0.85);
+}
+.cbh-v3ban__coach {
+  left: 0;
+  right: 0;
+  bottom: calc(var(--u) * 14);
+  height: 1em;
+  font-size: calc(var(--u) * 38);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #9ff6ff;
+  display: none;
+}
+.cbh-v2[data-coach='1'] .cbh-v3ban__coach {
+  display: block;
+}
+
+/* hud.ts's result screen in the beginner duel: its headlines and the bottom line give way to the banner; REMATCH and
+   Replay move under it (one tap target each, at least 44 CSS px with their slop at 360 wide). */
+.cbh[data-controls='beginner'] .cbh-res__art,
+.cbh[data-controls='beginner'] .cbh-res__hit {
+  display: none;
+}
+.cbh[data-controls='beginner'] .cbh-rematch {
+  bottom: calc(var(--u) * 144) !important;
+}
+.cbh[data-controls='beginner'] .cbh-replay {
+  bottom: calc(var(--u) * 58) !important;
+}
+.cbh[data-controls='beginner'] .cbh-replay .cbh-dplate__edge,
+.cbh[data-controls='beginner'] .cbh-replay .cbh-dplate__face {
+  display: none;
+}
+.cbh[data-controls='beginner'] .cbh-replay .cbh-dplate__t {
+  color: rgba(248, 246, 241, 0.92);
+  text-decoration: underline;
+  text-decoration-thickness: 0.08em;
+  text-underline-offset: 0.2em;
+  text-shadow: 0 calc(var(--u) * 3) calc(var(--u) * 6) rgba(0, 0, 0, 0.9);
+}
+/* the old card's portrait, YOU WIN and coaching diagram are gone; the optional "Dodge twice?" stays, small, top right,
+   and Exit moves up under Mango's plate */
+.cbh-v2res__portrait,
+.cbh-v2res__verdict,
+.cbh-v2res__why {
+  display: none !important;
+}
+.cbh-v2res__challenge {
+  left: calc(var(--u) * 531) !important;
+  top: calc(var(--u) * 10) !important;
+  width: calc(var(--u) * 380) !important;
+  height: calc(var(--u) * 76) !important;
+}
+.cbh-v2[data-ch='lost'] .cbh-v2res__challenge {
+  top: calc(var(--u) * 66) !important;
+}
+.cbh-v2res__chres {
+  left: calc(var(--u) * 531) !important;
+  width: calc(var(--u) * 380);
+  top: calc(var(--u) * 10) !important;
+  font-size: calc(var(--u) * 44) !important;
+  text-align: right !important;
+}
+.cbh-v2res__chres > span {
+  transform-origin: 100% 50%;
+}
+.cbh-v2exit {
+  top: calc(var(--st) + var(--u) * 132) !important;
+}
