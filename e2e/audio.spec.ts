@@ -10,7 +10,7 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test'
 import { PHRASES } from '../src/audio/samples/phrases.ts'
 import { BANK } from '../src/audio/samples/bank.ts'
 import { PHRASE_TIMING } from '../src/audio/pattern.ts'
-import { flow } from '../src/tuning.ts'
+import { flow, ending } from '../src/tuning.ts'
 
 const URL = '/?capture=1&plan=loss&seed=7&audiodebug=1'
 const CHEW = { from: 1400, to: 3254 }
@@ -373,10 +373,11 @@ test.describe('the recorded voices', () => {
 
   /**
    * A capture round to its result, then the instant replay through the Replay plate, stepped to its end (50 ms of
-   * the page's clock a step). Cash's phrase calls of the round and of the replay, the replay's first sim time, and
-   * the live engine's log.
+   * the page's clock a step). `watchMs`: the result plays on this long after the round end before Replay is tapped
+   * (the loss gag's cut back to Cash). Cash's phrase calls of the round and of the replay, every call of the round,
+   * the round end, the replay's first sim time, and the live engine's log.
    */
-  async function replayed(page: Page, plan: string, seed: number): Promise<{ round: Call[]; replay: Call[]; show: number; log: Log[] }> {
+  async function replayed(page: Page, plan: string, seed: number, watchMs = 0): Promise<{ round: Call[]; replay: Call[]; calls: Call[]; endT: number; show: number; log: Log[] }> {
     await page.goto(`/?capture=1&plan=${plan}&seed=${seed}&audiodebug=1`)
     await page.waitForFunction(() => (window as W).__catbeef?.ready === true, null, { timeout: 60_000 })
     await page.keyboard.press('KeyQ')
@@ -389,6 +390,8 @@ test.describe('the recorded voices', () => {
       await page.evaluate((ms) => (window as W).__catbeef!.seek(ms), t)
     }
     const end = (await page.evaluate(() => (window as W).__catbeef!.events())).find((e) => e.type === 'roundEnd')!
+    for (let t = (await page.evaluate(() => (window as W).__catbeef!.now())) + 50; t <= end.t + watchMs; t += 50) await page.evaluate((ms) => (window as W).__catbeef!.seek(ms), t)
+    await expect(page.locator('.cbh-replay.is-on'), 'the Replay plate is still up').toHaveCount(1)
     const calls = await page.evaluate(() => (window as W).__catbeef!.audioCalls())
     await page.locator('.cbh-replay').click()
     await expect.poll(() => page.evaluate(() => (window as W).__catbeef!.mode()), { message: 'Replay starts the instant replay' }).toBe('replay')
@@ -399,7 +402,7 @@ test.describe('the recorded voices', () => {
     }
     const phrase = (c: Call): boolean => c.m === 'play' && c.cue === 'cashPhrase'
     const after = await page.evaluate((n) => (window as W).__catbeef!.audioCalls().slice(n), calls.length)
-    return { round: calls.filter(phrase), replay: after.filter(phrase), show: end.t - flow.replayLeadMs, log: (await debugLog(page)).filter((l) => l.ctx === 'live' && l.cue === 'cashPhrase') }
+    return { round: calls.filter(phrase), replay: after.filter(phrase), calls, endT: end.t, show: end.t - flow.replayLeadMs, log: (await debugLog(page)).filter((l) => l.ctx === 'live' && l.cue === 'cashPhrase') }
   }
 
   test("the instant replay: Cash's phrases at its slow motion, the take the fast-forward lands in joined where it has got to", async ({ browser }) => {
@@ -416,12 +419,24 @@ test.describe('the recorded voices', () => {
     expect(j.at - w.show).toBeLessThan(40)
     expect(j.params!.fromMs!, 'from where the take has got to').toBeCloseTo(j.at - inside!.at, 6)
     expect(w.log.filter((l) => Math.abs(l.at - j.at) < 1e-6).map((l) => [l.src, l.take, l.rate]), 'the live engine plays the recording, slowed').toEqual([['recorded', PHRASES.takes[j.params!.take!]!.id, flow.replaySpeed]])
-    // loss, seed 7: the replay starts between phrases; Cash's last phrase and the gloat play at their own times, slowed
-    const l = await replayed(page, 'loss', 7)
+    // loss, seed 7, Replay tapped once the result has cut back to Cash (src/game/ending.ts loss): the replay starts
+    // between phrases. Under the deli bag Cash is silent (the bag's bites and Mango's grumbles are what sound); his
+    // gloat is one whole phrase from just before the cut back (a sound bridge, gloatAtMs - 200), past the replay's
+    // tail. The replay plays the round's phrases inside its span at their own times, slowed, from their onsets.
+    const G = ending.lossGag
+    const l = await replayed(page, 'loss', 7, G.gloatAtMs)
     expect(l.round.some((c) => c.at < l.show && c.at + c.params!.durMs! > l.show), 'no phrase spans this replay start').toBe(false)
     const ahead = l.round.filter((c) => c.at > l.show)
     expect(ahead.length, "the round's phrases after the replay start (the last chew, the gloat)").toBe(2)
-    expect(l.replay.map((c) => [c.at, c.params!.take, c.params!.durMs, c.params!.rate, c.params!.fromMs]), 'each at its own time, slowed, from its onset').toEqual(ahead.map((c) => [c.at, c.params!.take, c.params!.durMs, flow.replaySpeed, undefined]))
+    const gloat = ahead[1]!
+    expect(gloat.at - l.endT, 'the gloat starts at most 200 ms before the cut back').toBeGreaterThanOrEqual(G.gloatAtMs - 200)
+    expect(gloat.at - l.endT, 'and before it').toBeLessThan(G.gloatAtMs)
+    expect(gloat.at + gloat.params!.durMs! - l.endT, 'one whole phrase sounding on into the shot of Cash').toBeGreaterThan(G.gloatAtMs + 1000)
+    expect(l.calls.filter((c) => c.m === 'play' && (c.cue === 'cashPhrase' || c.cue === 'lawu') && c.at > l.endT && c.at < gloat.at).map((c) => `${c.cue} ${Math.round(c.at - l.endT)}`), "nothing of Cash's voice under the bag").toEqual([])
+    expect(l.calls.filter((c) => c.m === 'play' && c.cue === 'smack' && c.at > l.endT && c.at < gloat.at).length, "the bag's bites").toBe(G.chews)
+    const inSpan = ahead.filter((c) => c.at < l.endT + flow.replayTailMs)
+    expect(inSpan.length, "the last chew inside the replay's span; the gloat past its tail").toBe(1)
+    expect(l.replay.map((c) => [c.at, c.params!.take, c.params!.durMs, c.params!.rate, c.params!.fromMs]), 'each at its own time, slowed, from its onset').toEqual(inSpan.map((c) => [c.at, c.params!.take, c.params!.durMs, flow.replaySpeed, undefined]))
     expect(l.round.every((c) => c.params!.rate === undefined && c.params!.fromMs === undefined), 'in play: native speed, from the onset').toBe(true)
     await context.close()
   })
