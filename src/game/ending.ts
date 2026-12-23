@@ -72,8 +72,8 @@ export function hoodSit(p: Pose, deg: number): void {
   p.root.y += _sitOff.y
   p.root.z += _sitOff.z + 0.05
   p.rot('spine', -6).rot('chest', -12).rot('neck', 6).rot('head', 4)
-  // the shoulders settle between the straight forelegs so the planted forepaws reach the hood (they hung 18-24 mm above
-  // it from the raised chest)
+  // the shoulders settle between the forelegs so the planted forepaws reach the hood, through the double take's chest
+  // lift too (they hung 18-24 mm above it from the raised chest; tuning.ending.sitShoulderDropM)
   p.off('chest', 0, -E.sitShoulderDropM, 0)
   p.scl('chest', 1.02)
   p.plant.footL = 0

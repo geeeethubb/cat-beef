@@ -595,8 +595,14 @@ export const ending = {
    * tall even reared up). Sit pitch about the forepaws, deg.
    */
   sitDeg: 26,
-  /** How far the seated rivals' shoulders settle (m) so the straight forelegs reach the hood. */
-  sitShoulderDropM: 0.03,
+  /**
+   * How far the seated rivals' shoulders settle (m) so the forelegs reach the hood with slack to spare: the double take
+   * (actions.ts outraged) lifts the chest 12 mm. At 0.03, on the cats4 bodies, Mango's right forepaw hung 5.5-6.2 mm
+   * over the hood at the cut and up to 11.2-12.1 mm through his take (his left up to 6.2, Cash's left up to 5.3 through
+   * his); at 0.045 every seated forepaw stays at +1.0..+2.3 mm through HOOD STOLEN on sleeper seeds 1, 4, 7 and 11
+   * (tools/ending-probe.mjs), the elbows a little bent at rest (0.04 still let Mango's right forepaw rise to 3.1 mm).
+   */
+  sitShoulderDropM: 0.045,
   /**
    * Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other, then share one
    * slow blink (ms after the cut). They have locked eyes 2.4 s after the cut; the title reel holds HOOD STOLEN 3.2 s,
