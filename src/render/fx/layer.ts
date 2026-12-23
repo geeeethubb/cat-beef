@@ -64,6 +64,8 @@ export interface FxBodyStat {
   y0: number
   y1: number
   inFrame: boolean
+  /** The same box without the tail (vertices led by a tail bone), the part the duel lens keeps whole. */
+  core: { x0: number; x1: number; y0: number; y1: number; inFrame: boolean }
   /** Each foreleg's segments as posed (world m): upper arm, forearm, wrist to pad (no rubber arms: they never grow). */
   arm: { L: [number, number, number]; R: [number, number, number] }
 }
@@ -398,11 +400,14 @@ export class ImpactFx {
   /** The posed body's screen box (CSS px) from its skinned vertices (every 3rd; stats only). */
   private bodyStat(who: 'mango' | 'cash', w: number, h: number): FxBodyStat {
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    let c0 = Infinity, c1 = -Infinity, d0 = Infinity, d1 = -Infinity
     const v = this.v4
     this.cast[who].holder.traverse((o) => {
       const m = o as THREE.SkinnedMesh
       if (!m.isSkinnedMesh || !m.visible) return
       const n = m.geometry.attributes.position?.count ?? 0
+      const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight
+      const bones = m.skeleton?.bones
       for (let i = 0; i < n; i += 3) {
         m.getVertexPosition(i, v)
         v.applyMatrix4(m.matrixWorld)
@@ -410,14 +415,21 @@ export class ImpactFx {
         const x = (0.5 + this.sc.x) * w
         const y = h / 2 - this.sc.y * w
         x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+        // the vertex's leading bone: a tail-led vertex stays out of the core box
+        let lead = 0
+        if (si && sw && bones) for (let k = 1; k < 4; k++) if (sw.getComponent(i, k) > sw.getComponent(i, lead)) lead = k
+        const bone = si && bones ? bones[si.getComponent(i, lead)] : undefined
+        if (bone?.name.startsWith('tail')) continue
+        c0 = Math.min(c0, x); c1 = Math.max(c1, x); d0 = Math.min(d0, y); d1 = Math.max(d1, y)
       }
     })
     const r = (q: number): number => Math.round(q * 10) / 10
+    const core = { x0: r(c0), x1: r(c1), y0: r(d0), y1: r(d1), inFrame: c0 >= 0 && c1 <= w && d0 >= 0 && d1 <= h }
     // the forelegs' segment lengths as posed (world m): shoulder to elbow, elbow to wrist, wrist to the pad contact
     const rig = this.cast[who].rig
     const seg = (a: string, b: string): number => Math.round(rig.worldPos(a, this.v1).distanceTo(rig.worldPos(b, this.v4)) * 1e5) / 1e5
     const arm = (s: 'L' | 'R'): [number, number, number] => [seg(`upperarm_${s}`, `forearm_${s}`), seg(`forearm_${s}`, `paw_${s}`), seg(`paw_${s}`, `socket_paw_${s}`)]
-    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), inFrame: x0 >= 0 && x1 <= w && y0 >= 0 && y1 <= h, arm: { L: arm('L'), R: arm('R') } }
+    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), inFrame: x0 >= 0 && x1 <= w && y0 >= 0 && y1 <= h, core, arm: { L: arm('L'), R: arm('R') } }
   }
 
   /** The head proxy's screen box (CSS px) for one fighter, from its current bone matrices (stats only). */
