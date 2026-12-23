@@ -295,12 +295,21 @@ export class Director {
     return { from: this.show(w.from), until: w.until === Infinity ? Infinity : this.show(w.until), swipe: w.swipe }
   }
 
-  /** V2's warning silence at t: the jaw stops, the la-wu after t is chopped and the street ducks (the classic tell's). */
+  /** V2's warning silence at t: the jaw stops on it, then the tell's own silence (tellQuiet, shared with classic). */
   private tellSilence(t: number): void {
     const cash = this.cast.cash
     cash.chew = cash.chew ? { ...cash.chew, end: Math.min(cash.chew.end, t) } : null
-    this.cancelBeats(t)
     if (this.chewEndT > t) this.chewEndT = t
+    this.tellQuiet(t)
+  }
+
+  /**
+   * The tell is SILENCE (classic tellStart and the V2 warning): Cash's phrases and la-wu beats not yet scheduled are
+   * dropped and the scheduled ones stop from t (cancelBeats: the phrase plan already ends each whole take 10-190 ms
+   * before the tell), then tell() chokes what is still sounding and ducks the street.
+   */
+  private tellQuiet(t: number): void {
+    this.cancelBeats(t)
     if (this.audio?.tell) this.audio.tell(t, 520, -10)
     else this.audio?.duckAmbience?.(t, -10, 520)
   }
@@ -541,11 +550,9 @@ export class Director {
       case 'tellStart': {
         this.tellT = e.t
         cash.chew = cash.chew ? { ...cash.chew, end: e.t } : null
-        this.cancelBeats(e.t)
-        this.act(cash, 'tellWindup', e.t)
         // the tell is SILENCE: chop the la-wu on the tell timestamp and duck the street
-        if (this.audio?.tell) this.audio.tell(e.t, 520, -10)
-        else this.audio?.duckAmbience?.(e.t, -10, 520)
+        this.tellQuiet(e.t)
+        this.act(cash, 'tellWindup', e.t)
         // the push in: a fast move to the low tell lens in fights, the gentle FOV push in the demo and replay
         if (this.closeCam) this.cam.move('tell', this.show(e.t), SHOW.tellCamMs, 'out')
         else this.cam.setPush(1)
