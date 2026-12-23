@@ -360,6 +360,30 @@ export const audio = {
    * grumble as his guard comes back up.
    */
   layerDb: { swipeSpit: -3, finisherSpit: -2, blockedGrumble: 4, guardGrumble: 6 },
+  /**
+   * The BIG SLAP's level split (src/audio/synth/sfx.ts finisherSlap; docs/CUES.md "The BIG SLAP"). Linear gains.
+   * `paws`: the paws that land, [delay s, rate x the pitch, gain]. `thwack`: white noise band-passed (Q `q`), its
+   * centre gliding from `from` to `to` Hz over `glide` s, from `at` s: `peak` at 3 ms, `hold` at `holdAt` s, gone
+   * by `end` s. `drive`: the paws, the crack and the thwack through a tanh of this span (0: clean), then `body`
+   * (the tanh's own gain taken out: the driven body peaks at `body`), after a `bodyHpHz` high-pass (the paws' knock
+   * under 300 Hz bought the master limiter's gain reduction, not phone level). The boom (felt on headphones, nothing
+   * on a phone), the sub punch and the room tail start `lowAt` s after the paw. In 20 rounds its loudest 50 ms in
+   * the phone band is -10.4 to -10.0 dB, over every counter slap (-12.3 to -11.3) and bap hit (-11.9 to -11.5);
+   * alone it peaks at -0.9 dBFS with the limiter off (docs/CUES.md "V2 sound").
+   */
+  finisher: {
+    pan: 0.1,
+    crack: 0.25,
+    paws: [[0, 0.85, 1], [0.018, 0.92, 0.85], [0.037, 1.0, 0.7]] as ReadonlyArray<readonly [number, number, number]>,
+    thwack: { at: 0.03, peak: 1.2, hold: 1.1, holdAt: 0.05, end: 0.11, from: 1400, to: 850, glide: 0.08, q: 0.7 },
+    drive: 4,
+    body: 0.8,
+    bodyHpHz: 300,
+    boom: 0.12,
+    punch: 0.12,
+    room: 0.18,
+    lowAt: 0.06,
+  },
   /** Rate the title screen pre-builds the procedural buffers at (phones run 48 kHz); another live rate builds its own. */
   prewarmRate: 48000,
   /**

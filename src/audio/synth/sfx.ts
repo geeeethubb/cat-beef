@@ -3,6 +3,7 @@
 import { automate, perc, st, tanhCurve, type Pts } from '../dsp.ts'
 import { PAW, boxCrashBuffer, collarBuffer, crackBuffer, jingleBuffer, pawBuffer, slapBuffer, struckBuffer } from './procedural.ts'
 import type { CommonParams, Synth, SynthCtx } from './types.ts'
+import { audio as tuning } from '../../tuning.ts'
 
 export interface PanParams extends CommonParams {
   /** Stereo position −1..1 (default per cue: Mango left, Cash right). */
@@ -184,38 +185,63 @@ export const finisherWindup: Synth<CommonParams> = (s) => {
 }
 
 /**
- * The finisher slap's level split. The thwack is the phone-band body after the paw (from `at` s: linear gains at
- * its 3 ms peak and 45 ms shoulder, gone by `end` s); the crack and the saturated boom are trims. In the attract
- * round's mix (limiter on) the slap's loudest 50 ms in the 350 Hz high-passed band was -20.8 dB with 0.7 / 0.32 /
- * 0.13 s, crack 0.6 and boom 0.45: the boom and crack set the limiter's gain reduction over the slap without
- * reaching a phone; then -18.8 dB with peak 1.6, boom 0.32, crack 0.45 and the thwack on the crack (4 ms). The
- * counter slaps' dense paw (`pawBuffer`) took them to about -12 dB, over the BIG SLAP: the finisher now hits with
- * the same paw (pitched down), its thwack starts 30 ms in, after the paw's peak instead of on it, and the boom and
- * crack are lower (they bought limiter gain reduction, not phone level). In a round its loudest 50 ms is -14.1 to
- * -13.5 dB at the cue's -2.5 dB; +2.5 dB gained only 0.4-0.9 dB there, through the limiter (docs/CUES.md).
+ * The finisher slap's level split (src/tuning.ts audio.finisher). The thwack is the phone-band body after the paw;
+ * the crack and the saturated boom are trims. In the attract round's mix (limiter on) the slap's loudest 50 ms in
+ * the 350 Hz high-passed band was -20.8 dB with the thwack at 0.7 / 0.32 / 0.13 s, crack 0.6 and boom 0.45: the boom
+ * and crack set the limiter's gain reduction over the slap without reaching a phone; then -18.8 dB with peak 1.6,
+ * boom 0.32, crack 0.45 and the thwack on the crack (4 ms). The counter slaps' dense paw (`pawBuffer`) took them to
+ * about -12 dB, over the BIG SLAP: the finisher hits with the same paw (pitched down), its thwack starts 30 ms in,
+ * after the paw's peak instead of on it, and the boom and crack are lower (they bought limiter gain reduction, not
+ * phone level). +2.5 dB on the cue gained only 0.4-0.9 dB in the round, through the limiter (docs/CUES.md).
  */
-export const FINISHER_THWACK = { at: 0.03, peak: 1, hold: 1, end: 0.1, boom: 0.22, crack: 0.25 } as const
+export const FINISHER_THWACK = tuning.finisher
 
 /** Successful finisher: crack, slap, saturated low boom, sub punch, room tail and a chain sparkle. */
 export const finisherSlap: Synth<PanParams> = (s, p) => {
   const { g, t, ctx } = s
+  const F = tuning.finisher
   const k = st(s.semis)
   const bus = g.gain(1)
-  toOut(s, bus, p.pan ?? 0.1)
-  oneShot(s, crackBuffer(ctx), t, k, FINISHER_THWACK.crack, bus)
-  oneShot(s, pawBuffer(ctx, Math.floor(s.rng() * PAW.variants)), t, 0.85 * k, 1, bus)
+  // always through a panner, also in the middle (toOut skips it at 0: the mono voice then plays in both
+  // channels at full level, 3 dB over a centred one)
+  const pn = g.pan(p.pan ?? F.pan)
+  bus.connect(pn.node)
+  pn.node.connect(s.out)
+  // the phone-band body (the paws, the crack, the thwack), clean or through a tanh
+  let body: AudioNode = bus
+  if (F.drive > 0) {
+    const pre = g.gain(1)
+    const sh = g.shaper(tanhCurve(ctx, F.drive))
+    const post = g.gain(F.body / Math.tanh(F.drive))
+    pre.connect(sh)
+    sh.connect(post)
+    post.connect(bus)
+    body = pre
+  }
+  // the paws' low knock (under 300 Hz) bought the limiter's gain reduction, not phone level: the boom carries the
+  // weight instead, after the paws
+  if (F.bodyHpHz > 0) {
+    const hp = g.filter('highpass', F.bodyHpHz, 0.7)
+    hp.connect(body)
+    body = hp
+  }
+  oneShot(s, crackBuffer(ctx), t, k, F.crack, body)
+  const [first, ...more] = F.paws
+  if (first) oneShot(s, pawBuffer(ctx, Math.floor(s.rng() * PAW.variants)), t + first[0], first[1] * k, first[2], body)
   // The thwack a phone speaker can carry (the boom below is felt on headphones, not heard on a
   // phone). It swells just after the crack so the two peaks do not stack.
-  band(s, bus, 'white', 'bandpass', 0.7, [[0, 1400 * k], [0.08, 850 * k]], [[0, 0], [0.003, FINISHER_THWACK.peak], [0.045, FINISHER_THWACK.hold], [FINISHER_THWACK.end, 0]], t + FINISHER_THWACK.at)
-  const boom = g.osc('sine', 115 * k, t, t + 0.95)
-  automate(boom.frequency, t, [[0, 115 * k], [0.35, 42 * k]], 'exp')
+  const W = F.thwack
+  band(s, body, 'white', 'bandpass', W.q, [[0, W.from * k], [W.glide, W.to * k]], [[0, 0], [0.003, W.peak], [W.holdAt, W.hold], [W.end, 0]], t + W.at)
+  const tl = t + F.lowAt
+  const boom = g.osc('sine', 115 * k, tl, tl + 0.95)
+  automate(boom.frequency, tl, [[0, 115 * k], [0.35, 42 * k]], 'exp')
   const bg = g.gain(0)
-  perc(bg.gain, t, 1, 0.004, 0.16)
+  perc(bg.gain, tl, 1, 0.004, 0.16)
   const pre = g.gain(3 / 4)
   const sh = g.shaper(tanhCurve(ctx, 4))
   const post = g.gain(1 / Math.tanh(3))
   const lp = g.filter('lowpass', 1200, 0)
-  const bl = g.gain(FINISHER_THWACK.boom)
+  const bl = g.gain(F.boom)
   boom.connect(bg)
   bg.connect(pre)
   pre.connect(sh)
@@ -223,16 +249,16 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
   post.connect(lp)
   lp.connect(bl)
   bl.connect(bus)
-  const punch = g.osc('sine', 300 * k, t, t + 0.25)
-  automate(punch.frequency, t, [[0, 300 * k], [0.04, 70 * k]], 'exp')
+  const punch = g.osc('sine', 300 * k, tl, tl + 0.25)
+  automate(punch.frequency, tl, [[0, 300 * k], [0.04, 70 * k]], 'exp')
   const pg = g.gain(0)
-  perc(pg.gain, t, 0.3, 0.001, 0.025)
+  perc(pg.gain, tl, F.punch, 0.001, 0.025)
   punch.connect(pg)
   pg.connect(bus)
-  const room = g.noise('pink', t, t + 0.95, s.rng)
+  const room = g.noise('pink', tl, tl + 0.95, s.rng)
   const rlp = g.filter('lowpass', 1800, 0)
   const rg = g.gain(0)
-  perc(rg.gain, t, 0.28, 0.003, 0.12)
+  perc(rg.gain, tl, F.room, 0.003, 0.12)
   room.connect(rlp)
   rlp.connect(rg)
   rg.connect(bus)
@@ -244,6 +270,8 @@ export const finisherSlap: Synth<PanParams> = (s, p) => {
   perc(tg.gain, t + 0.03, 0.1, 0.002, 0.2)
   ting.connect(tg)
   tg.connect(bus)
+  // the second paw (and any more) after the jingle's draw, so the first paw, the noises and the jingle keep theirs
+  for (const [dt, rate, gain] of more) oneShot(s, pawBuffer(ctx, Math.floor(s.rng() * PAW.variants)), t + dt, rate * k, gain, body)
   return { end: t + 1.22 }
 }
 

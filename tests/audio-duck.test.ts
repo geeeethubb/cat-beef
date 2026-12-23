@@ -7,10 +7,12 @@
 // clears them.
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CUES, DUCK, REPLY_DUCK, type ContactDuck, type CueName, VOICE_DUCK } from '../src/audio/cues.ts'
+import { CASH_MOUTH, CUES, DUCK, MOUTH_FADE_MS, REPLY_DUCK, type ContactDuck, type CueName, VOICE_DUCK } from '../src/audio/cues.ts'
 import { gainToDb } from '../src/audio/dsp.ts'
 import { createAudio, type AudioEngine } from '../src/audio/engine.ts'
 import { LAYERS, type Layer } from '../src/audio/layers.ts'
+import { setPhraseBankForTest } from '../src/audio/phrasebank.ts'
+import { PHRASES } from '../src/audio/samples/phrases.ts'
 import { setSampleBankForTest, type SampleBank } from '../src/audio/samples.ts'
 import { BANK } from '../src/audio/samples/bank.ts'
 
@@ -336,22 +338,64 @@ describe('contact ducks', () => {
     near(duckDb(r, loopSrc, 1000 + DUCK.swing.attackMs * 2), -DUCK.swing.db, 0.5, 'the releasing growl')
   })
 
-  test("Cash's grumble back (guardUp) dips Mango's growl and the crowd while it speaks, and nothing else", () => {
+  test("Cash's grumble back (guardUp) dips the crowd while it speaks, never the player's growl", () => {
     const d = REPLY_DUCK
     assert.ok(LAYERS.guardUp?.some((l) => l.cue === 'catGrumble' && l.duck === d), "guardUp's grumble carries the reply duck")
+    assert.ok(!(d.targets as readonly string[]).includes('growl'), 'the growl is not a target')
     const react = (s: FakeNode): boolean => /^cash\.(mrrp|mek|mrr|squall)/.test(clipOf(s))
     const grumble = (s: FakeNode): boolean => clipOf(s).startsWith('cash.grumble')
+    const crowd = (s: FakeNode): boolean => clipOf(s).startsWith('crowd.')
     const r = twiceReply((e) => {
       e.play('growl', 100)
+      e.play('spectatorOoh', 800)
       e.play('cashReact', 990)
       e.play('guardUp', 1000)
+      // the player re-presses the growl for the next bap while Cash grumbles (classic): it must come in whole
+      e.play('growl', 1200)
     })
-    near(duckDb(r, loopSrc, 995), 0, 0.01, 'the growl before the grumble')
-    near(duckDb(r, loopSrc, 1000 + 2 * d.attackMs), -d.db, 0.1, 'the growl as Cash grumbles')
-    near(duckDb(r, loopSrc, 1000 + d.holdMs), -d.db, 0.05, 'the growl at the end of the hold')
-    near(duckDb(r, loopSrc, 1000 + d.holdMs + 2 * d.releaseMs), 0, 0.05, 'the growl whole again')
+    near(duckDb(r, crowd, 995), 0, 0.01, 'the crowd before the grumble')
+    near(duckDb(r, crowd, 1000 + 2 * d.attackMs), -d.db, 0.1, 'the crowd as Cash grumbles')
+    near(duckDb(r, loopSrc, 1000 + 2 * d.attackMs), 0, 1e-6, 'the held growl')
+    near(duckDb(r, loopSrc, 1000 + d.holdMs, 1), 0, 1e-6, 'the re-pressed growl')
     near(duckDb(r, react, 1050), 0, 1e-6, "Cash's reaction (not a target)")
     near(duckDb(r, grumble, 1200), 0, 1e-6, 'the grumble itself (its own play)')
+  })
+
+  test("one mouth: Cash's phrase starts as his grumble ends (a 60 ms fade, silent at the onset); Mango's voice and the growl play on", () => {
+    const pb = { duration: PHRASES.seconds, sampleRate: 44100, length: Math.round(PHRASES.seconds * 44100), numberOfChannels: 1, getChannelData: () => new Float32Array(1) } as unknown as AudioBuffer
+    setPhraseBankForTest({ buffer: pb, delay: 0.001 })
+    try {
+      assert.deepEqual(CUES.cashPhrase.mouth, CASH_MOUTH)
+      const run = (phrase: boolean): FakeNode[] => {
+        const { ctx, nodes } = fakeOffline()
+        const orig = ctx.createBufferSource.bind(ctx)
+        ;(ctx as unknown as { createBufferSource: () => FakeNode }).createBufferSource = () => {
+          const s = orig() as unknown as FakeNode
+          s.start = (when = 0, offset = 0) => {
+            s.started = when
+            ;(s as { off?: number }).off = offset
+          }
+          return s as never
+        }
+        const e = createAudio({ context: ctx, storageKey: null })
+        e.play('growl', 100)
+        e.play('guardUp', 1000)
+        e.play('catGrumble', 1010, { who: 'mango' })
+        if (phrase) e.play('cashPhrase', 1300, { take: 3 })
+        return nodes.filter((n) => n.kind === 'source' && n.started !== undefined)
+      }
+      const r = { on: run(true), off: run(false) }
+      const cash = (s: FakeNode): boolean => clipOf(s).startsWith('cash.grumble')
+      const mango = (s: FakeNode): boolean => clipOf(s).startsWith('mango.grumble')
+      near(duckDb(r, cash, 1300 - MOUTH_FADE_MS - 5), 0, 0.01, "Cash's grumble before the fade")
+      const at = pathGain(r.on.filter(cash)[0]!, 1.3005)
+      assert.ok(at < 1e-6, `silent at the phrase onset (${at})`)
+      near(duckDb(r, loopSrc, 1350), 0, 0.01, "the player's growl")
+      const m = r.on.filter(mango)[0]!
+      assert.ok(pathGain(m, 1.35) > 0, "Mango's grumble sounds on")
+    } finally {
+      setPhraseBankForTest(null)
+    }
   })
 
   test("Cash's grumble waits for Mango's hurt to end, at most its maxMs; without a hurt it starts on the guard", () => {

@@ -92,6 +92,11 @@ export interface CueDef<P> {
    * takes over: SOUND.md) unless the synth fallback is switched on (the lab's A/B: engine.ts setSynthFallback).
    */
   readonly needs?: 'bank' | 'phrases'
+  /**
+   * One mouth: as this cue starts, the same cat's voices with these keys (`voiceKey`) still sounding fade out over
+   * `MOUTH_FADE_MS`, silent at its onset. Cash's grumble after the cheap shot ran into his next phrase (3 of 5 seeds).
+   */
+  readonly mouth?: readonly string[]
 }
 
 /**
@@ -137,12 +142,12 @@ export const DUCK = {
 } as const satisfies Record<string, ContactDuck>
 
 /**
- * A reply's duck (layers.ts `duck`): while Cash grumbles back, Mango's growl (held through the guard's re-raise
- * after a landed bap), his own grumble and the crowd ease down, so the grumble is heard on a phone (docs/CUES.md,
- * "Cash's grumbles": without the crowd it led the round by 2.4 dB in one seed). Not Mango's hurt (the grumble
- * waits for it: layers.ts `after`) nor the windup's ping.
+ * A reply's duck (layers.ts `duck`): while Cash grumbles back, Mango's grumble and the crowd ease down, so the
+ * grumble is heard on a phone (docs/CUES.md, "Cash's grumbles": without the crowd it led the round by 2.4 dB in one
+ * seed). Never the player's growl: it is input feedback, and a growl re-pressed for the next bap came in 6 dB down
+ * (V2, docs/CUES.md "V2 sound"). Not Mango's hurt (the grumble waits for it: layers.ts `after`) nor the windup's ping.
  */
-export const REPLY_DUCK = { db: 6, freshDb: 6, freshMs: 0, attackMs: 60, holdMs: 520, releaseMs: 200, targets: ['growl', 'catGrumble', 'spectatorOoh'] } as const satisfies ContactDuck
+export const REPLY_DUCK = { db: 6, freshDb: 6, freshMs: 0, attackMs: 60, holdMs: 520, releaseMs: 200, targets: ['catGrumble', 'spectatorOoh'] } as const satisfies ContactDuck
 
 /**
  * The street under the cats' voices (SOUND.md step 4: "duck the street subtly"): while Cash's phrase, Mango's taunt,
@@ -165,6 +170,12 @@ export function voiceKey(cue: CueName, def: Pick<CueDef<never>, 'perCat'>, param
   return `${cue}:${who}`
 }
 
+/** How long (ms) a voice yields to the same cat's next phrase (`CueDef.mouth`). */
+export const MOUTH_FADE_MS = 60
+
+/** Cash's own voices that end where his phrase begins (`CueDef.mouth`). */
+export const CASH_MOUTH = ['catGrumble:cash', 'catHiss:cash', 'catSpit:cash', 'cashReact'] as const
+
 /** Cash's phrase trim (dB): the takes are levelled to -21 dB phone (loudest 400 ms) in phrases.py. */
 export const PHRASE_GAIN_DB = 7
 
@@ -186,7 +197,7 @@ export const CUES: Registry = {
   mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460, needs: 'bank', duck: VOICE_DUCK },
   struck: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 150, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 320 },
   finisherWindup: { synth: finisherWindup, bus: 'sfx', gainDb: -1, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 2500, renderMs: 900 },
-  finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: -2.5, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
+  finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: 0, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
   finisherWhiff: { synth: finisherWhiff, bus: 'sfx', gainDb: 1, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 780 },
   boxCrash: { synth: boxCrash, bus: 'sfx', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 2000 },
   carAlarm: { synth: carAlarm, bus: 'sfx', gainDb: -9, cooldownMs: 3000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 3700 },
@@ -226,7 +237,7 @@ export const CUES: Registry = {
   guardUp: { synth: duckSwish, bus: 'sfx', gainDb: -6, cooldownMs: 200, maxVoices: 1, pitchVar: 0.8, held: false, renderMs: 220 },
   // V2. Cash's chew: one whole recorded yowl per breath at its native speed and pitch (synth/phrase.ts), planned by
   // pattern.ts phrasePlan to end before the tell. Its level sits where the V1 chew's did (docs/CUES.md).
-  cashPhrase: { synth: cashPhrase, bus: 'voice', gainDb: PHRASE_GAIN_DB, cooldownMs: 120, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 1800, needs: 'phrases', duck: VOICE_DUCK },
+  cashPhrase: { synth: cashPhrase, bus: 'voice', gainDb: PHRASE_GAIN_DB, cooldownMs: 120, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 1800, needs: 'phrases', duck: VOICE_DUCK, mouth: CASH_MOUTH },
   // Mango's taunt: a short low grumble that leaves Cash room (no meow la-wu any more)
   mangoTaunt: { synth: mangoTaunt, bus: 'voice', gainDb: 0, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 420, needs: 'bank', duck: VOICE_DUCK },
   // beginner mode: the blocked bap, paw meeting paw (a hollow woody knock), not a slap

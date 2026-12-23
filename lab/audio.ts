@@ -6,10 +6,12 @@ import { scheduleChewDemo, scheduleExchangeDemo, scheduleTauntDemo, type DemoTim
 import { bytesToBase64, encodeWav, renderCue as renderCueOffline, renderScript, type Rendered } from '../src/audio/offline.ts'
 import { loadSamples, samplesInfo, setSamplesBase, setSamplesEnabled } from '../src/audio/samples.ts'
 import { setSynthFallback } from '../src/audio/engine.ts'
+import { setPhrasesBase } from '../src/audio/phrasebank.ts'
 import type { AudioEngine, VoiceHandle } from '../src/audio/engine.ts'
 
 // the lab page sits in lab/: the sprite is one level up (public/assets/audio, served at /assets/audio/)
 setSamplesBase(new URL('../assets/audio/', location.href).href)
+setPhrasesBase(new URL('../assets/audio/', location.href).href)
 const engine = createAudio()
 engine.prewarm()
 const simNow = (): number => performance.now()

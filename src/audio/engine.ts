@@ -8,7 +8,7 @@
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
-import { CUES, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { CUES, MOUTH_FADE_MS, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { resolveCue, type Layer } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
@@ -419,6 +419,11 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     if (overlapping.length >= def.maxVoices) {
       const oldest = overlapping.reduce((a, b) => (a.start <= b.start ? a : b))
       stopVoice(oldest, Math.max(when, oldest.start + 1e-3), 0.015)
+    }
+    // one mouth: the same cat's grumble, hiss or reaction still sounding fades out, silent at this onset
+    if (def.mouth) {
+      const f = MOUTH_FADE_MS / 1000
+      for (const o of voices) if (def.mouth.includes(o.key) && !o.stopped && o.start < when && o.end > when - f) stopVoice(o, Math.max(t, o.start + 1e-3, when - f), f)
     }
     const p = (params ?? {}) as CueParamMap[C]
     const common = p as CommonParams
