@@ -641,10 +641,11 @@ const defs = {
       // a squash overshoot on landing, and a little bounce as he settles
       const land = envelope(t - P.squashMs * 0.6, 20, 10, 90)
       p.off('chest', 0, -P.dropM * down - 0.008 * land, 0.012 * down).off('pelvis', 0, -P.pelvisDropM * down, -0.012 * down)
-      p.rot('pelvis', -4 * down).rot('chest', 10 * down).rot('neck', 30 * down).rot('head', -16 * down, 0, -3 * down)
+      p.rot('pelvis', -4 * down).rot('chest', 10 * down).rot('neck', 40 * down).rot('head', -18 * down, 0, -3 * down)
       p.scl('head', 1 - 0.03 * land)
-      // elbows out to the sides (planted paws hold: the forelegs fold flat)
-      p.rot('upperarm_L', 0, 0, 14 * down).rot('upperarm_R', 0, 0, -14 * down)
+      // elbows splayed out to the sides (planted paws hold: the forelegs fold flat): the flat read comes from the
+      // splay and the low head, not from sinking the chest through the metal (cycle 2, C2R2-06)
+      p.rot('upperarm_L', 0, 0, P.splayDeg * down).rot('upperarm_R', 0, 0, -P.splayDeg * down)
       p.ears(1.1 * down, 0.9 * down).lids(0.6 * down).morph('brow_up', 0.25 * down).morph('snarl', 0.25 * down)
       p.whisker.fan += -10 * down
       p.whisker.lift += -6 * down
@@ -838,6 +839,9 @@ const defs = {
       const until = (d.until as number | undefined) ?? 460
       const up = ramp(t, 0, 85, 'out') * (1 - ramp(t, until, until + 300, 'inOut')) * ((d.k as number | undefined) ?? 1)
       p.rear = Math.max(p.rear, up)
+      // V2 (d.k set): the rear-up pitches the tail root down toward the hood, so the tail lifts with it and never
+      // dips through the metal (cycle 2: 25-58 mm under it after a KO); classic rounds keep V1's tail
+      if (d.k !== undefined) p.rot('tail_1', actingV2.pancake.rearTailDeg * up).rot('tail_2', 0.5 * actingV2.pancake.rearTailDeg * up)
       const step = (d.stepM as number | undefined) ?? 0
       if (step) p.root.z += step * ramp(t, 0, 110, 'out') * (1 - ramp(t, until, until + 300, 'inOut'))
       // landing: a small settle into the hood as the front paws come down

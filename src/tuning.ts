@@ -363,8 +363,13 @@ export const actingV2 = {
    * reach the planted cat lacks (the rest is the rise and the arm) and the wrist flicks flickDeg on the way off.
    */
   bap: { anticipationMs: 60, contactMs: 115, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.075, arcUpM: 0.12, riseK: 0.3, faceLensK: 1.2, wristCockDeg: 40, flickDeg: 30, slapLungeK: 0.55 },
-  /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; chest and haunches drop (m). */
-  pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.112, pelvisDropM: 0.08 },
+  /**
+   * Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; chest and haunches drop (m),
+   * the elbows splay splayDeg. Cycle 2 (C2R2-06): dropM was 0.112 and sank the chest 65-70 mm and the forelegs 8-39 mm
+   * into the hood (ending(true).gaps); flat now comes from the splay and the low head. rearTailDeg: the V2 rear-up
+   * lifts the tail so it stays over the hood.
+   */
+  pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.05, pelvisDropM: 0.08, splayDeg: 30, rearTailDeg: 22 },
   /**
    * Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m); a
    * ducked swipe hangs overM higher than the classic whiff (8.5 cm over the ducked cheek), a gap over the pancake.
