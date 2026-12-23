@@ -90,6 +90,7 @@ function harness(): { d: V2Director; calls: Array<{ name: string; t: number; par
     voiceBusy: () => false,
     reactRoom: () => true,
     spectatorsOoh() {},
+    spectatorLateDuck: () => null,
     chainKick() {},
     bounceKick() {},
     glint() {},

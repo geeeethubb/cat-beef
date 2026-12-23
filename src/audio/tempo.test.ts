@@ -78,6 +78,7 @@ function harness(busy = false): { d: V2Director; calls: Array<{ name: string; t:
       until.push(end)
     },
     spectatorsOoh() {},
+    spectatorLateDuck: () => null,
     chainKick() {},
     bounceKick() {},
     glint() {},
