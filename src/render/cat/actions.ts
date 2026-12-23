@@ -420,8 +420,8 @@ const defs = {
       arm(p, s, -100 * draw, 104 * draw, 46 * draw + 1.2 * trem, 1, 16 * draw)
       // art 01's load: the front sinks into a crouch (rump up), the shoulder hunches up, the chest coils away from
       // Mango onto the far legs; it keeps loading
-      p.off(`scapula_${s}`, 0.004 * draw, 0.02 * draw + 0.008 * L, -0.01 * draw)
-      p.off('chest', 0.006 * draw, -W.crouchM * draw - 0.5 * W.crouchM * L, -0.022 * draw - 0.014 * L).rot('chest', -3 * draw, 8 * draw, 8 * draw + 3 * L)
+      p.off(`scapula_${s}`, 0.004 * draw, 0.02 * draw + 0.008 * L, -0.004 * draw)
+      p.off('chest', 0.006 * draw, -W.crouchM * draw - 0.5 * W.crouchM * L, -W.coilM * draw - 0.6 * W.coilM * L).rot('chest', -3 * draw, 5 * draw, 8 * draw + 3 * L)
       p.rot('spine', 0, 5 * draw, 3 * draw).off('pelvis', 0, 0.006 * draw, -0.006 * L)
       // the head drops low into a glare from under the brows and turns a touch with the shoulder (loading), jaw frozen
       p.rot('neck', 5 * draw + 3 * L - 3 * snap, -5 * draw, 0).rot('head', 12 * snap + 5 * L + 1.5 * sway, 4 * draw, -3 * draw)
