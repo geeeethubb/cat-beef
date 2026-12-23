@@ -155,6 +155,8 @@ GAME.md "Beginner rules (V2 default)" states the rules and CatBeef-V2/PLAY.md th
 
 `{ kind: 'bap' | 'duck'; t; g }` (`BeginnerInput`): t is sim ms, pause excluded. g is the press id, and a second input with the same g is ignored. Classic kinds are ignored, and classic rounds ignore these. A press is judged at its own t: `input()` first runs every deadline before t. An input stamped before the current phase started is handled at the phase's start.
 
+**Decision (the DUCK pad's place, R3C2-12):** a touch that reaches the arena is BAP, except inside the DUCK pad's layout box (hidden or shown, mirrored with it), where it is DUCK. The pads take taps only from the frame after a title tap, a rematch, a resume or a closed Help card; under load that frame is late, and a DUCK tap before it used to be a BAP.
+
 ### Event contract
 
 Times are the sim ms of the inputs. Events at the same t come in the order written. Reused types keep their classic meaning and gain optional fields the classic Round never sets. The new types are V2 only. NaN fields serialise as null.
@@ -201,8 +203,9 @@ Every event that changes nerve carries `nerve` after the change: quickSlap, stru
 
 ### Capture plans and hooks
 
-* `?capture=1&plan=<name>&seed=<n>` with a V2 plan: lesson, v2win, v2loss, v2tie, v2guard, v2double, v2big, v2early and v2spam (src/sim/bot-v2.ts). tests/bot-v2.test.ts checks each plan's outcome on 20 seeds at 30, 60 and 120 Hz.
-* `window.__catbeef` adds `controls()`, `setControls('classic' | 'beginner')` (stored, applied on reload), `practice()` (a fight that opens with the lesson) and `lessonReset()`. `events()`, `seek()`, `state()` and `render_game_to_text()` work for both rules.
-* localStorage: `catbeef.controls` ('classic' for V1) and `catbeef.lessonDone` ('1' after the lesson's 'done' step in a real fight).
+* `?capture=1&plan=<name>&seed=<n>` with a V2 plan: lesson, v2win, v2loss, v2tie, v2guard, v2double, v2big, v2early, v2pulse (a forgiven duck on the double's shoulder pump) and v2spam (src/sim/bot-v2.ts). tests/bot-v2.test.ts checks each plan's outcome on 20 seeds at 30, 60 and 120 Hz.
+* `window.__catbeef` adds `controls()`, `setControls('classic' | 'beginner')` (stored, applied on reload), `practice()` (a fight that opens with the lesson) and `lessonReset()`. `faces()` also returns `cashPaws` {L, R}: socket_paw_L is the paw Cash cocks back in the warning. `events()`, `seek()`, `state()` and `render_game_to_text()` work for both rules.
+* localStorage: `catbeef.controls` ('classic' for V1), `catbeef.lessonDone` ('1' after the lesson's 'done' step in a real fight) and `catbeef.duckPromptLeft` (real perfect ducks still to go before the DUCK pad stops glowing in warnings: a lesson sets it to `beginner.duckPromptDucks`, each real perfect duck counts down, a reload resumes from it).
+* HUD callouts (src/hud/v2.ts): the title reel's events earn none (they reach the HUD as the attract's); a callout still up when Cash starts a shoulder pulse, the guard's shield or a warning fades in 90 ms, except the one that announces that cue ("One more!" before the second swipe, "Wait for it!" through the second pulse); the replay's own roundStart resets the fight layer.
 
 **Decision (minimal presentation):** until the V2 HUD and director land, the classic HUD shows nerve out of six, the clock and the shield. The app copies the nerve of V2 events into the director's nerve bars. The director still reads only the reused events (chewStart, tellStart, dodge, struck, roundEnd) with its classic timing. Its strike lands 420 ms + grace after tellStart rather than at windowMs, and the new V2 events are not acted yet.
