@@ -6,12 +6,14 @@ import assert from 'node:assert/strict'
 import { memoAdopt } from '../src/audio/dsp.ts'
 import { createAudio } from '../src/audio/engine.ts'
 import {
+  PAW,
   SMACK_VARIANTS,
   boxCrashBuffer,
   clackBuffer,
   collarBuffer,
   crackBuffer,
   jingleBuffer,
+  pawBuffer,
   slapBuffer,
   smackBuffer,
   struckBuffer,
@@ -44,6 +46,7 @@ function allBuffers(ctx: BaseAudioContext): Map<string, AudioBuffer> {
     m.set(`smack:pop:${v}`, smackBuffer(ctx, 'pop', v))
   }
   for (let v = 0; v < 4; v++) m.set(`slap:${v}`, slapBuffer(ctx, v))
+  for (let v = 0; v < PAW.variants; v++) m.set(`paw:${v}`, pawBuffer(ctx, v))
   for (let v = 0; v < 3; v++) m.set(`struck:${v}`, struckBuffer(ctx, v))
   for (let v = 0; v < 6; v++) m.set(`collar:${v}`, collarBuffer(ctx, v))
   for (let v = 0; v < 3; v++) m.set(`jingle:${v}`, jingleBuffer(ctx, v))

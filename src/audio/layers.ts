@@ -29,8 +29,9 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   // Cash's strike: a spit as the paw lands on Mango, or as it swishes past his ducked head
   struck: [{ cue: 'catSpit', dt: 0, params: { who: 'cash' } }],
   swipeWhoosh: [{ cue: 'catSpit', dt: 0, params: { who: 'cash', gainDb: -3 } }],
-  // Mango's finisher: his own spit inside the big slap
-  finisherSlap: [{ cue: 'catSpit', dt: 0, params: { who: 'mango', gainDb: -2 } }],
+  // Mango's finisher: his own spit inside the big slap, 30 ms after the paw (on it, the limiter took the spit's
+  // peak off the slap)
+  finisherSlap: [{ cue: 'catSpit', dt: 30, params: { who: 'mango', gainDb: -2 } }],
   // the win: Mango's smug purr as the fanfare's chord fades (under the brass it was masked), heard
   // over the result card
   winSting: [{ cue: 'catPurr', dt: 1000, params: { who: 'mango' } }],
@@ -42,7 +43,9 @@ export const LAYERS: Readonly<Record<string, readonly Layer[]>> = {
   // the proactive attack (combat track): a spit on a landed bap, a frustrated growl when it is blocked,
   // Cash's hiss on his cheap shot, his grumble when his guard comes up. The two grumbles are lifted over
   // the cheap shot that follows them (docs/CUES.md, "The bap in the round").
-  bapHit: [{ cue: 'catSpit', dt: 0, params: { who: 'mango' } }],
+  // (Mango's spit 30 ms after the paw lands: on the contact its peak stacked on the paw's, and the master limiter
+  // took 1 dB off the hit for it)
+  bapHit: [{ cue: 'catSpit', dt: 30, params: { who: 'mango' } }],
   bapBlocked: [{ cue: 'catGrumble', dt: 60, params: { who: 'mango', gainDb: 4 } }],
   cheapShot: [{ cue: 'catHiss', dt: 0, params: { who: 'cash' } }],
   guardUp: [{ cue: 'catGrumble', dt: 0, params: { who: 'cash', gainDb: 2 } }],

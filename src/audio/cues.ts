@@ -1,7 +1,7 @@
 // Cue registry: every game sound, its synth, bus, level, cooldown, voice limit and pitch variation.
 // This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
 import type { Bus } from './mix.ts'
-import { charged, boxCrash, collarTick, duckSwish, finisherSlap, finisherWhiff, finisherWindup, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
+import { charged, boxCrash, collarTick, duckSwish, finisherSlap, finisherWhiff, finisherWindup, pawSlap, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
 import { CAT_VOICE, cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
 import type { Who } from './synth/sampled.ts'
 import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
@@ -79,6 +79,26 @@ export interface CueDef<P> {
   readonly lateMs?: number
   /** Nominal length (ms) for offline renders; for held cues, the hold length rendered. */
   readonly renderMs: number
+  /** A contact's room in the mix: everything else dips for a moment as it lands (`ContactDuck`). */
+  readonly duck?: ContactDuck
+}
+
+/**
+ * A contact's duck (engine.ts). From the cue's start every voice of another play still sounding, on any bus (the
+ * street, the growl held or releasing, the crowd, the ring's shimmer, a reaction), dips `db` (95 % of the way in
+ * `attackMs`), holds for `holdMs`, and is back within 0.4 dB of full `releaseMs` after that. A voice that began at
+ * most `freshMs` before the contact dips `freshDb` instead: its onset is still at its loudest (Mango re-pressing
+ * the growl 50 ms before his paw lands: the bite covered the hit). A voice that starts inside the hold starts
+ * dipped; one that starts after it is untouched. The cue's own play (its layers: Mango's spit on the bap) never
+ * dips. Scheduled at the cue's own time, so live play and an offline render duck alike.
+ */
+export interface ContactDuck {
+  readonly db: number
+  readonly freshDb: number
+  readonly freshMs: number
+  readonly attackMs: number
+  readonly holdMs: number
+  readonly releaseMs: number
 }
 
 /**
@@ -89,6 +109,17 @@ export interface CueDef<P> {
  * vanish: a hit you saw must never be silent.
  */
 export const LATE_MS = { strict: 60, lenient: 400 } as const
+
+/**
+ * The contacts' ducks (`ContactDuck`; measured in whole rounds, docs/CUES.md "The bap in the round"): the bap's hit
+ * and the counter slaps, the BIG SLAP (deeper, longer: the crowd from the slaps before it was still roaring), and
+ * the bap's swing (the growl's release tail was the swish's masker when it whiffs).
+ */
+export const DUCK = {
+  hit: { db: 5, freshDb: 12, freshMs: 90, attackMs: 4, holdMs: 50, releaseMs: 160 },
+  finisher: { db: 6, freshDb: 12, freshMs: 90, attackMs: 4, holdMs: 60, releaseMs: 200 },
+  swing: { db: 6, freshDb: 12, freshMs: 90, attackMs: 6, holdMs: 70, releaseMs: 150 },
+} as const satisfies Record<string, ContactDuck>
 
 /** How late (ms) a play of this cue may arrive and still sound. */
 export function lateAllowanceMs(def: Pick<CueDef<never>, 'lateMs' | 'chokeOnTell'>): number {
@@ -117,13 +148,13 @@ export const CUES: Registry = {
   charged: { synth: charged, bus: 'sfx', gainDb: -5, cooldownMs: 300, maxVoices: 1, pitchVar: 0, held: false, chokeOnTell: true, renderMs: 600 },
   swipeWhoosh: { synth: swipeWhoosh, bus: 'sfx', gainDb: 4, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 360 },
   duckSwish: { synth: duckSwish, bus: 'sfx', gainDb: -2, cooldownMs: 120, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
-  slap: { synth: slap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120 },
+  slap: { synth: pawSlap, bus: 'sfx', gainDb: 1, cooldownMs: 50, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 120, duck: DUCK.hit },
   collarTick: { synth: collarTick, bus: 'sfx', gainDb: -9, cooldownMs: 60, maxVoices: 2, pitchVar: 1.5, held: false, renderMs: 160 },
   cashReact: { synth: cashReact, bus: 'voice', gainDb: 4, cooldownMs: 150, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 420 },
   mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460 },
   struck: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 150, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 320 },
   finisherWindup: { synth: finisherWindup, bus: 'sfx', gainDb: -1, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 2500, renderMs: 900 },
-  finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: -2.5, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000 },
+  finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: 2.5, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
   finisherWhiff: { synth: finisherWhiff, bus: 'sfx', gainDb: 1, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 780 },
   boxCrash: { synth: boxCrash, bus: 'sfx', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 2000 },
   carAlarm: { synth: carAlarm, bus: 'sfx', gainDb: -9, cooldownMs: 3000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 3700 },
@@ -151,9 +182,9 @@ export const CUES: Registry = {
   // "The bap in the round"); not yet heard: louder, the windup's 0.35-2 kHz would crowd the la-wu.
   growlHold: { synth: finisherWindup, bus: 'sfx', gainDb: -5, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 1200, chokeOnTell: true, renderMs: 700 },
   // the release: Mango's quick swing (the duck's zip, panned toward Cash)
-  bapSwing: { synth: duckSwish, bus: 'sfx', gainDb: -1, cooldownMs: 100, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220 },
+  bapSwing: { synth: duckSwish, bus: 'sfx', gainDb: -1, cooldownMs: 100, maxVoices: 2, pitchVar: 1, held: false, renderMs: 220, duck: DUCK.swing },
   // on Cash's cheek: the counter slap's harder variant (the director passes n: 2)
-  bapHit: { synth: slap, bus: 'sfx', gainDb: 2, cooldownMs: 50, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 120 },
+  bapHit: { synth: pawSlap, bus: 'sfx', gainDb: 2, cooldownMs: 50, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 120, duck: DUCK.hit },
   // on his raised paw: a dull, quieter thud on his side, nothing like the slap's crack (at -5 dB a phone heard
   // nothing of it under the swing's tail; now 9 dB under the bap hit)
   bapBlocked: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 100, maxVoices: 1, pitchVar: 1.5, held: false, renderMs: 320 },

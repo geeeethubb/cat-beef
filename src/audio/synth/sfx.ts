@@ -1,7 +1,7 @@
 // Combat and UI effects. Anticipation (windup), decision (duck swish), contact (slap, struck, finisher)
 // and recovery (collar ticks, reactions) each get a distinct timbre so they read with eyes closed.
 import { automate, perc, st, tanhCurve, type Pts } from '../dsp.ts'
-import { boxCrashBuffer, collarBuffer, crackBuffer, jingleBuffer, slapBuffer, struckBuffer } from './procedural.ts'
+import { PAW, boxCrashBuffer, collarBuffer, crackBuffer, jingleBuffer, pawBuffer, slapBuffer, struckBuffer } from './procedural.ts'
 import type { CommonParams, Synth, SynthCtx } from './types.ts'
 
 export interface PanParams extends CommonParams {
@@ -99,6 +99,19 @@ export const slap: Synth<SlapParams> = (s, p) => {
   return { end }
 }
 
+/**
+ * Mango's paw landing: the bap's hit and the counter slaps (`pawBuffer`: the tap's crack with a dense body, so the
+ * limiter leaves it its level). The second tap is a touch higher and harder. Nearer the middle than Cash's side
+ * (0.1, not the tap's 0.2): the limiter reads the louder channel, so a hard-panned hit buys less level.
+ */
+export const pawSlap: Synth<SlapParams> = (s, p) => {
+  const two = p.n === 2
+  const dest = s.g.gain(1)
+  toOut(s, dest, p.pan ?? 0.1)
+  const end = oneShot(s, pawBuffer(s.ctx, Math.floor(s.rng() * PAW.variants)), s.t, st(s.semis + (two ? 1.5 : 0)), two ? 1 : 0.92, dest)
+  return { end }
+}
+
 /** Mango's gold chain settling, 80–150 ms after a slap. */
 export const collarTick: Synth<PanParams> = (s, p) => {
   const dest = s.g.gain(1)
@@ -171,26 +184,28 @@ export const finisherWindup: Synth<CommonParams> = (s) => {
 }
 
 /**
- * The finisher slap's level split. The thwack is the phone-band body (linear gains at its 3 ms peak and 45 ms
- * shoulder, gone by `end` s); the crack and the saturated boom are trims. In the attract round's mix (limiter on)
- * the slap's loudest 50 ms in the 350 Hz high-passed band was -20.8 dB (render from 5400 ms; -20.2 from 6900 ms)
- * with 0.7 / 0.32 / 0.13 s, crack 0.6 and boom 0.45: the boom and crack set the limiter's gain reduction over the
- * slap without reaching a phone. Now it is -18.8 dB (-18.5; target -17 to -19). The cue alone still peaks at
- * -2.1 dBFS and those renders at -5.2 / -5.4 dBFS, as before.
+ * The finisher slap's level split. The thwack is the phone-band body after the paw (from `at` s: linear gains at
+ * its 3 ms peak and 45 ms shoulder, gone by `end` s); the crack and the saturated boom are trims. In the attract
+ * round's mix (limiter on) the slap's loudest 50 ms in the 350 Hz high-passed band was -20.8 dB with 0.7 / 0.32 /
+ * 0.13 s, crack 0.6 and boom 0.45: the boom and crack set the limiter's gain reduction over the slap without
+ * reaching a phone; then -18.8 dB with peak 1.6, boom 0.32, crack 0.45 and the thwack on the crack (4 ms). The
+ * counter slaps' dense paw (`pawBuffer`) took them to about -12 dB, over the BIG SLAP: the finisher now hits with
+ * the same paw (pitched down), its thwack starts 30 ms in, after the paw's peak instead of on it, and the boom and
+ * crack are lower (they bought limiter gain reduction, not phone level): alone about -12.5 dB (docs/CUES.md).
  */
-export const FINISHER_THWACK = { peak: 1.6, hold: 1, end: 0.1, boom: 0.32, crack: 0.45 } as const
+export const FINISHER_THWACK = { at: 0.03, peak: 1, hold: 1, end: 0.1, boom: 0.22, crack: 0.25 } as const
 
 /** Successful finisher: crack, slap, saturated low boom, sub punch, room tail and a chain sparkle. */
 export const finisherSlap: Synth<PanParams> = (s, p) => {
   const { g, t, ctx } = s
   const k = st(s.semis)
   const bus = g.gain(1)
-  toOut(s, bus, p.pan ?? 0.15)
+  toOut(s, bus, p.pan ?? 0.1)
   oneShot(s, crackBuffer(ctx), t, k, FINISHER_THWACK.crack, bus)
-  oneShot(s, slapBuffer(ctx, Math.floor(s.rng() * 4)), t, 0.85 * k, 1, bus)
+  oneShot(s, pawBuffer(ctx, Math.floor(s.rng() * PAW.variants)), t, 0.85 * k, 1, bus)
   // The thwack a phone speaker can carry (the boom below is felt on headphones, not heard on a
   // phone). It swells just after the crack so the two peaks do not stack.
-  band(s, bus, 'white', 'bandpass', 0.7, [[0, 1400 * k], [0.08, 850 * k]], [[0, 0], [0.003, FINISHER_THWACK.peak], [0.045, FINISHER_THWACK.hold], [FINISHER_THWACK.end, 0]], t + 0.004)
+  band(s, bus, 'white', 'bandpass', 0.7, [[0, 1400 * k], [0.08, 850 * k]], [[0, 0], [0.003, FINISHER_THWACK.peak], [0.045, FINISHER_THWACK.hold], [FINISHER_THWACK.end, 0]], t + FINISHER_THWACK.at)
   const boom = g.osc('sine', 115 * k, t, t + 0.95)
   automate(boom.frequency, t, [[0, 115 * k], [0.35, 42 * k]], 'exp')
   const bg = g.gain(0)

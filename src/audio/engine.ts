@@ -1,5 +1,5 @@
 // Cat Beef audio engine: one AudioContext, sim-time scheduling, voices with cooldowns and limits,
-// a duckable world bus and a master limiter. The cats' voices are real recordings (samples.ts: one
+// a duckable world bus, contact ducks (a hit dips everything else for a moment) and a master limiter. The cats' voices are real recordings (samples.ts: one
 // sprite fetched and decoded in the background from the title screen); everything else, and every
 // voice until the recordings are decoded, is synthesized (synth/). Cue names resolve through
 // layers.ts: companion cat sounds on contacts, aliases for names without a registry entry.
@@ -8,7 +8,7 @@
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
-import { CUES, lateAllowanceMs, voiceKey, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { CUES, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { resolveCue } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
@@ -110,12 +110,31 @@ interface Voice {
   readonly start: number
   end: number
   readonly out: GainNode
+  /** Its play: the called cue and its layers share one, and a contact's duck never dips its own play. */
+  readonly play: number
+  /** After `out`: the contact ducks' gain (cues.ts `duck`), automated by `applyDucks` only. */
+  readonly duck: GainNode
   readonly g: Graph
   readonly res: SynthOut
   readonly level: number
   readonly held: boolean
   readonly maxHoldEnd: number
   stopped: boolean
+}
+
+/** A contact's duck (cues.ts `ContactDuck`) in context seconds and linear gains. */
+interface DuckEvent {
+  readonly play: number
+  readonly at: number
+  /** End of the hold: the release starts here. */
+  readonly end: number
+  readonly gain: number
+  /** For a voice that began at `freshFrom`..`at` (its onset is still sounding): deeper. */
+  readonly freshGain: number
+  readonly freshFrom: number
+  /** setTargetAtTime time constants (s): 95 % of the way in `attackMs` / `releaseMs`. */
+  readonly attack: number
+  readonly release: number
 }
 
 /** Clock offset error that forces a re-snap. */
@@ -141,7 +160,9 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   let synced = offline
   let lastSim = 0
   let nextId = 1
+  let nextPlay = 1
   const voices: Voice[] = []
+  const ducks: DuckEvent[] = []
   const lastStart = new Map<string, number>()
   let amb: Voice | null = null
   let ambWanted = false
@@ -247,6 +268,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       if (v.end + 0.25 < t) {
         try {
           v.out.disconnect()
+          v.duck.disconnect()
         } catch {
           // already disconnected
         }
@@ -254,9 +276,62 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         if (v === amb) amb = null
       }
     }
+    for (let k = ducks.length - 1; k >= 0; k--) if (ducks[k]!.end + 1 < t) ducks.splice(k, 1)
   }
 
-  function start<C extends CueName>(cue: C, atSimMs: number, params: CueParamMap[C] | undefined): Voice | null {
+  /**
+   * (Re)schedule a voice's duck gain from `from` on: the deepest contact duck of another play in force at each
+   * moment, reached with the duck's attack and left with its release (setTargetAtTime: continuous wherever the
+   * curve is when a new duck arrives, on every engine). A voice that starts inside a hold starts dipped.
+   */
+  function applyDucks(v: Voice, from: number): void {
+    const t0 = Math.max(from, v.start)
+    const list = ducks.filter((d) => d.play !== v.play && d.end > t0 && d.at < v.end)
+    if (!list.length) return
+    const depth = (d: DuckEvent): number => (v.start >= d.freshFrom - 1e-9 && v.start <= d.at + 1e-9 ? d.freshGain : d.gain)
+    // the target just before (`before`) or from `t` on
+    const target = (t: number, before: boolean): number => {
+      let g = 1
+      for (const d of list) if (before ? d.at < t && t <= d.end : d.at <= t && t < d.end) g = Math.min(g, depth(d))
+      return g
+    }
+    // the time constant of the ducks starting (attack) or ending (release) at `t`
+    const tc = (k: 'attack' | 'release', t: number): number => {
+      const m = list.filter((d) => (k === 'attack' ? d.at : d.end) === t)
+      return (m.length ? m : list).reduce((a, d) => Math.max(a, d[k]), 0)
+    }
+    const times = [...new Set([t0, ...list.map((d) => d.at), ...list.map((d) => d.end)])].filter((t) => t >= t0).sort((a, b) => a - b)
+    const p = v.duck.gain
+    p.cancelScheduledValues(t0)
+    for (const t of times) {
+      const now = target(t, false)
+      if (t === v.start) {
+        p.setValueAtTime(now, t)
+        continue
+      }
+      const was = target(t, true)
+      if (now < was) p.setTargetAtTime(now, t, tc('attack', t))
+      else if (now > was) p.setTargetAtTime(now, t, tc('release', t))
+    }
+  }
+
+  /** A contact cue's duck: every other play's voice sounding over its hold dips (cues.ts `ContactDuck`). */
+  function addDuck(v: Voice, spec: ContactDuck): void {
+    const d: DuckEvent = {
+      play: v.play,
+      at: v.start,
+      end: v.start + spec.holdMs / 1000,
+      gain: dbToGain(-Math.abs(spec.db)),
+      freshGain: dbToGain(-Math.abs(spec.freshDb)),
+      freshFrom: v.start - spec.freshMs / 1000,
+      attack: spec.attackMs / 3000,
+      release: spec.releaseMs / 3000,
+    }
+    ducks.push(d)
+    for (const o of voices) if (o.play !== d.play && o.end > d.at && o.start < d.end) applyDucks(o, d.at)
+  }
+
+  function start<C extends CueName>(cue: C, atSimMs: number, params: CueParamMap[C] | undefined, play: number): Voice | null {
     const c = ctx
     const m = mix
     if (!c || !m) return null
@@ -281,13 +356,16 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     const level = dbToGain(def.gainDb + (common.gainDb ?? 0))
     const out = c.createGain()
     out.gain.value = level
-    out.connect(m.bus[def.bus])
+    const duck = c.createGain()
+    out.connect(duck)
+    duck.connect(m.bus[def.bus])
     const g = new Graph(c)
     let res: SynthOut
     try {
       res = def.synth({ g, ctx: c, out, t: when, rng, semis }, p)
     } catch (e) {
       out.disconnect()
+      duck.disconnect()
       console.warn(`[audio] cue ${cue} failed`, e)
       return null
     }
@@ -298,6 +376,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       start: when,
       end: res.end,
       out,
+      play,
+      duck,
       g,
       res,
       level,
@@ -307,6 +387,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     }
     voices.push(v)
     lastStart.set(key, when)
+    if (def.duck) addDuck(v, def.duck)
+    applyDucks(v, when)
     if (offline && res.tick) res.tick(offlineEnd())
     return v
   }
@@ -314,7 +396,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   function startAmb(): void {
     if (amb || !ctx || !canSchedule()) return
     const simNow = synced ? (ctx.currentTime - offset) * 1000 : lastSim
-    amb = start('ambience', simNow, {})
+    amb = start('ambience', simNow, {}, 0)
   }
 
   function resetDuck(at: number): void {
@@ -451,16 +533,17 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
         unknown.add(cue)
         return null
       }
+      const pid = nextPlay++
       let v: Voice | null = null
       if (r.cue) {
         if (muted && !CUES[r.cue].held) return null
-        v = start(r.cue, atSimMs, r.params as never)
+        v = start(r.cue, atSimMs, r.params as never, pid)
         if (!v) return null
       }
       let first: Voice | null = null
       for (const l of r.layers) {
         if (muted && !CUES[l.cue].held) continue
-        const lv = start(l.cue, atSimMs + Math.max(0, l.dt), l.params as never)
+        const lv = start(l.cue, atSimMs + Math.max(0, l.dt), l.params as never, pid)
         first ??= lv
       }
       const h = v ?? first
@@ -488,6 +571,11 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       const at = atSimMs === undefined ? t : Math.max(t, toCtx(atSimMs))
       for (const v of voices) if (v !== amb) stopVoice(v, at, 0.03)
       lastStart.clear()
+      ducks.length = 0
+      if (amb) {
+        amb.duck.gain.cancelScheduledValues(at)
+        amb.duck.gain.setTargetAtTime(1, at, 0.05)
+      }
       resetDuck(at)
     },
 

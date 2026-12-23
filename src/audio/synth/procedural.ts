@@ -116,16 +116,19 @@ class Pcm {
     return this
   }
 
-  /** Noise burst (linear attack, exponential decay), filtered then scaled so its peak is `amp`. */
-  burst(t0: number, attack: number, tau: number, amp: number, rng: Rng, filt?: Filt): this {
+  /**
+   * Noise burst (linear attack, `hold` seconds at full level, exponential decay), filtered then scaled so its peak
+   * is `amp`.
+   */
+  burst(t0: number, attack: number, tau: number, amp: number, rng: Rng, filt?: Filt, hold = 0): this {
     const { sr, x } = this
     const n0 = Math.floor(t0 * sr)
-    const n = Math.min(x.length - n0, Math.ceil((attack + tau * 6) * sr))
+    const n = Math.min(x.length - n0, Math.ceil((attack + hold + tau * 6) * sr))
     if (n <= 0) return this
     const tmp = new Float32Array(n)
     for (let i = 0; i < n; i++) {
       const t = i / sr
-      const env = t < attack ? t / attack : Math.exp(-(t - attack) / tau)
+      const env = t < attack ? t / attack : t < attack + hold ? 1 : Math.exp(-(t - attack - hold) / tau)
       tmp[i] = (rng() * 2 - 1) * env
     }
     if (filt) biquad(tmp, sr, filt)
@@ -239,6 +242,48 @@ export function slapBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer 
 }
 
 /** Cash's paw landing on Mango: heavier, duller, with a saturated body thump. */
+/**
+ * Mango's bap on Cash's cheek and his counter slaps: the tap's crack, then the paw's pads landing a few milliseconds
+ * apart (a flam, 0-19 ms) and driven hard, so the hit is dense rather than one spike. The old tap peaked 14 dB over
+ * its loudest 50 ms in the phone band, so the master limiter took 4-5 dB off it and it sat 2-5 dB under the la-wu's
+ * loudest beat (docs/CUES.md, "The bap in the round"): the same peak now carries far more of the hit. Crack
+ * (2-5 kHz), pads and skin (0.8-3 kHz), fur (5 kHz), and a cheek knock (300-170 Hz) for weight.
+ */
+export function pawBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer {
+  const v = variant % PAW.variants
+  return memo(ctx, `paw:${v}`, () => {
+    const rng = mulberry32(hash32('paw', v))
+    const p = new Pcm(ctx.sampleRate, PAW.seconds)
+    p.burst(0, 0.0003, 0.003, PAW.crack, rng, { type: 'bp', f: 3300 * jit(rng, 0.08), q: 0.9 })
+    for (const [at, amp] of PAW.pads) {
+      const t = 0.0002 + at * jit(rng, 0.15)
+      p.burst(t, 0.0008, PAW.tau, amp, rng, { type: 'bp', f: 1500 * jit(rng, 0.08), q: 0.6 }, PAW.hold)
+      p.burst(t, 0.0006, PAW.tau * 0.7, amp * PAW.skin, rng, { type: 'bp', f: 2600 * jit(rng, 0.08), q: 0.8 }, PAW.hold * 0.7)
+    }
+    p.burst(0.0005, 0.0005, 0.007, PAW.fur, rng, { type: 'bp', f: 5500 * jit(rng, 0.1), q: 1 }, 0.002)
+    p.ring(0, 300 * jit(rng, 0.05), 170, 0.012, 0.022, PAW.knock)
+    p.ring(0.0002, 720 * jit(rng, 0.06), 600, 0.012, 0.012, 0.3)
+    return p.normalize(1).saturate(PAW.drive).normalize(0.95).fadeOut(0.006).toBuffer(ctx)
+  })
+}
+
+/**
+ * The bap's buffer (`pawBuffer`): the pads' times (s) and peaks, each pad's hold and decay (s), the drive, and the
+ * other layers' peaks against a pad's.
+ */
+export const PAW = {
+  variants: 4,
+  seconds: 0.11,
+  pads: [[0, 1], [0.006, 0.9], [0.012, 0.8], [0.019, 0.65]],
+  hold: 0.004,
+  tau: 0.02,
+  drive: 4.5,
+  crack: 0.7,
+  skin: 0.6,
+  fur: 0.3,
+  knock: 0.35,
+} as const
+
 export function struckBuffer(ctx: BaseAudioContext, variant: number): AudioBuffer {
   const v = variant % 3
   return memo(ctx, `struck:${v}`, () => {
@@ -406,6 +451,7 @@ export function warmTasks(ctx: BaseAudioContext): WarmTask[] {
   }
   for (let v = 0; v < 3; v++) tasks.push(sliced(ctx, `jingle:${v}`, () => jingleBuild(ctx, v)))
   for (let v = 0; v < 4; v++) tasks.push(once(() => slapBuffer(ctx, v)))
+  for (let v = 0; v < PAW.variants; v++) tasks.push(once(() => pawBuffer(ctx, v)))
   for (let v = 0; v < 3; v++) tasks.push(once(() => struckBuffer(ctx, v)))
   for (let v = 0; v < 6; v++) tasks.push(once(() => collarBuffer(ctx, v)))
   tasks.push(once(() => crackBuffer(ctx)))
