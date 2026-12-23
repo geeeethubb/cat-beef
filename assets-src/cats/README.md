@@ -364,6 +364,15 @@ runtime chain colliders in `actor.ts` (neck r 45 mm, chest r 86 mm) sit inside t
 and spectators (`cat_base`) are heavier, so the sleeper's curl and the spectators' sits meet the hood and kerb with
 the new belly. `HEAD_PROXY` (`src/render/cat/headProxy.ts`) is regenerated from the V3 GLBs.
 
+**The readability e2e fails with V3** (it passes on the base at 360, 390 and 430): `e2e/readability.spec.ts` gates
+a box of ±11% of the frame width around the head bone, and that bone is now 29.5 mm lower and 9 mm further back.
+All three variants fail at all three sizes, each on one of two moments. Full screen and notch: at the finisher
+release, Cash's head box ends 5.1 / 6.0 / 6.8 px from the right edge at 360 / 390 / 430 (base 11.7 / 13.2 / 14.8;
+the gate is 8 px). Browser bars: Mango's duck at the dodge sits 16-20 px lower than on the base, so his head box
+runs 5.8 / 9.2 / 1.4 px into the PERFECT DODGE callout, which crosses his chin. Cash's face stays whole in the
+frame. The fix belongs to the fight framing (A), the callout placement (P2) or the test's head proxy (P1); raising
+`HEAD_SET` here would undo the low head that art 01 asks for.
+
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
