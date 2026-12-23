@@ -376,6 +376,9 @@ export class CatActor {
     if (this.reseed) {
       this.reseed = false
       this.settle()
+      // the chain as well, on the placement's first posed frame: plant() seated it on the pose from before the
+      // placement (the loss cut's knock-off pose), so Mango's drop into the bag trailed it straight up out of the shot
+      this.chain?.reset()
     }
     this.blendPose(now)
     this.fitLunge(p)
