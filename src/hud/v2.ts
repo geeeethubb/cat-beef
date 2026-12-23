@@ -95,7 +95,11 @@ interface PadEls {
   body: HTMLDivElement
   face: HTMLDivElement
   glow: HTMLDivElement
+  icon: HTMLDivElement
 }
+
+/** The lost-point hints whose reason is "you did not duck his pulled-back paw": they carry a picture (R1-06). */
+const DUCK_HINTS: ReadonlySet<HintId> = new Set<HintId>(['duck-back', 'twice', 'too-early'])
 
 export function createV2(ctx: V2Ctx): V2Part {
   const { id, handlers, play, announce } = ctx
@@ -137,7 +141,7 @@ export function createV2(ctx: V2Ctx): V2Part {
     })
     el.addEventListener('contextmenu', (e) => e.preventDefault())
     box.append(el)
-    return { el, body, face, glow }
+    return { el, body, face, glow, icon }
   }
   const pads: Record<HudPad, PadEls> = {
     duck: makePad('duck', 'Duck', 'A'),
@@ -159,6 +163,10 @@ export function createV2(ctx: V2Ctx): V2Part {
   const hintTxt = txt('cbh-v2hint__t', '')
   hint.append(hintPlate, hintTxt)
   hint.setAttribute('aria-hidden', 'true')
+  // R1-06: a missed duck's line opens with Cash's pulled-back paw, so the reason reads with labels unread (or hidden)
+  const hintPic = svg('0 0 160 140', 'cbh-v2hint__svg', cashWarnSvg(`${id}hp`))
+  const hintWords = document.createTextNode('')
+  ;(hintTxt.firstElementChild as HTMLElement).append(hintPic, hintWords)
 
   // The callout lane: one message at a time.
   const call = div('cbh-v2call')
@@ -344,7 +352,8 @@ export function createV2(ctx: V2Ctx): V2Part {
       // an emptied line keeps its words while it fades out (data-hint 0); the next line replaces them
       if (!text) return
       const s = hintTxt.firstElementChild as HTMLElement
-      s.textContent = text
+      hintWords.data = text
+      hintPic.style.display = id !== null && DUCK_HINTS.has(id) ? '' : 'none'
       fitHint(s, text)
       if (!ctx.rm()) play(hint, [{ opacity: 0, transform: 'translateY(18%)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' })
     }
@@ -415,6 +424,7 @@ export function createV2(ctx: V2Ctx): V2Part {
         const text = HINT_TEXT[e.id]
         setHint(text, t + 2600, e.id)
         announce(text)
+        if (DUCK_HINTS.has(e.id)) flashDuck()
         return
       }
       case 'shieldDown':
@@ -465,6 +475,16 @@ export function createV2(ctx: V2Ctx): V2Part {
       { duration: 1100 },
     )
     play(pads.bap.body, [{ transform: 'none' }, { transform: 'scale(1.06, .86)', offset: 0.33 }, { transform: 'scale(.98, 1.03)', offset: 0.5 }, { transform: 'none' }], { duration: 1100 })
+  }
+
+  /** A missed duck (R1-06): the DUCK pad's pancake pops once, so the answer is under the thumb, not only in words. */
+  function flashDuck(): void {
+    const ic = pads.duck.icon
+    if (ctx.rm()) {
+      play(ic, [{ opacity: 0.3 }, { opacity: 1 }], { duration: 480, easing: 'ease-out' })
+      return
+    }
+    play(ic, [{ transform: 'none', filter: 'none' }, { transform: 'scale(1.25) rotate(-6deg)', filter: 'brightness(1.7)', offset: 0.3 }, { transform: 'none', filter: 'none' }], { duration: 560, easing: 'ease-out' })
   }
 
   /** An accepted press: the pad squashes from this frame on (the first keyframe is the squash itself). */

@@ -340,7 +340,19 @@
   text-shadow: none;
   color: #f8f6f1;
 }
+/* R1-06: a missed duck's line hangs Cash's pulled-back paw off its left end (outside the plate, so it never
+   changes the line's box or its fit) */
+.cbh-v2hint__svg {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  width: 2.4em;
+  height: 2.1em;
+  margin-right: 0.3em;
+  transform: translateY(-50%);
+}
 .cbh-v2hint__t > span {
+  position: relative;
   --sx: 1.04;
   padding: 0 0.6em;
   background: rgba(13, 11, 9, 0.84);
