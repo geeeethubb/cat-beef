@@ -707,10 +707,12 @@
 .cbh-v2res__why {
   position: absolute;
   left: calc(var(--u) * 300);
-  top: calc(var(--u) * 196);
+  top: calc(var(--u) * 192);
+  width: calc(var(--u) * 610);
   display: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: calc(var(--u) * 12);
+  gap: calc(var(--u) * 8) calc(var(--u) * 14);
 }
 .cbh-v2[data-res='loss'] .cbh-v2res__why {
   display: flex;
@@ -720,8 +722,8 @@
 }
 .cbh-v2res__warnbox {
   position: relative;
-  width: calc(var(--u) * 170);
-  height: calc(var(--u) * 170);
+  width: calc(var(--u) * 190);
+  height: calc(var(--u) * 190);
   flex: none;
   border: calc(var(--u) * 4) solid var(--cash);
   background: #141418;
@@ -745,12 +747,16 @@
 }
 .cbh-v2res__whyduck {
   position: relative;
-  width: calc(var(--u) * 120);
-  height: calc(var(--u) * 86);
+  width: calc(var(--u) * 168);
+  height: calc(var(--u) * 120);
   flex: none;
 }
+/* the line goes under the pictures: warning crop, arrow, duck, then "Paw back: duck!" */
 .cbh-v2res__whyt {
-  font-size: calc(var(--u) * 46);
+  flex: 0 0 100%;
+  height: 1.1em;
+  text-align: left;
+  font-size: calc(var(--u) * 50);
   font-weight: 800;
   letter-spacing: 0.03em;
   color: #9ff6ff;

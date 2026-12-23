@@ -439,7 +439,9 @@ export function createV2(ctx: V2Ctx): V2Part {
     set('demo', demo ? '1' : '0')
     if (demo !== lastDemo) {
       lastDemo = demo
-      if (demo) announce(x!.lit === 'duck' ? 'Tap DUCK, the left pad' : 'Tap BAP, the right pad')
+      // DUCK sits bottom-left and BAP bottom-right, swapped when mirrored (left-handed)
+      const side = (x!.lit === 'duck') !== !!v.mirrored ? 'left' : 'right'
+      if (demo) announce(x!.lit === 'duck' ? `Tap DUCK, the ${side} pad` : `Tap BAP, the ${side} pad`)
     }
     // the hint line: a lost point's hint for a moment, the lesson's line while its step lasts
     if (hintText && t > hintUntil) setHint(lessonStep ? lessonLine : '', Infinity)

@@ -53,18 +53,18 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: 'phone-360', use: phone(360, 800), testIgnore: '**/framerate.spec.ts' },
-    { name: 'phone-390', use: phone(390, 844), testIgnore: '**/framerate.spec.ts' },
-    { name: 'phone-430', use: phone(430, 932), testIgnore: '**/framerate.spec.ts' },
+    { name: 'phone-360', use: phone(360, 800), testIgnore: ['**/framerate.spec.ts', '**/v2-hz.spec.ts'] },
+    { name: 'phone-390', use: phone(390, 844), testIgnore: ['**/framerate.spec.ts', '**/v2-hz.spec.ts'] },
+    { name: 'phone-430', use: phone(430, 932), testIgnore: ['**/framerate.spec.ts', '**/v2-hz.spec.ts'] },
     // The touch frame-rate matrix replays every boundary at 30/60/120 Hz; the sim does not depend on the
-    // viewport, so it runs once (390 x 844) instead of three times.
-    { name: 'hz-390', use: phone(390, 844), testMatch: '**/framerate.spec.ts' },
+    // viewport, so it runs once (390 x 844) instead of three times. v2-hz: the beginner duel's fixed sequence.
+    { name: 'hz-390', use: phone(390, 844), testMatch: ['**/framerate.spec.ts', '**/v2-hz.spec.ts'] },
     // The same game from the production bundle: boot and emulation, every timing boundary, the touch
     // gestures, the late-delivery paths, real-clock pacing and restart, and the release to bap.
     {
       name: 'prod-390',
       use: { ...phone(390, 844), baseURL: `http://localhost:${PROD_PORT}` },
-      testMatch: ['**/boot.spec.ts', '**/timing.spec.ts', '**/gestures.spec.ts', '**/delivery.spec.ts', '**/performance.spec.ts', '**/bap.spec.ts'],
+      testMatch: ['**/boot.spec.ts', '**/timing.spec.ts', '**/gestures.spec.ts', '**/delivery.spec.ts', '**/performance.spec.ts', '**/bap.spec.ts', '**/v2.spec.ts'],
     },
   ],
 })

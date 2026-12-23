@@ -132,7 +132,7 @@ export async function startApp(): Promise<void> {
   const hud = createHud(
     hudRoot,
     {
-      onStart: () => startFight(clock()),
+      onStart: () => startFromTitle(clock()),
       onRematch: () => rematch(clock()),
       onReplay: () => startReplay(),
       onResume: () => (glState === 'gone' ? location.reload() : resume()),
@@ -419,6 +419,15 @@ export async function startApp(): Promise<void> {
     lastRound = { seed, introMs: R.introMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN }
   }
 
+  /**
+   * The title's tap (or Space/Enter): a fight. On a fresh visit (the lesson) that same tap is the lesson's free
+   * playful bap too (PLAY.md: "First tap starts a free playful bap"), whichever way it reached the game.
+   */
+  function startFromTitle(t: number): void {
+    startFight(t)
+    if (round instanceof BeginnerRound && round.lesson) v2Press('bap', t)
+  }
+
   function rematch(t: number): void {
     if (mode === 'replay') return
     director.attract = false
@@ -679,6 +688,8 @@ export async function startApp(): Promise<void> {
   const keyTracker = new KeyTracker()
   /** Sim time the lesson's waiting step began, or its last press (the ghost thumb shows after ~4 s of nothing). */
   let lessonWaitFrom = 0
+  /** The last V2 presses the round took (tests: one per pointerdown or fresh key). */
+  const pressLog: Array<{ kind: HudPad; t: number; g: number }> = []
   /**
    * A V2 press of `kind` at sim time t: into the round when a fight is live (its pad squashes on this frame), else
    * nothing. True when the round took it.
@@ -690,6 +701,8 @@ export async function startApp(): Promise<void> {
     feed([{ kind, t, g: ++v2G }])
     hud.pad(kind)
     lessonWaitFrom = t
+    pressLog.push({ kind, t, g: v2G })
+    if (pressLog.length > 200) pressLog.shift()
     return true
   }
   /** A pointer went down on a pad (the HUD captured it there). */
@@ -732,12 +745,9 @@ export async function startApp(): Promise<void> {
     audio.unlock()
     if (paused()) return
     if (mode === 'title') {
-      startFight(tOf(e))
-      // a fresh visit's first tap is the lesson's free playful bap too (PLAY.md: the first tap answers)
-      if (round instanceof BeginnerRound && round.lesson && padTracker.down('arena', e.pointerId, e.button)) {
-        frameEl.setPointerCapture(e.pointerId)
-        v2Press('bap', tOf(e))
-      }
+      startFromTitle(tOf(e))
+      // the playful bap's pointer holds the arena until it lifts (a second finger is a press of its own)
+      if (round instanceof BeginnerRound && round.lesson && padTracker.down('arena', e.pointerId, e.button)) frameEl.setPointerCapture(e.pointerId)
       return
     }
     if (mode === 'replay') return skipReplay()
@@ -784,8 +794,7 @@ export async function startApp(): Promise<void> {
     const pressKey = e.code === 'Space' || e.code === 'Enter'
     if (mode === 'title' && pressKey) {
       if (!freshKey) return
-      startFight(tOf(e))
-      if (round instanceof BeginnerRound && round.lesson) v2Press('bap', tOf(e))
+      startFromTitle(tOf(e))
       return
     }
     if (mode === 'replay' && pressKey && !e.repeat) return skipReplay()
@@ -1066,10 +1075,17 @@ export async function startApp(): Promise<void> {
       grabPlan.cash = Number.NaN
       grabPlan.mangoWin = false
     } else if (e.type === 'tellStart') grabPlan.cash = e.t + 380
+    // Mango while both cats are framed (each chew): the card's portrait when the end shot does not show him
+    else if (e.type === 'chewStart') grabPlan.mango = e.t + 250
     else if (e.type === 'roundEnd') {
-      grabPlan.mango = e.t + 40
+      // a loss keeps the last chew's face (the KO shot is on Cash); a win or a draw takes the end
+      if (e.outcome !== 'loss') grabPlan.mango = e.t + 40
       grabPlan.mangoWin = e.outcome === 'win'
     }
+  }
+  function grabDue(now: number): boolean {
+    if (!v2 || mode !== 'fight') return false
+    return (Number.isFinite(grabPlan.cash) && now >= grabPlan.cash) || (Number.isFinite(grabPlan.mango) && now >= grabPlan.mango) || (grabPlan.mangoWin && director.resultShown)
   }
   function grabNow(now: number): void {
     if (!v2 || mode !== 'fight') return
@@ -1312,6 +1328,11 @@ export async function startApp(): Promise<void> {
           manualNow += h
           step(manualNow)
           hud.update(buildView(manualNow))
+          // a portrait due now is grabbed from this step's frame, as the live loop does
+          if (grabDue(manualNow)) {
+            stage.render()
+            grabNow(manualNow)
+          }
         }
         if (ms > manualNow) {
           manualNow = ms
@@ -1358,6 +1379,8 @@ export async function startApp(): Promise<void> {
       },
       /** V2: forget the finished lesson, so the next fresh fight runs it again. */
       lessonReset: (): void => localStorage.removeItem(LS.lessonDone),
+      /** V2 presses the round took, oldest first (tests): kind, sim time and press id. */
+      presses: () => pressLog.map((p) => ({ ...p })),
       /** The HUD view of the last frame (tests): screen, pads, lesson cues, result. */
       hudView: () => JSON.parse(JSON.stringify(view)) as unknown,
       /** V2 portrait grabs (probes): what was grabbed this round and the last grabs' main-thread ms. */
