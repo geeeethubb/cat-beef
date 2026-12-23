@@ -213,6 +213,34 @@ export function phrasePlan(startMs: number, durationMs: number, seed: number, ta
     return cutTo(use.reduce((a, b) => (b.d < a.d ? b : a)))
   }
   const avoid = (typeof o.avoid === 'number' ? [o.avoid] : (o.avoid ?? [])).filter((i) => i >= 0)
+  // a chew longer than one take can fill (the longest is 2.36 s, starting up to 300 ms late; a classic chew is at most
+  // 1.9 s, the loss gloat 2.6 s), B or C: as few breaths as fill it, each a whole take, the last one ending snug or
+  // faded before the tell (rather than open its silence early)
+  const reach = T.snugMs + T.maxDelayMs
+  const longest = Math.max(...all.map((k) => k.d))
+  if (last - from > longest + reach) {
+    const phrases: ChewPhrase[] = []
+    let t = from
+    // the takes the next breath may use: never the one just before it (nor, first, the last chew's)
+    let not: readonly number[] = avoid
+    const longestBut = (i: number): number => Math.max(...all.filter((k) => k.i !== i).map((k) => k.d))
+    while (last - t > Math.max(...all.filter((k) => !not.includes(k.i)).map((k) => k.d), shortest) + reach && phrases.length < 4) {
+      // the room left after this take and a breath, at the longest and the shortest breath
+      const lo = (k: { d: number }): number => last - (t + k.d + T.breathMs[1])
+      const hi = (k: { d: number }): number => last - (t + k.d + T.breathMs[0])
+      const cand = all.filter((k) => !not.includes(k.i) && lo(k) >= T.minRoomMs)
+      if (!cand.length) break
+      // prefer a take after which one more (another take) fills the rest
+      const fits = cand.filter((k) => hi(k) <= longestBut(k.i) + reach)
+      const a = fits.length ? fits[Math.floor(rng() * fits.length)]! : cand.reduce((x, y) => (y.d > x.d ? y : x))
+      phrases.push({ t, take: a.i, durMs: a.d, fadeMs: 0 })
+      not = [a.i]
+      t += a.d + T.breathMs[0] + rng() * (T.breathMs[1] - T.breathMs[0])
+    }
+    const end = fill(t, not)
+    if (end) phrases.push(end)
+    if (phrases.length) return { phrases, mango }
+  }
   if (o.mode === 'C') {
     // two breaths: a first phrase that ends on its own, then a second (another take) that fills the rest
     const firsts = all.filter((k) => !avoid.includes(k.i) && last - (from + k.d + T.breathMs[1]) >= Math.max(T.minRoomMs, shortest * (1 - T.maxCut)))

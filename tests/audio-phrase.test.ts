@@ -8,7 +8,7 @@ import { PHRASE_LENGTHS, jawTrack } from '../src/audio/chew.ts'
 import { CUES } from '../src/audio/cues.ts'
 import { audioDebugLog, clearAudioDebug, setAudioDebug } from '../src/audio/debug.ts'
 import { createAudio } from '../src/audio/engine.ts'
-import { PHRASE_TIMING, phrasePlan } from '../src/audio/pattern.ts'
+import { PHRASE_TIMING, phrasePlan, type ChewPhrase } from '../src/audio/pattern.ts'
 import { setPhraseBankForTest } from '../src/audio/phrasebank.ts'
 import { PHRASES } from '../src/audio/samples/phrases.ts'
 import { round as R, bap as BAP } from '../src/tuning.ts'
@@ -67,6 +67,31 @@ describe('phrasePlan', () => {
         worst = Math.max(worst, d - (ph.t + ph.durMs))
       }
     assert.ok(worst <= T.snugMs + T.tailMs + 1e-9, `worst silence before the tell ${worst} ms`)
+  })
+
+  test('a chew longer than any take (a slower mode): B takes a second breath rather than open the silence early', () => {
+    const longest = Math.max(...PHRASE_LENGTHS.map((k) => k.durMs))
+    for (const d of [3000, 3400, 4000, 4600, 6000])
+      for (const seed of [1, 2, 3, 7, 11]) {
+        for (const mode of ['B', 'C'] as const) {
+          const p = phrasePlan(0, d, seed, PHRASE_LENGTHS, { mode })
+          assert.deepEqual(phrasePlan(0, d, seed, PHRASE_LENGTHS, { mode }), p, 'deterministic')
+          assert.ok(d - T.leadMs - T.tailMs > longest + T.snugMs + T.maxDelayMs, 'longer than one take can fill')
+          assert.ok(p.phrases.length >= 2 && p.phrases.length <= 4, `${d} ms, seed ${seed}: ${p.phrases.length} breaths`)
+          const ph = p.phrases as ChewPhrase[]
+          for (let k = 1; k < ph.length; k++) {
+            assert.notEqual(ph[k]!.take, ph[k - 1]!.take, 'another take each breath')
+            assert.ok(ph[k]!.t - (ph[k - 1]!.t + ph[k - 1]!.durMs) >= T.breathMs[0] - 1e-9, 'a breath between them')
+          }
+          for (const x of ph.slice(0, -1)) assert.equal(x.fadeMs, 0, 'whole takes, all but the last')
+          const last = ph[ph.length - 1]!
+          const gap = d - (last.t + last.durMs)
+          assert.ok(gap >= 10 - 1e-9 && gap <= T.snugMs + T.tailMs + 1e-9, `${d} ms, seed ${seed}: ${gap} ms of silence before the tell`)
+        }
+      }
+    // a classic chew never needs it, nor the loss gloat (2.6 s: one long yowl)
+    for (let d = R.chewMinMs; d <= R.chewMaxMs; d += 50) assert.equal(phrasePlan(0, d, 5, PHRASE_LENGTHS).phrases.length, 1)
+    for (const seed of [7, 3, 11, 23, 42]) assert.equal(phrasePlan(0, 2600, seed * 7 + 5, PHRASE_LENGTHS).phrases.length, 1)
   })
 
   test('the next chew opens with another take when one fits', () => {

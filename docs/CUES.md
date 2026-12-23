@@ -112,6 +112,7 @@ V2 (`cashPhrase`, the default in both modes) plays one of seven whole yowls of o
 - The silence before the tell never opens early, or an early duck would read as a flinch.
 - The next chew avoids the last takes.
 - `?chew=C` plays two different takes a breath (140–260 ms) apart.
+- A chew longer than one take can fill (over 2.81 s of room: none in the classic mode, which chews at most 1.9 s; the loss gloat's 2.6 s is one long yowl) gets as few breaths as fill it, each another whole take, the last one snug or faded before the tell. This is for a slower mode.
 - `?chew=A` brings back the V1 chain for comparison.
 
 The director (`chewStart`, `chewResume`, the loss gloat in `adoptBeats`) schedules `cashPhrase` 90 ms ahead. It hands the same plan to the renderer as `ChewPlan.voice` (`JawTrack`s). `tell()` still chokes a phrase with a 20 ms fade.
