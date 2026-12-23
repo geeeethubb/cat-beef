@@ -20,6 +20,7 @@
 // Camera: one still duel framing for the whole decision (both faces, the paws, the front feet); the only move inside a
 // round is the big slap's punch-in, after the score.
 import type { GameEvent } from '../sim/types.ts'
+import { pressHook } from '../sim/presslog.ts'
 import type { Cast } from '../render/cat/cast.ts'
 import type { CatActor } from '../render/cat/actor.ts'
 import type { ClipName } from '../render/cat/actions.ts'
@@ -97,6 +98,8 @@ export class V2Director {
 
   /** Handle a V2 event the Director must not (true), or leave it to the Director (false: then after() runs). */
   handle(e: GameEvent): boolean {
+    // P1's one telemetry call (dev-only press log, src/sim/presslog.ts): the clip a press earned starts in this call
+    pressHook.clip?.(e)
     const d = this.d
     const { mango, cash } = d.cast
     switch (e.type) {

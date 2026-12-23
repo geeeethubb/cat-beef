@@ -17,6 +17,7 @@ import { GestureRecognizer } from '../sim/gestures.ts'
 import { Bot, ATTRACT, BAP_KO, CLEAN_KO, FLINCH, LOSS, TIE, SPAM, WHIFF, type Plan } from '../sim/bot.ts'
 import { attractOver, demoStartMs, rematchOpen as rematchGate, reelDemo, type Demo, type FlowView } from '../sim/flow.ts'
 import type { AnyInput, BeginnerAttack, Controls, GameEvent, Outcome } from '../sim/types.ts'
+import { PressLog, pressHook } from '../sim/presslog.ts'
 import { createHud, defaultHudView, type HudPad, type HudPrompt, type HudV2, type HudView } from '../hud/hud.ts'
 import { KeyTracker, PadTracker, keyVerb } from '../sim/pads.ts'
 import { BapShown, GrowlShown } from '../hud/growl.ts'
@@ -666,6 +667,7 @@ export async function startApp(): Promise<void> {
       fresh.push(e)
       eventLog.push({ ...e, mode })
       if (eventLog.length > 400) eventLog.shift()
+      pressRing?.event(e, performance.now())
       if (!v2) {
         growlShown.event(e)
         bapShown.event(e)
@@ -766,14 +768,22 @@ export async function startApp(): Promise<void> {
   /** The last V2 presses the round took (tests: one per pointerdown or fresh key). */
   const pressLog: Array<{ kind: HudPad; t: number; g: number }> = []
   /**
-   * A V2 press of `kind` at sim time t: into the round when a fight is live (its pad squashes on this frame), else
-   * nothing. True when the round took it.
+   * Dev builds only (never in a production bundle): the press ring buffer (src/sim/presslog.ts), per press its
+   * event time, handler time, phase, verb, ruling, the director's clip start and the first drawn frame after it.
    */
-  function v2Press(kind: HudPad, t: number): boolean {
+  const pressRing = import.meta.env.DEV ? new PressLog(256) : null
+  if (pressRing) pressHook.clip = (e) => pressRing.clip(e, performance.now())
+  /**
+   * A V2 press of `kind` at sim time t: into the round when a fight is live (its pad squashes on this frame), else
+   * nothing. True when the round took it. stamp: the input event's timeStamp (the dev press log).
+   */
+  function v2Press(kind: HudPad, t: number, stamp = Number.NaN): boolean {
     if (!(round instanceof BeginnerRound) || mode !== 'fight' || paused() || helpOpen) return false
     const ph = round.state.phase
     if (ph === 'over' || ph === 'idle') return false
+    pressRing?.press(kind, t, ph, stamp, performance.now())
     feed([{ kind, t, g: ++v2G }])
+    pressRing?.settle(performance.now())
     hud.pad(kind)
     lessonWaitFrom = t
     pressLog.push({ kind, t, g: v2G })
@@ -791,7 +801,7 @@ export async function startApp(): Promise<void> {
   function padDown(kind: HudPad, e: PointerEvent): void {
     audio.unlock()
     if (paused() || !padTracker.down(kind, e.pointerId, e.button)) return
-    v2Press(kind, tOf(e))
+    v2Press(kind, tOf(e), e.timeStamp)
   }
   // Every release frees its zone, wherever it lands (a HUD button may stop its bubbling).
   for (const type of ['pointerup', 'pointercancel'] as const) window.addEventListener(type, (e) => padTracker.end(e.pointerId), { capture: true, passive: true })
@@ -847,7 +857,7 @@ export async function startApp(): Promise<void> {
       const zone = onDuckPad(e.clientX, e.clientY) ? 'duck' : 'arena'
       if (!padTracker.down(zone, e.pointerId, e.button)) return
       frameEl.setPointerCapture(e.pointerId)
-      v2Press(zone === 'duck' ? 'duck' : 'bap', tOf(e))
+      v2Press(zone === 'duck' ? 'duck' : 'bap', tOf(e), e.timeStamp)
       return
     }
     if (!e.isPrimary && gestures.activeGesture !== null) return
@@ -895,7 +905,7 @@ export async function startApp(): Promise<void> {
     }
     if (round instanceof BeginnerRound) {
       // V2 keys: Space/Enter BAP, A/ArrowLeft DUCK (D/ArrowRight too when mirrored), each on its press
-      if (verb && freshKey) v2Press(verb, tOf(e))
+      if (verb && freshKey) v2Press(verb, tOf(e), e.timeStamp)
       return
     }
     feed(gestures.keyDown(e.code, tOf(e), e.repeat))
@@ -1331,6 +1341,7 @@ export async function startApp(): Promise<void> {
     hud.update(buildView(now))
     applySize()
     draw()
+    pressRing?.drawn(performance.now(), realNow)
     grabNow(now)
     const interval = realNow - lastDrawn
     lastDrawn = realNow
@@ -1485,6 +1496,13 @@ export async function startApp(): Promise<void> {
       lessonReset: (): void => localStorage.removeItem(LS.lessonDone),
       /** V2 presses the round took, oldest first (tests): kind, sim time and press id. */
       presses: () => pressLog.map((p) => ({ ...p })),
+      /**
+       * Dev builds only (empty in production): the press ring buffer, oldest first. Per press: n, verb, sim t, the
+       * phase it landed in, the ruling, and monotonic times (ms, performance.now): stamp (the input event), handled,
+       * ruledAt, animAt (the director started its clip), poseAt and poseRaf (the next drawn frame). NaN: not reached.
+       */
+      pressLog: () => pressRing?.entries() ?? [],
+      pressLogClear: () => pressRing?.clear(),
       /** The HUD view of the last frame (tests): screen, pads, lesson cues, result. */
       hudView: () => JSON.parse(JSON.stringify(view)) as unknown,
       /** V2 portrait grabs (probes): what was grabbed this round and the last grabs' main-thread ms. */
