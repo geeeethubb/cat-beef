@@ -16,28 +16,43 @@ export interface PhraseParams extends CommonParams {
   /** Play this long (ms) and fade out over `fadeMs` before it ends; default: the whole take. */
   durMs?: number
   fadeMs?: number
+  /**
+   * Playback rate: 1 in play. The instant replay passes its slow motion (tuning flow.replaySpeed): the take plays
+   * that much slower and lower, so the jaw, which reads the take on sim time, stays on it.
+   */
+  rate?: number
+  /** Join the take this far (ms of the take) past its onset: a phrase already sounding when a silent catch-up lands. */
+  fromMs?: number
   pan?: number
 }
 
 /** Cash sits right of centre, as his la-wu did. */
 export const PHRASE_PAN = 0.22
 
-/** Cash's chew: one whole yowl from its onset, at rate 1. A planned fade is a raised-cosine (click-free). */
+/**
+ * Cash's chew: one whole yowl from its onset, at rate 1 (the replay: its slow motion). A planned fade is a
+ * raised-cosine (click-free); a take joined mid-way fades in over 30 ms.
+ */
 export const cashPhrase: Synth<PhraseParams> = (s, p) => {
   const b = phraseBank()
   if (!b) return { end: s.t }
   const i = clamp(Math.round(p.take ?? 0), 0, 1e6)
   const take = phraseTake(i)
   const r = takeRegion(b, i)
-  const len = Math.min(r.dur, Math.max(0.03, (p.durMs ?? r.dur * 1000) / 1000))
-  s.note?.({ take: take.id, rate: 1, src: 'recorded' })
-  const src = s.g.region(b.buffer, s.t, r.offset, len, 1)
+  const rate = clamp(p.rate ?? 1, 0.25, 2)
+  // take seconds: where it stops, where it starts, how much plays
+  const stop = Math.min(r.dur, Math.max(0.03, (p.durMs ?? r.dur * 1000) / 1000))
+  const from = clamp((p.fromMs ?? 0) / 1000, 0, stop - 0.03)
+  const len = stop - from
+  const wall = len / rate
+  s.note?.({ take: take.id, rate, src: 'recorded' })
+  const src = s.g.region(b.buffer, s.t, r.offset + from, len, rate)
   const gn = s.g.gain(0)
   gn.gain.setValueAtTime(0, s.t)
-  gn.gain.linearRampToValueAtTime(1, s.t + 0.004)
-  const end = s.t + len
-  if (len < r.dur - 1e-4) {
-    const f = Math.min(len / 2, Math.max(0.02, (p.fadeMs ?? 60) / 1000))
+  gn.gain.linearRampToValueAtTime(1, s.t + (from > 0 ? Math.min(0.03, wall / 3) : 0.004))
+  const end = s.t + wall
+  if (stop < r.dur - 1e-4) {
+    const f = Math.min(wall / 2, Math.max(0.02, (p.fadeMs ?? 60) / 1000) / rate)
     gn.gain.setValueCurveAtTime(FADE, end - f, f)
   } else {
     gn.gain.setValueAtTime(1, end - 0.008)

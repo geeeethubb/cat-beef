@@ -150,7 +150,21 @@ export const PHRASE_TIMING = {
   breathMs: [140, 260],
   /** Shortest room a phrase is started in (shorter: the jaw chews in silence). */
   minRoomMs: 260,
+  /** A phrase that went by in a silent catch-up is joined mid-take only if this much of it is left. */
+  joinMinMs: 200,
 } as const
+
+/**
+ * A phrase scheduled while nothing could sound (the director's silent catch-up: the instant replay's fast-forward,
+ * the attract's run-up), seen again at sim time `now` with sound: how far into its take (ms) to join it, so the
+ * yowl the jaw is in the middle of is heard from there. 0: it has not begun (play it at its own time); null: too
+ * little of it is left (PHRASE_TIMING.joinMinMs), or it is over.
+ */
+export function phraseJoin(p: ChewPhrase, now: number): number | null {
+  const from = now - p.t
+  if (from <= 0) return 0
+  return p.durMs - from >= PHRASE_TIMING.joinMinMs ? from : null
+}
 
 /**
  * Cash's voice for one chew `[startMs, startMs + durationMs)`, the tell at its end: whole recorded phrases at native

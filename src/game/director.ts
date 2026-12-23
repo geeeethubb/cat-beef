@@ -13,11 +13,11 @@ import type { CatActor } from '../render/cat/actor.ts'
 import { comWorld, type ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
-import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat, type ChewPhrase } from '../audio/pattern.ts'
+import { chewPattern, mangoTaunt, phraseJoin, phrasePlan, type ChewBeat, type ChewPhrase } from '../audio/pattern.ts'
 import { PHRASE_LENGTHS, chewMode, jawTrack } from '../audio/chew.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
-import { rules, round as R, feel, acting, bap as BAP } from '../tuning.ts'
+import { rules, round as R, feel, acting, bap as BAP, flow } from '../tuning.ts'
 import layout from '../render/layout.json'
 
 export interface AudioPort {
@@ -152,6 +152,8 @@ export class Director {
   /** V2: Cash's planned phrases for the chew (whole recorded yowls), scheduled just ahead like the beats were. */
   private phrases: ChewPhrase[] = []
   private phraseIx = 0
+  /** The last phrase scheduled while nothing could sound (a silent catch-up): the replay joins it mid-take. */
+  private passed: ChewPhrase | null = null
   /** The takes Cash used in his last chew this round (the next chew uses others, if they fit). */
   private lastTakes: number[] = []
   private growlHandle: unknown = null
@@ -766,6 +768,7 @@ export class Director {
     this.beatIx = this.beats.length
     this.phrases = this.phrases.filter((p, i) => i < this.phraseIx && p.t <= t)
     this.phraseIx = this.phrases.length
+    this.passed = null
     if (this.audio?.stop) for (const h of this.beatHandles) this.audio.stop(h, t)
     this.beatHandles = []
   }
@@ -781,6 +784,7 @@ export class Director {
     this.beatIx = 0
     this.phrases = plan.phrases
     this.phraseIx = 0
+    this.passed = null
     if (plan.phrases.length) this.lastTakes = plan.phrases.map((p) => p.take)
     this.cast.cash.chew = { start: t, end: t + durationMs, beats: [], ex, voice: plan.phrases.map(jawTrack) }
     return plan.mango
@@ -801,6 +805,7 @@ export class Director {
     this.beats = []
     this.phrases = plan.phrases
     this.phraseIx = 0
+    this.passed = null
     if (jaw) cash.chew = { ...jaw, beats: [], voice: plan.phrases.map(jawTrack) }
   }
 
@@ -1112,6 +1117,7 @@ export class Director {
     this.beatHandles = []
     this.phrases = []
     this.phraseIx = 0
+    this.passed = null
     this.lastTakes = []
     this.slowFrom = Infinity
     this.lastContact = -Infinity
@@ -1186,11 +1192,27 @@ export class Director {
     this.lastShow = now
     // run timed actions whose sim time has come (queue holds sim times)
     while (this.queue.length && this.queue[0]!.t <= simNow) this.queue.shift()!.fn()
-    // Cash's phrases (V2): schedule just ahead so a cancelled chew never leaves a stray yowl
+    // Cash's phrases (V2): schedule just ahead so a cancelled chew never leaves a stray yowl. The instant replay
+    // plays them at its slow motion, slower and lower, so the jaw (which reads the take on sim time) stays on them,
+    // and joins the one its silent fast-forward landed in where the take has got to (phraseJoin).
     this.adoptBeats()
+    const slow = this.replay ? { rate: flow.replaySpeed } : {}
+    if (this.passed && this.audio) {
+      const p = this.passed
+      this.passed = null
+      const from = this.replay ? phraseJoin(p, simNow) : null
+      if (from !== null) {
+        const h = this.cue('cashPhrase', from > 0 ? simNow : p.t, { take: p.take, durMs: p.durMs, fadeMs: p.fadeMs, ...slow, ...(from > 0 ? { fromMs: from } : {}) })
+        if (h) this.beatHandles.push(h)
+      }
+    }
     while (this.phraseIx < this.phrases.length && this.phrases[this.phraseIx]!.t <= simNow + 90) {
       const p = this.phrases[this.phraseIx++]!
-      const h = this.cue('cashPhrase', p.t, { take: p.take, durMs: p.durMs, fadeMs: p.fadeMs })
+      if (!this.audio) {
+        this.passed = p
+        continue
+      }
+      const h = this.cue('cashPhrase', p.t, { take: p.take, durMs: p.durMs, fadeMs: p.fadeMs, ...slow })
       if (h) this.beatHandles.push(h)
       if (this.beatHandles.length > 6) this.beatHandles.shift()
     }

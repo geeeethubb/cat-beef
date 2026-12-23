@@ -8,7 +8,7 @@ import { PHRASE_LENGTHS, jawTrack } from '../src/audio/chew.ts'
 import { CUES } from '../src/audio/cues.ts'
 import { audioDebugLog, clearAudioDebug, setAudioDebug } from '../src/audio/debug.ts'
 import { createAudio } from '../src/audio/engine.ts'
-import { PHRASE_TIMING, phrasePlan, type ChewPhrase } from '../src/audio/pattern.ts'
+import { PHRASE_TIMING, phraseJoin, phrasePlan, type ChewPhrase } from '../src/audio/pattern.ts'
 import { setPhraseBankForTest } from '../src/audio/phrasebank.ts'
 import { PHRASES } from '../src/audio/samples/phrases.ts'
 import { round as R, bap as BAP } from '../src/tuning.ts'
@@ -200,6 +200,39 @@ describe('cashPhrase through the engine', () => {
     assert.equal(log[0]!.take, take.id)
     assert.equal(log[0]!.rate, 1)
     assert.equal(log[0]!.smacks, 0)
+  })
+
+  test('the instant replay: a take at its slow motion, and one joined mid-take from where it has got to', () => {
+    const buffer = { duration: PHRASES.seconds, sampleRate: 44100, length: Math.round(PHRASES.seconds * 44100), numberOfChannels: 1, getChannelData: () => new Float32Array(1) } as unknown as AudioBuffer
+    setPhraseBankForTest({ buffer, delay: 0.001 })
+    setAudioDebug(true)
+    const { ctx, starts } = fakeCtx()
+    const e = createAudio({ context: ctx, storageKey: null })
+    const take = PHRASES.takes[3]!
+    assert.ok(e.play('cashPhrase', 500, { take: 3, rate: 0.75 }))
+    assert.ok(e.play('cashPhrase', 5000, { take: 3, rate: 0.75, fromMs: 400 }))
+    assert.equal(starts.length, 2)
+    assert.ok(Math.abs(starts[0]!.offset! - (take.start + 0.001)) < 1e-9, 'from its onset')
+    assert.ok(Math.abs(starts[0]!.duration! - take.dur) < 1e-9, 'the whole take')
+    assert.ok(Math.abs(starts[1]!.offset! - (take.start + 0.001 + 0.4)) < 1e-9, 'joined 400 ms into the take')
+    assert.ok(Math.abs(starts[1]!.duration! - (take.dur - 0.4)) < 1e-9, 'the rest of it')
+    for (const st of starts) assert.equal(st.rate, 0.75, 'at the replay speed')
+    const log = audioDebugLog().filter((l) => l.cue === 'cashPhrase')
+    assert.deepEqual(log.map((l) => l.rate), [0.75, 0.75])
+    // in context time the take lasts dur / 0.75; the replay's sim time runs at 0.75 of it, so in sim time the take
+    // spans its own length, as in play, and the jaw (on sim time) stays on it
+    assert.ok(Math.abs(log[0]!.end - log[0]!.start - (take.dur * 1000) / 0.75) < 1, `${log[0]!.end - log[0]!.start} ms of context time`)
+    assert.ok(Math.abs(log[1]!.end - log[1]!.start - ((take.dur - 0.4) * 1000) / 0.75) < 1)
+  })
+
+  test('phraseJoin: a phrase seen again after a silent catch-up is joined where its take has got to', () => {
+    const p: ChewPhrase = { t: 1000, take: 0, durMs: 1200, fadeMs: 0 }
+    assert.equal(phraseJoin(p, 950), 0, 'not begun: at its own time')
+    assert.equal(phraseJoin(p, 1000), 0)
+    assert.equal(phraseJoin(p, 1450), 450, 'mid-take: from there')
+    assert.equal(phraseJoin(p, 1000 + 1200 - PHRASE_TIMING.joinMinMs), 1200 - PHRASE_TIMING.joinMinMs)
+    assert.equal(phraseJoin(p, 1000 + 1200 - PHRASE_TIMING.joinMinMs + 1), null, 'too little left')
+    assert.equal(phraseJoin(p, 4000), null, 'over')
   })
 
   test('without the phrases the chew is silent and the log says why', () => {

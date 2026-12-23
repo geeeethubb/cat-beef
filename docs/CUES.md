@@ -117,6 +117,15 @@ V2 (`cashPhrase`, the default in both modes) plays one of seven whole yowls of o
 
 The director (`chewStart`, `chewResume`, the loss gloat in `adoptBeats`) schedules `cashPhrase` 90 ms ahead. It hands the same plan to the renderer as `ChewPlan.voice` (`JawTrack`s). `tell()` still chokes a phrase with a 20 ms fade.
 
+**In the instant replay** (0.75× slow motion, `flow.replaySpeed`) each phrase plays at that rate: 25 % slower and 5 semitones lower. The jaw reads the take on sim time, so it stays on the syllables. At native speed the sound would run ahead of the mouth, by a third of a second at the end of a 1.6 s take. The replay starts with a silent fast-forward to 2.6 s before the end. If that lands inside a phrase, the director joins the take at the point it has reached (`phraseJoin`, `fromMs`, a 30 ms fade-in), provided at least 200 ms of it is left. Before this change that phrase was lost, and the mouth yowled in silence. In play, every phrase is a whole take from its onset at native speed. Two capture rounds check this (`e2e/audio.spec.ts`):
+
+| Round | Where the replay starts | Cash's phrases in the replay |
+|---|---|---|
+| `whiff`, seed 7 | 3406 ms, 86 ms into take 5 (planned at 3320) | Take 5 joined on the first frame (3418.5 ms) from 98.5 ms in, at 0.75 |
+| `loss`, seed 7 | 9638 ms, between phrases | Take 3 at 11152 ms and the gloat (take 4) at 13392 ms, each from its onset at 0.75 |
+
+Nobody has listened to the slowed yowl.
+
 **The jaw** (`src/render/cat/actor.ts` `chewVoice`, `acting.chew` in `src/tuning.ts`):
 
 - It opens on the take's own curve.
@@ -563,7 +572,7 @@ Integration rules:
   - At quarter speed (lab or replay) the jaw snap matches each smack, and the last syllable is chopped on the tell frame.
   - The first counter slap sounds on the press, not the release.
 - [ ] **Bluetooth:** note the output latency (`info().outputLatencyMs`). The sim never waits for audio, so a 150–250 ms Bluetooth lag only delays sound, never outcomes.
-- [ ] **Replay:** the same seed sounds identical: the same syllables, recorded takes, smack variants and pitch offsets.
+- [ ] **Replay:** the same seed sounds identical: the same syllables, recorded takes, smack variants and pitch offsets. In V2 the instant replay plays Cash's phrases slowed to its 0.75. Check by ear that the mouth stays on the slowed yowl, and that a replay starting mid-yowl joins it without a click.
 - [ ] **V2 blind A/B/C** (`/lab/audition.html` after `node tools/abc-audition.mjs`, headphones then a phone speaker): pick the most natural Cash for the voice alone and for the whole round before revealing. Does B (one whole yowl per breath) beat A (V1) for "a cat that wants to fight"? Does C (two yowls) read better in long chews? Does the jaw read as the yowl at quarter speed (`?chew=B`, the anim lab)?
 - [ ] **Real cats against the synth** (lab, the **real cats** switch, headphones then a phone speaker):
   - Cash's chew reads as one cat yowling la-wu-la-wu: the la rising, the wu falling and closing on the smack. Each beat sounds like a yowl, not a clip cut short.
