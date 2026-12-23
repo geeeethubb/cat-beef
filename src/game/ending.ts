@@ -148,6 +148,8 @@ export class Ending {
   /** Bodies re-fitted every frame while they sit down on the hood (see Track). */
   private tracks: Track[] = []
   readonly fits: FitReport[] = []
+  /** R1-09: how soon after the KO a tap skips to HOOD STOLEN, and the skip's safety stop (sim ms; the app's skip). */
+  readonly skip = { afterMs: E.skipToSleeperMs, horizonMs: E.skipHorizonMs } as const
   /** Show times of the gags' triggers (NaN: not this round). */
   sleeperAt = Number.NaN
   victoryAt = Number.NaN

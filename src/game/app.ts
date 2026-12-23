@@ -509,9 +509,40 @@ export async function startApp(): Promise<void> {
    */
   const prompts = new PadPrompts()
 
-  /** A tap on the game area after the round: a rematch request, never game input. */
+  /**
+   * A tap on the game area after the round: a rematch request, never game input. R1-09: on a win with HOOD STOLEN
+   * planned (a session's first), a tap from tuning.ending.skipToSleeperMs after the KO skips the rest of the KO flight and the
+   * judge's insert: the round runs on silently (a catch-up, like the replay skip) up to the moment HOOD STOLEN is
+   * revealed and the clock jumps there, so the reveal plays from its cut (the double take lands) and the rematch
+   * opens flow.sleeperSeenMs later, as without the skip. V2 rules and the live clock only (classic rounds keep V1's
+   * flow; a capture's seek owns its time).
+   */
   function tapAfterRound(t: number): void {
-    if (rematchOpen(t)) rematch(t)
+    if (rematchOpen(t)) return rematch(t)
+    if (!v2 || manual || job || mode !== 'fight' || outcome !== 'win' || !director.sleeperPlanned || director.sleeperRevealed) return
+    const skip = director.ending.skip
+    if (!(t >= endT + skip.afterMs)) return
+    let last = roundAt
+    const horizon = roundAt + skip.horizonMs
+    catchUp(
+      'sleeperSkip',
+      roundAt,
+      () => (director.sleeperRevealed ? last : horizon),
+      flow.catchUp.skipStrideMs,
+      (s) => {
+        fresh = []
+        round.advanceTo(s)
+        roundAt = Math.max(roundAt, s)
+        pump()
+        last = s
+      },
+      () => {
+        // the clock jumps to the reveal: live time goes on from the frame the catch-up landed on
+        pausedTotal += clock() - last
+        // the reveal's snore was cued while the catch-up ran silent
+        if (director.sleeperRevealed) audio.play('sleeperSnore', last + 200)
+      },
+    )
   }
 
   function startReplay(): void {

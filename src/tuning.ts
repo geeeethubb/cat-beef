@@ -821,6 +821,13 @@ export const ending = {
    */
   sleeperGag: { turnAtMs: 1500, turnMs: 800, cashLagMs: 90, blinkAtMs: 2650, blinkMs: 420, earsAtMs: 2450 },
   /**
+   * R1-09: on a win with HOOD STOLEN planned, a tap this long (sim ms) after the KO skips straight to the reveal (the
+   * KO flight, the victory sit and the judge's insert run on silently); skipHorizonMs: the skip's safety stop if the
+   * reveal never comes.
+   */
+  skipToSleeperMs: 1000,
+  skipHorizonMs: 9000,
+  /**
    * Victory gag: the judge (a spectator) lifts a score paddle, a 10 with a fish on it (insert shot), then back on the
    * winner. judgeYawDeg: the judge's turn off square to the insert lens on the cut (+ left). The paddle lies face down
    * on the sidewalk under the judge's paw from the cut (lieYawDeg: turned toward the judge's right; lieM: its face
