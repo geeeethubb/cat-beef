@@ -92,16 +92,23 @@ export function facetShaded(material: THREE.Material): number | null {
  * hackle fins folded inside the back). Judged at 390 x 844 against art 01, 02, 03 and 08 (v2fixd).
  */
 export const SOFTEN = {
-  torso: 0.82, // chest, spine, pelvis, neck: sternum, flanks, belly, haunches, the scruff
-  limb: 0.7, // scapula, upper arm, forearm, thigh, shin
-  paw: 0.45, // paws, toes, hocks, feet: the toe grooves and heel points keep their edges
-  tail: 0.62, // the plume's tufts keep their steps
-  head: 0.5, // cranium, jaw, muzzle
-  cheek: 0.88, // the jowls and cheek ruffs, full within cheekR[0] of socket_cheek_*, gone by cheekR[1]
-  cheekR: [0.03, 0.062] as const,
+  // V3 (CatBeef-V3 PROMPTS.md: "use controlled planes on ears, cheek tufts and brow ... without faceted cheeks or
+  // tubular legs"; art 01): the body, the cheeks and the legs shade soft (torso 0.82, limb 0.7, paw 0.45, tail 0.62,
+  // head 0.5, cheek 0.88 before); the ears, the brow and now the cheek tufts keep their planes. The head masks are
+  // 1.1x the V2 ones: the V3 head set (assets-src/cats/catlib/headset.py) scales the head 1.10 about the skull.
+  torso: 0.95, // chest, spine, pelvis, neck: sternum, flanks, belly, haunches, the scruff
+  limb: 0.9, // scapula, upper arm, forearm, thigh, shin
+  paw: 0.66, // paws, toes, hocks, feet: the toe grooves and heel points keep some edge
+  tail: 0.72, // the plume's tufts keep their steps
+  head: 0.72, // cranium, jaw, muzzle
+  cheek: 0.96, // the jowls, full within cheekR[0] of socket_cheek_*, gone by cheekR[1]
+  cheekR: [0.033, 0.068] as const,
   brow: 0.08, // the angular brow over each eye stays planed
-  browOffset: [0, 0.017, -0.004] as const, // brow centre from eye_* (bind pose, m)
-  browR: [0.027, 0.011, 0.021] as const, // brow ellipsoid radii (m)
+  browOffset: [0, 0.0187, -0.0044] as const, // brow centre from eye_* (bind pose, m)
+  browR: [0.0297, 0.0121, 0.0231] as const, // brow ellipsoid radii (m)
+  tuft: 0.3, // the cheek tufts (the ruffs behind each jowl, under the ear) keep their combed planes
+  tuftOffset: [-0.0038, -0.0214, -0.0467] as const, // ruff centre from socket_cheek_L (bind pose, m; x mirrors on R)
+  tuftR: [0.032, 0.034, 0.028] as const, // tuft ellipsoid radii (m)
   ear: 0, // chipped and notched ears stay crisp
   crease: 68, // degrees
 }
@@ -135,6 +142,7 @@ export function softness(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = SOFTEN): 
     return i < 0 ? null : new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[i]!.clone().invert())
   }
   const cheeks = ['socket_cheek_L', 'socket_cheek_R'].map(bindPos).filter((v): v is THREE.Vector3 => v !== null)
+  const tufts = cheeks.map((c) => new THREE.Vector3(c.x + Math.sign(c.x) * cfg.tuftOffset[0], c.y + cfg.tuftOffset[1], c.z + cfg.tuftOffset[2]))
   const brows = ['eye_L', 'eye_R']
     .map(bindPos)
     .filter((v): v is THREE.Vector3 => v !== null)
@@ -168,6 +176,14 @@ export function softness(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = SOFTEN): 
         b = Math.max(b, 1 - sstep(0.6, 1, Math.sqrt(dx * dx + dy * dy + dz * dz)))
       }
       s += (cfg.brow - s) * b * head
+      let tf = 0
+      for (const q of tufts) {
+        const dx = (p.x - q.x) / cfg.tuftR[0]
+        const dy = (p.y - q.y) / cfg.tuftR[1]
+        const dz = (p.z - q.z) / cfg.tuftR[2]
+        tf = Math.max(tf, 1 - sstep(0.6, 1, Math.sqrt(dx * dx + dy * dy + dz * dz)))
+      }
+      s += (cfg.tuft - s) * tf * head
     }
     out[v] = Math.min(1, Math.max(0, s))
   }
