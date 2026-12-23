@@ -85,7 +85,7 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
     h.bap(c + 700)
     assert.equal(h.all('hint').filter((e) => e.id === 'shield').length, 1, 'once per exchange')
   })
-  test('DUCK at 1399: early (pancake), off balance 600 ms; at 1400 and 2249: perfect; at 2250: the swat landed', () => {
+  test('DUCK at 1399: early (pancake), off balance 1000 ms; at 1400 and 2249: perfect; at 2250: the swat landed', () => {
     {
       const { h, c } = firstChew()
       h.duck(c + 1399)
@@ -151,11 +151,21 @@ describe('the beginner round at the lab boundaries (seed 91: first chew 1400 ms)
 })
 
 describe('early duck and mashing', () => {
-  test('one early duck still leaves time for a proper duck in the 850 ms warning', () => {
+  test('an early duck more than 150 ms before the warning leaves its tail for a proper duck', () => {
     const { h, c } = firstChew()
-    h.duck(c + 1300) // 100 ms before the warning: off balance until 1900
-    h.duck(c + 1950)
+    h.duck(c + 1000) // 400 ms before the warning: off balance until 2000, the warning runs to 2250
+    h.duck(c + 2050)
     assert.equal(h.all('dodge').length, 1)
+  })
+  test('an early duck just before the warning outlasts it (R3-01): the swat lands, too early', () => {
+    const { h, c } = firstChew()
+    h.duck(c + 1300) // 100 ms before the warning: off balance until 2300, past the warning's 2250
+    h.duck(c + 1950)
+    h.advanceTo(c + 2300)
+    assert.equal(h.all('dodge').length, 0)
+    assert.equal(h.last('wobble')?.untilT, c + 1950 + RULES.extend)
+    assert.equal(h.last('struck')?.t, c + 2250)
+    assert.equal(h.last('hint')?.id, 'too-early')
   })
   test('an early duck in the chew raises his shield: no quick slap after it', () => {
     const { h, c } = firstChew()

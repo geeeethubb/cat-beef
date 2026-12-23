@@ -236,6 +236,64 @@ export const randomSlow = (seed: number): BeginnerPlayer => new SpamBap(seed, 40
 /** Never touches anything. */
 export const noInput = (): BeginnerPlayer => ({ step: () => [] })
 
+/** A blind rhythm (R3-01): DUCK every `per` ms from `off` after the round starts, BAP `q` ms after each (0: none). */
+export interface Rhythm {
+  readonly per: number
+  readonly off: number
+  readonly q: number
+  /** Timing jitter (Gaussian sd, ms) on every press. */
+  readonly sd: number
+}
+
+/**
+ * Presses on a fixed rhythm that never looks at Cash: a metronome thumb, or a duck-then-bap alternation. The
+ * regression gate for the phase locks R3 found (a duck every 600-850 ms made Mango untouchable; a duck every
+ * 1200 ms with a BAP 600 ms later won 19 of 20).
+ */
+export class BlindRhythm implements BeginnerPlayer {
+  private readonly rng: Rng
+  private readonly q = new PressQueue()
+  private next = Number.NaN
+  private start = Number.NaN
+  private readonly r: Rhythm
+
+  constructor(seed: number, r: Rhythm) {
+    this.rng = new Rng(seed).fork(0x626c6e64 + r.per * 31 + r.off * 7 + r.q * 3 + r.sd) // "blnd"
+    this.r = r
+  }
+
+  private jitter(): number {
+    if (!this.r.sd) return 0
+    const u = this.rng.range(0, 1)
+    const v = this.rng.range(0, 1)
+    return this.r.sd * Math.sqrt(-2 * Math.log(1 - u)) * Math.cos(2 * Math.PI * v)
+  }
+
+  step(_s: BeginnerState, events: readonly GameEvent[], t: number): BeginnerInput[] {
+    for (const e of events) {
+      if (e.type === 'roundStart' && Number.isNaN(this.next)) {
+        this.start = e.t
+        this.next = e.t + this.r.off
+      }
+      if (e.type === 'roundEnd') this.q.over = true
+    }
+    while (!this.q.over && !Number.isNaN(this.next) && this.next <= t + 1000) {
+      const d = Math.max(this.start + 1, this.next + this.jitter())
+      this.q.push(d, 'duck')
+      if (this.r.q) this.q.push(d + this.r.q + this.jitter(), 'bap')
+      this.next += this.r.per
+    }
+    return this.q.due(t)
+  }
+}
+
+/** The blind-rhythm grid the balance tool (--blind) and the gate (tests/beginner-balance.test.ts) play. */
+export function blindGrid(pers: readonly number[], offs = [100, 700], qs = [0, 300, 600, 900], sds = [0, 40, 80]): Rhythm[] {
+  const out: Rhythm[] = []
+  for (const per of pers) for (const off of offs) for (const q of qs) for (const sd of sds) out.push({ per, off, q, sd })
+  return out
+}
+
 /**
  * Watches the chew only: one BAP after Cash starts chewing (the quick slap), never a DUCK. Attacks first and
  * ignores every attack: a probe for "wins by trading hits".

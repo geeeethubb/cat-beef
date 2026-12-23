@@ -3,7 +3,8 @@
 // (src/sim/players-v2.ts) are assumptions about people, not people: no substitute for playtests.
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { measure as run } from '../src/sim/tools/balance-v2.ts'
+import { blindSummary, measure as run, measureBlind } from '../src/sim/tools/balance-v2.ts'
+import { blindGrid } from '../src/sim/players-v2.ts'
 import type { V2Row } from '../src/sim/tools/balance-v2.ts'
 
 const SEEDS = 120
@@ -28,16 +29,33 @@ describe(`beginner balance (${SEEDS} seeds per model, rounds 1 and 3)`, () => {
         assert.ok(r.win <= 2, `${m} wins ${r.win}%`)
       })
     }
-    test(`round ${round + 1}: slow random taps lose at least 88% and win at most 12% (400 seeds: 90.3% and 91.3% lost)`, () => {
+    test(`round ${round + 1}: slow random taps lose at least 92% and win at most 5% (400 seeds: 98.5% and 98.8% lost)`, () => {
       const r = row('random-slow')
-      assert.ok(r.loss >= 88, `loses ${r.loss}%`)
-      assert.ok(r.win <= 12, `wins ${r.win}%`)
+      assert.ok(r.loss >= 92, `loses ${r.loss}%`)
+      assert.ok(r.win <= 5, `wins ${r.win}%`)
     })
   }
   test('round 1: the honest model wins at least 90%', () => assert.ok(measure('honest', 0, SEEDS).win >= 90))
-  test('round 1: the beginner model wins 70-88% (measured 80.3% on 400 seeds; target 55-80%)', () => {
+  test('round 1: the beginner model wins 62-88% (measured 73.5% on 400 seeds, 80.3% before R3-01; target 55-80%)', () => {
     const w = measure('beginner', 0, SEEDS).win
-    assert.ok(w >= 70 && w <= 88, `${w}%`)
+    assert.ok(w >= 62 && w <= 88, `${w}%`)
   })
-  test('round 3 is harder for the beginner model than round 1', () => assert.ok(measure('beginner', 2, SEEDS).win < measure('beginner', 0, SEEDS).win))
+  test('round 3 is harder for the beginner model than round 1 (400 seeds)', () => assert.ok(measure('beginner', 2, 400).win < measure('beginner', 0, 400).win))
+})
+
+// R3-01: rhythms that never look at Cash. Under the rules before it (early duck 600 ms, extend 1000 ms) this grid's
+// mean win was 11.8% in round 1 (81 of 312 rhythms winning more than 10%, a duck every 1050 ms with a BAP 600 ms
+// later 20 of 20) and Mango went unhit in a tie in 4.2%. The gate plays periods 600-2400 ms, two offsets, four BAP
+// lags and two jitters (208 rhythms) on 12 seeds in rounds 1 and 3.
+describe('blind rhythms (R3-01): watching Cash is the way to win', () => {
+  const pers: number[] = []
+  for (let p = 600; p <= 2400; p += 150) pers.push(p)
+  for (const round of [0, 2]) {
+    const s = blindSummary(blindGrid(pers, [100, 700], [0, 300, 600, 900], [0, 40]).map((r) => measureBlind(r, round, 12)))
+    test(`round ${round + 1}: blind rhythms win at most 4% on average and few beat 10% (measured ${s.meanWin.toFixed(1)}%, ${s.over10Win} of ${s.configs})`, () => {
+      assert.ok(s.meanWin <= 4, `mean win ${s.meanWin.toFixed(1)}%`)
+      assert.ok(s.over10Win <= s.configs * 0.08, `${s.over10Win} of ${s.configs} rhythms win more than 10%`)
+    })
+    test(`round ${round + 1}: blind rhythms rarely tie with Mango unhit (measured ${s.meanTie0.toFixed(1)}%)`, () => assert.ok(s.meanTie0 <= 2, `${s.meanTie0.toFixed(1)}%`))
+  }
 })

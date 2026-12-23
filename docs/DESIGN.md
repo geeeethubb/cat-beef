@@ -175,7 +175,7 @@ Each exchange (ex counts from 0):
 * In the chew, at the press:
   * `quickSlap { ex, nerve }` + `shield { cause: 'slap', ms }` (the rest of the chew), once per exchange.
   * A BAP into a raised shield: `clack { untilT }` (+350 ms), and `hint { id: 'shield' }` on the first clack of the exchange.
-  * An early DUCK: `earlyDuck { untilT }` (+600 ms), then `shield { cause: 'flinch', ms }` if no shield was up.
+  * An early DUCK: `earlyDuck { untilT }` (+1000 ms, longer than the warning: R3-01), then `shield { cause: 'flinch', ms }` if no shield was up.
   * A DUCK while off balance: `wobble { untilT }`.
   * A BAP while off balance: `whiff { at: 'short', untilT, holdMs: 130 }`.
   * Any press while off balance sets untilT to at least t + 1000.

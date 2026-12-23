@@ -22,7 +22,7 @@ export function bap({charged=true,release,guard=false,spend=bapRules.spend}={}){
 // Beginner duel (V2 default, CatBeef-V2/PLAY.md): two verbs that fire on press, BAP and DUCK. One exchange, times in
 // ms after Cash starts chewing (the lab's clock, CatBeef-V2/lab/rules.js). The warning (paw pulled back, jaw frozen)
 // starts at `chew` and runs [chew, chew + warning); the reply after a perfect duck at `open` runs [open, open + reply].
-export const beginner=Object.freeze({nerve:6,roundMs:25000,warning:850,reply:950,replyDouble:1250,quick:1,double:2,big:3,bigAfter:2,swat:2,shield:1100,early:600,extend:1000,whiffLock:300,stagger:350})
+export const beginner=Object.freeze({nerve:6,roundMs:25000,warning:850,reply:950,replyDouble:1250,quick:1,double:2,big:3,bigAfter:2,swat:2,shield:1100,early:1000,extend:1300,whiffLock:300,stagger:350})
 // One press. jabbed: a quick slap already landed this exchange (his shield stays up for the rest of the chew).
 // guard: his forward shield is up (Cash's guard choice). exposed false: Cash is between swipes or recovering, so a
 // bap before the warning meets air. off: Mango is off balance (an early duck's wobble, a whiff, a bounce off the
