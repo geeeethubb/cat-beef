@@ -5,11 +5,11 @@
 // Both are hidden until their gag; nothing here allocates per frame.
 import * as THREE from 'three'
 
-const KRAFT = new THREE.Color('#b07a46')
+const KRAFT = new THREE.Color('#9a7752')
 const KRAFT_DARK = new THREE.Color('#5c3c20')
 
 /** Bag dimensions (m): width (x), depth (z), height (y). */
-export const BAG = { w: 0.4, d: 0.27, h: 0.4 } as const
+export const BAG = { w: 0.4, d: 0.33, h: 0.4 } as const
 
 export interface DeliBag {
   root: THREE.Group

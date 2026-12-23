@@ -37,7 +37,7 @@ const errors = []
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()) })
 page.on('pageerror', (e) => errors.push(String(e)))
 async function open() {
-  await page.goto(`${base}/lab/anim.html?plan=${plan}&seed=${seed}&sleeper=1&overlay=0&t=0`, { waitUntil: 'load' })
+  await page.goto(`${base}/lab/anim.html?plan=${plan}&seed=${seed}&sleeper=${args.sleeper ?? 1}&overlay=0&t=0`, { waitUntil: 'load' })
   await page.waitForFunction(() => window.__lab && window.__lab.ready, null, { timeout: 60000 })
   await setup()
 }

@@ -583,7 +583,7 @@ export const ending = {
   /** Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other. */
   sleeperGag: { turnAtMs: 2050, turnMs: 1100, cashLagMs: 90, blinkAtMs: 3350, blinkMs: 420, earsAtMs: 3150 },
   /** Victory gag: a spectator lifts a scorecard with a fish on it (insert shot), then back on the winner. */
-  victoryGag: { cutAtMs: 900, liftAtMs: 1080, liftMs: 380, holdMs: 900, backAtMs: 2350 },
+  victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, backAtMs: 2300 },
   /**
    * Loss gag: Mango slides off into a paper deli bag on the sidewalk, his ears pop out, then the bag angrily chews.
    * Times from the knock-off contact (sim ms).

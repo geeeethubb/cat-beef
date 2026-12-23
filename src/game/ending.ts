@@ -308,6 +308,9 @@ export class Ending {
     this.host.at(t + G.cutAtMs, () => {
       if (!Number.isNaN(this.sleeperAt)) return
       this.host.cam.cut('scorecard', this.host.show(t + G.cutAtMs))
+      // a calm judge: whatever it was doing (the crash's ooh) is over by the cut; it looks down the lens
+      judge.clearClips()
+      judge.stance = 'sit'
       judge.lookAt = new THREE.Vector3(...(layout.cameras.scorecard.pos as [number, number, number]))
       judge.layer = (p, n) => this.judgeLayer(p, n - st)
     })
@@ -334,8 +337,9 @@ export class Ending {
     const dip = Math.max(0, -lift) / 0.12
     // the forearm comes up off the sidewalk: shoulder forward and up, elbow bent, the paw tipped back to hold the card
     p.plant.pawR = 1 - Math.min(1, k * 1.6 + dip)
-    p.rot('upperarm_R', -95 * k, 0, 8 * k).rot('forearm_R', -35 * k + 20 * dip).rot('paw_R', 40 * k)
-    p.rot('chest', -6 * k).rot('head', 14 * dip - 6 * k, 0, 8 * k)
+    // the paw goes up high beside the head (out to the side), so the card rises above the face, never over it
+    p.rot('scapula_R', 0, 0, -10 * k).rot('upperarm_R', -150 * k, 0, -28 * k).rot('forearm_R', -12 * k + 20 * dip).rot('paw_R', 30 * k)
+    p.rot('chest', -6 * k).rot('head', 14 * dip - 4 * k, 0, 10 * k)
     p.lids(0.35 * k)
     p.morph('smug', 0.5 * k)
     p.headAim = 0.5
@@ -395,8 +399,8 @@ export class Ending {
       mango.lookAt = new THREE.Vector3(...(layout.cameras.lossBag.pos as [number, number, number]))
       this.lift.delete(mango)
       const bagQ = this.bag!.root.quaternion
-      const inBag = this.v.set(0, 0, -0.02).applyQuaternion(bagQ).add(this.bag!.root.position)
-      mango.holder.position.set(inBag.x, B.pos[1]! - 0.26, inBag.z)
+      const inBag = this.v.set(0, 0, -0.06).applyQuaternion(bagQ).add(this.bag!.root.position)
+      mango.holder.position.set(inBag.x, B.pos[1]! - 0.3, inBag.z)
       mango.holder.rotation.y = (B.yawDeg + 8) * DEG
       mango.plant()
       mango.layer = (p, n) => this.bagLayer(p, n - st)
@@ -434,7 +438,7 @@ export class Ending {
       [G.earsAtMs + 260, 1, 'inOut'],
     ])
     const chew = this.chewK(ms)
-    p.root.y += 0.075 * pop - 0.05 * chew
+    p.root.y += 0.16 * pop - 0.07 * chew
     // angry: ears flatten as the chewing starts, brows down
     const mad = ramp(ms, G.chewAtMs - 200, G.chewAtMs + 200, 'inOut')
     p.ears(0.1 + 0.5 * mad, 0.15 + 0.5 * mad, 0)

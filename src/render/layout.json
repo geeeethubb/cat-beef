@@ -29,7 +29,7 @@
   "ending": {
     "_doc": "HOOD STOLEN seats (both rivals fully on the hood either side of the sleeper; heights come from the hood heightfield), the deli bag on the sidewalk beside the car (loss gag) and the spectator who holds the scorecard (victory gag).",
     "seats": { "mango": { "pos": [-0.35, -0.06], "yawDeg": 26 }, "cash": { "pos": [0.35, -0.06], "yawDeg": -26 } },
-    "bag": { "pos": [-1.42, 0.15, 0.55], "yawDeg": 18 },
+    "bag": { "pos": [-1.45, 0.15, 1.12], "yawDeg": 22 },
     "judge": "door"
   },
   "boxes": { "pos": [1.75, 0.0, 0.55], "yawDeg": -12 },
@@ -88,7 +88,7 @@
     "lossGloat": { "pos": [-0.55, 1.25, 1.45], "target": [0.1, 1.26, 0.38], "fovDeg": 40 },
     "lossClose": { "pos": [-0.45, 1.27, 1.25], "target": [0.1, 1.27, 0.4], "fovDeg": 38 },
     "tie": { "pos": [-0.12, 1.25, 1.95], "target": [-0.04, 1.42, 0.35], "fovDeg": 52 },
-    "lossBag": { "pos": [-0.62, 0.62, 1.75], "target": [-1.36, 0.42, 0.5], "fovDeg": 44 },
-    "scorecard": { "pos": [-1.95, 0.62, 0.35], "target": [-3.08, 0.5, -1.15], "fovDeg": 40 }
+    "lossBag": { "pos": [-0.92, 0.86, 2.36], "target": [-1.45, 0.37, 1.1], "fovDeg": 44 },
+    "scorecard": { "pos": [-2.12, 0.6, 0.08], "target": [-3.1, 0.55, -1.12], "fovDeg": 40 }
   }
 }
