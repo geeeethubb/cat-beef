@@ -14,7 +14,7 @@
     },
     "sleeper": {
       "texture": "coat_sleeper.jpg",
-      "size": 512,
+      "size": 1024,
       "iris": "#b8b040",
       "glb": "cat_base.glb"
     },

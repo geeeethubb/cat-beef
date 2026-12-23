@@ -387,10 +387,29 @@ def design_planes(ob, L, J, cfg=None, vsa_iters=10, lam=0.03, flat_iters=5):
     return st
 
 
-def set_plane_normals(ob, soft_deg=8.0):
+# soft-normal zones, mirrored in x: (centre, radii, soft_deg). The armpits and the inner forelegs fold when the
+# finisher's paw goes up past 140 degrees (attract seed 7, 6317-6750 ms): there a crisp plane border shaded as a
+# dark vertical pleat on the chest, so their planes meet with smooth normals up to 40 degrees
+SOFT_ZONES = (((0.040, 0.150, 0.140), (0.030, 0.060, 0.050), 40.0),)
+
+
+def soft_zone_deg(P, soft_deg, zones=SOFT_ZONES):
+    """Per-vertex soft angle: soft_deg, raised to a zone's angle inside its ellipsoid (smooth falloff)."""
+    deg = np.full(len(P), float(soft_deg))
+    for c, r, zdeg in zones:
+        for sx in (1.0, -1.0):
+            q = (P - np.array([sx * c[0], c[1], c[2]])) / np.array(r)
+            d = np.sqrt((q * q).sum(1))
+            w = np.clip((1.0 - d) / 0.35, 0.0, 1.0)
+            w = w * w * (3 - 2 * w)
+            deg = np.maximum(deg, soft_deg + (zdeg - soft_deg) * w)
+    return deg
+
+
+def set_plane_normals(ob, soft_deg=8.0, zones=SOFT_ZONES):
     """One normal per designed plane (custom split normals), averaged with the neighbouring planes at a vertex
     only where they meet at less than `soft_deg` (a soft anatomical turn shades as a gradient, every other border
-    is a crisp edge). Returns (corners, soft corners)."""
+    is a crisp edge; inside the SOFT_ZONES the limit rises to the zone's angle). Returns (corners, soft corners)."""
     me = ob.data
     P = bl_to_gl(bl.verts_np(me))
     T = bl.tris_np(me).astype(np.int64)
@@ -418,7 +437,7 @@ def set_plane_normals(ob, soft_deg=8.0):
     pv_s, pp_s, w_s = pv[order], pp[order], wv[order]
     start = np.searchsorted(pv_s, np.arange(len(P)))
     stop = np.searchsorted(pv_s, np.arange(len(P)), side="right")
-    cos_lim = np.cos(np.radians(soft_deg))
+    cos_lim = np.cos(np.radians(soft_zone_deg(P, soft_deg, zones)))
     out = Nc[cp].copy()
     soft = 0
     multi = np.nonzero((stop - start)[cv] > 1)[0]
@@ -429,7 +448,7 @@ def set_plane_normals(ob, soft_deg=8.0):
         mix = False
         for j in range(start[v], stop[v]):
             q = pp_s[j]
-            if q == p or float(Nc[p] @ Nc[q]) > cos_lim:
+            if q == p or float(Nc[p] @ Nc[q]) > cos_lim[v]:
                 acc += Nc[q] * w_s[j]
                 mix = mix or q != p
         if mix:

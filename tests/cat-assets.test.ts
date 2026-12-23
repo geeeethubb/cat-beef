@@ -1,6 +1,6 @@
 // The shipped cat GLBs against the rig contract (assets-src/cat_contract.json) and the cat budgets: every body
 // carries the contract's morph targets in the contract's order (the first eight unchanged since they shipped,
-// "hackles" added after them), the fighters stay within 30,000 triangles and 8 triangle primitives, cat_base
+// then "hackles" and "smug_L", append-only), the fighters stay within 30,000 triangles and 8 triangle primitives, cat_base
 // (the sleeper and the spectators) within 12,000 triangles, every file within 8 MB, and every coat in coats.json
 // exists at the size it declares.
 import { describe, test } from 'node:test'
@@ -43,10 +43,11 @@ function triangles(j: Gltf): { tris: number; prims: number } {
 }
 
 describe('cat assets', () => {
-  test('the contract keeps the first eight morph targets in order and adds hackles after them', () => {
+  test('the contract keeps the first eight morph targets in order and appends hackles, then smug_L', () => {
     const names = contract.morphTargets.names
     assert.deepEqual(names.slice(0, 8), FIRST_EIGHT)
-    assert.ok(names.includes('hackles'), 'hackles in the contract')
+    assert.equal(names[8], 'hackles', 'hackles right after the first eight')
+    assert.equal(names[9], 'smug_L', 'smug_L appended after hackles')
     assert.equal(new Set(names).size, names.length, 'no duplicate morph names')
   })
 

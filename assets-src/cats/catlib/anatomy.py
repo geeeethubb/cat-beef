@@ -443,15 +443,23 @@ def _hero_neck(hv, variant):
 def _chest_ruff(hv, heavy):
     """Chest ruff / bib (art 03, 08, 12): one broad soft mass of fur on the breastbone that melts into the chest,
     its lower edge broken by three chunky soft points (round cones with a broad base, blended wide). No thin locks:
-    their plates read as a torn-paper fringe on Cash's bib and as a crumpled lump under Mango's chain."""
+    their plates read as a torn-paper fringe on Cash's bib and as a crumpled lump under Mango's chain. The mass
+    lies along the breastbone, its top forward under the jowls and its foot back on the keel (cats3: tilted the
+    other way, its foot stood 2 cm proud of the chest, a shelf whose shadow was the horizontal chest crease of the
+    finisher wind-up), and the points follow the chest down instead of hanging off it."""
     ruff = Node("ruff")
-    ruff.add(Ellipsoid((0, 0.2290, 0.1890), (0.0400 * hv, 0.0450, 0.0255), rot_euler(rx=-28.0)))
-    for x, y, z, ln, r in ((0.0, 0.2030, 0.2030, 0.0150, 0.0120), (0.0215, 0.2070, 0.1985, 0.0130, 0.0110)):
+    ruff.add(Ellipsoid(RUFF["c"], (RUFF["r"][0] * hv, RUFF["r"][1], RUFF["r"][2]), rot_euler(rx=RUFF["rx"])))
+    for x, y, z, ln, r in RUFF["pts"]:
         for s in ((1.0,) if x == 0.0 else (1.0, -1.0)):
-            base = np.array([s * x * hv, y + 0.010, z - 0.003])
-            tip = np.array([s * x * hv * 1.12, y - ln, z + 0.002])
-            ruff.add(RoundCone(base, tip, r, 0.0032), 0.0110)
+            base = np.array([s * x * hv, y + 0.010, z + 0.004])
+            tip = np.array([s * x * hv * 1.10, y - ln, z - RUFF["tip_back"] * ln])
+            ruff.add(RoundCone(base, tip, r, RUFF["tip_r"]), RUFF["pt_k"])
     return ruff
+
+
+# chest ruff shape (see _chest_ruff); k is its blend into the body
+RUFF = dict(c=(0.0, 0.2180, 0.1930), r=(0.0400, 0.0520, 0.0205), rx=36.0, k=0.022, tip_back=0.55, tip_r=0.0040, pt_k=0.012,
+            pts=((0.0, 0.1880, 0.1990, 0.0140, 0.0110), (0.0215, 0.1920, 0.1950, 0.0120, 0.0100)))
 
 
 class TuftTube(Custom):
@@ -735,7 +743,7 @@ def _build_hero_body(J, L, variant, round_head, heavy, hv, chest_ruff=True):
         root.add(_hero_hindleg(J, s, side, hv), 0.024)
     root.add(_hero_neck(hv, variant), 0.028)
     if chest_ruff:
-        root.add(_chest_ruff(hv, heavy), 0.012)
+        root.add(_chest_ruff(hv, heavy), RUFF["k"])
     body_round = _sdf.ROUND
     _sdf.ROUND = round_head
     root.add(head_node(L, J, variant, hero=True), 0.026)

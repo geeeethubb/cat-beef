@@ -357,7 +357,8 @@ def vertex_normals_gl(ob):
     return bl_to_gl(nn.reshape(-1, 3).astype(np.float64))
 
 
-MORPH_NAMES = ("cheek_puff_L", "cheek_puff_R", "snarl", "mouth_wu", "smug", "brow_angry", "brow_up", "nose_wrinkle", "hackles")
+MORPH_NAMES = ("cheek_puff_L", "cheek_puff_R", "snarl", "mouth_wu", "smug", "brow_angry", "brow_up", "nose_wrinkle", "hackles",
+               "smug_L")
 
 
 def _polyline_closest(P, pts):
@@ -461,6 +462,16 @@ def shape_keys(body, L, J):
     d += np.array([-0.0010, 0.0034, 0.0006])[None, :] * wcheek[:, None]
     d += np.array([0.0, -0.0018, 0.0])[None, :] * wL[:, None]
     keys["smug"] = d
+    # smug_L (cats3, appended after hackles): the same smirk on the cat's left corner (+X), the corner nearer the
+    # camera when Cash faces Mango (stage left); the right corner drops a hair
+    wL2 = np.clip(_ell_fall(P, cL, (0.020, 0.016, 0.020)) * 1.5, 0, 1)
+    wcheek2 = _ell_fall(P, np.array([0.04, 0.318, 0.258]), (0.024, 0.018, 0.024))
+    wR2 = _ell_fall(P, cR, (0.014, 0.012, 0.014))
+    d = np.zeros_like(P)
+    d += np.array([0.0012, 0.0062, -0.0016])[None, :] * wL2[:, None]
+    d += np.array([0.0010, 0.0034, 0.0006])[None, :] * wcheek2[:, None]
+    d += np.array([0.0, -0.0018, 0.0])[None, :] * wR2[:, None]
+    keys["smug_L"] = d
 
     # brows: ridge above each eye window
     dA = np.zeros_like(P)

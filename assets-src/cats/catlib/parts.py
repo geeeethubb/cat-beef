@@ -310,11 +310,16 @@ def whiskers(L, per_side=4, seg=6):
 
 # ----------------------------------------------------------------------------- chain guide
 
-def chain_guide(L, J, sdf_sample, n=24, offset=0.0068):
+def chain_guide(L, J, sdf_sample, n=24, offset=0.010):
     """Closed 24-vertex loop around the neck base, lowest point near socket_chain.
 
     sdf_sample(points (M,3)) -> signed distance. Ray-marches outward from the loop centre in
     a tilted plane to find the fur surface, then pushes the loop out by `offset`.
+
+    The loop's length is the chain's length (its links keep the rest spacing). cats3's chest ruff lies along the
+    breastbone instead of jutting out under the throat, so at the old 6.8 mm the loop came out 418.7 mm round against
+    cats2's 433.6: the shorter chain rode up the throat in the finisher wind-up, where the fur stands 13 mm proud of
+    the runtime chest collider, and a third of it vanished into the chest (6550-6583 ms). 10 mm gives 437.4 mm.
     """
     sc = J["socket_chain"]
     c = np.array([0.0, 0.287, 0.152])

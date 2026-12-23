@@ -306,6 +306,7 @@ const POSES: Array<[string, Pose, 'head' | 'body']> = [
   ['paw lifted', { j: { scapula_L: { rx: -10 }, upperarm_L: { rx: -50 }, forearm_L: { rx: 85 }, paw_L: { rx: 40 } } }, 'body'],
   ['all morphs 0.6', { m: Object.fromEntries(MORPHS.map((m) => [m, 0.6])) }, 'head'],
   ['hackles (fight fur up)', { m: { hackles: 1 } }, 'body'],
+  ['smug_L (left corner)', { j: { lid_L: { rx: 30 }, lid_R: { rx: 26 }, head: { rx: -6, rz: -8 } }, m: { smug_L: 1, brow_up: 0.3 } }, 'head'],
 ]
 const STRESS: Array<[string, Pose, 'head' | 'body']> = [
   ['head yaw 50° + pitch', { j: { neck: { ry: 25, rx: -10 }, head: { ry: 25, rx: -15 } } }, 'body'],

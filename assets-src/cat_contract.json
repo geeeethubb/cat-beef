@@ -66,7 +66,8 @@
       "brow_angry",
       "brow_up",
       "nose_wrinkle",
-      "hackles"
+      "hackles",
+      "smug_L"
     ],
     "notes": {
       "cheek_puff_L": "Left cheek bulges as if pushing a wad of gum (Cash chews by alternating L/R).",
@@ -76,7 +77,8 @@
       "brow_angry": "Brow ridge drops and pinches toward the nose (art 01/04).",
       "brow_up": "Brow ridge lifts (surprise, smug raise).",
       "nose_wrinkle": "Nose bridge wrinkles.",
-      "hackles": "Fight hackles (art 02): the fur stands up along the spine and the tail puffs out. The fighters (mango.glb, cash.glb) raise fur fins out of the back; cat_base puffs only. Flat and smooth at 0. Added after the first eight (their order is unchanged); a runtime that never drives it is unaffected."
+      "hackles": "Fight hackles (art 02): the fur stands up along the spine and the tail puffs out. The fighters (mango.glb, cash.glb) raise fur fins out of the back; cat_base puffs only. Flat and smooth at 0. Added after the first eight (their order is unchanged); a runtime that never drives it is unaffected.",
+      "smug_L": "The same one-sided smirk on the left mouth corner (+X, the cat's left: the corner nearer the camera when Cash faces Mango), the right corner down a hair. Added after hackles (append-only); a runtime that never drives it is unaffected."
     }
   },
   "meshes": {

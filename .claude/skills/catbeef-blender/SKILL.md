@@ -18,7 +18,7 @@ it in the real renderer (see the `catbeef-review` skill) and compare with `art/*
 ## Tracks and rebuild commands (each README has the full option list)
 | Track | Script | Writes | Rebuild time |
 |---|---|---|---|
-| cats | `assets-src/cats/build.py -- --only base,mango,cash` | `public/assets/cats/{mango,cash,cat_base}.glb`, coats, `coats.json` | about 3-4 min, deterministic |
+| cats | `assets-src/cats/build.py -- --only base,mango,cash [--dump_maps]` | `public/assets/cats/{mango,cash,cat_base}.glb`, coats, `coats.json` | about 13 min for all three, deterministic; `--dump_maps` caches the bakes so `python assets-src/cats/repaint.py mango cash [--glb]` repaints coats in about 1.5 min each |
 | street | `python assets-src/street/tex/make_textures.py`, then `assets-src/street/build.py -- [--quick]` | `public/assets/set/{street,train}.glb` | full bake about 14 min, `--quick` about 30 s |
 | props | `assets-src/props/{sedan,boxes,props}.py` | `public/assets/set/{sedan,boxes,props}.glb` | see the script headers |
 
@@ -28,10 +28,15 @@ it in the real renderer (see the `catbeef-review` skill) and compare with `art/*
   (y about 0.985). The hood surface must follow `layout.car.hood` within about 1 cm under the fighter marks.
 - **Cat rig**: `assets-src/cat_contract.json` is the single source for bone names, hierarchy and rest positions
   (46 bones, identity rest, the cat faces +Z, its LEFT is +X). `src/render/cat/rig.ts` drives exactly these names.
-  The 8 shape keys are driven by name from `src/render/cat/pose.ts`. Renaming or re-resting a bone breaks every
+  The shape keys (`morphTargets.names`: the first eight since they shipped, then `hackles` and `smug_L`, append-only)
+  are driven by name (`CatRig.morph`, which ignores a name a GLB lacks). Renaming or re-resting a bone breaks every
   clip: change the contract and the runtime together, never one side.
-- **Faceted look is intended** (the concept cats are faceted): the cat bodies ship without NORMAL so three.js
-  flat-shades the planes; only the eyeballs get smooth normals in the export post-process.
+- **Faceted look is intended** (the concept cats are faceted). The hero profile (every cat) groups the body into
+  designed planes (`catlib/planes.design_planes`: big on the torso and limbs, small on the face), flattens them and
+  ships one custom normal per plane (soft only between near-coplanar planes and in the armpit zones); the body
+  primitive's extra `cbFacet` (0.2) makes `src/render/cat/facets.ts` blend a little of the deformed triangle's own
+  normal back in (one shared shader program). Check the UV atlas for overlaps (`build.uv_overlap`, in the report):
+  an overlapping island paints another body part's coat onto it.
 - **Set objects** are tagged with glTF extras that `src/render/set/loadSet.ts` reads:
   `cb_name` (lookup key), `cb_unlit` (baked, MeshBasicMaterial), `cb_fog` (default true), `cb_sky` (sky dome: no depth
   write, drawn first, both faces), `cb_alphaTest`, `cb_doubleSide`, `cb_castShadow`, `cb_receiveShadow`,
@@ -42,10 +47,12 @@ it in the real renderer (see the `catbeef-review` skill) and compare with `art/*
   rest loop). The builds also tag `hood_shadow`, `lamp_glow` and `manhole_steam`; nothing reads them yet.
 
 ## Budgets (measure, then report the numbers)
-- Set: at most about 45 draw calls and 90k triangles per camera shot with both cats; each cat is 7 draw calls and
-  about 9k triangles.
-- Files: under 10 MB each (the checkpoint guard refuses larger), textures 1024 px or less, baked lighting preferred
-  over real-time shadows.
+- Set: at most about 45 draw calls and 90k triangles per camera shot with both cats. Cats: each fighter at most
+  30,000 triangles and 8 draw calls (7 now, about 14k triangles), `cat_base.glb` at most 12,000 triangles, every cat
+  file at most 8 MB, cat textures at most about 40 MB of GPU memory with mipmaps (`tests/cat-assets.test.ts`).
+- Files: under 10 MB each (the checkpoint guard refuses larger). Textures 1024 px or less, except the two hero coats
+  (1536², embedded in `mango.glb` / `cash.glb`) and the sleeper's `coat_sleeper.jpg` (1024²). Baked lighting
+  preferred over real-time shadows.
 - Measure in the real renderer: `lab/set.html?shot=<combat|intro|overShoulder|koFront|sleeper>` and
   `lab/cat.html?view=<combat|hero|turntable|face|expressions|coats|poses|stress|checks>`; both expose
   `window.__lab.info()` with draw calls and triangles.

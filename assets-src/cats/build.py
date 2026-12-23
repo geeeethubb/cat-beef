@@ -2,19 +2,24 @@
 
   blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- [--only mango,cash,base] [--voxel 1.5] [--tris 6800]
           [--dump_maps]   (also cache the bakes in _build/cache/ for repaint.py)
-          [--profile hero|classic] [--hero_tris 7000] [--hero_res 1536] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
-          [--round_head_cash 0.22] [--tail_fluff 0.8] [--facet 0.9] [--hero_detail 0.40] [--hero_mesh facets|planes]
-          [--hero_w "body=0.02,face=0.45"] [--base_profile hero|classic] [--base_tris 6000] [--base_res 512] [--base_ss 2]
+          [--profile hero|classic] [--hero_tris 11000] [--hero_res 1536] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
+          [--round_head_cash 0.22] [--tail_fluff 0.8] [--facet 0.2] [--soft_deg 8] [--hero_detail 0.40]
+          [--hero_mesh designed|facets|planes] [--hero_w "body=0.10,face=0.30"] [--base_profile hero|classic]
+          [--base_tris 8500] [--base_res 512] [--base_ss 2] [--sleeper_res 1024]
 
-Profiles: with --profile hero (the default) every cat is built on rounded volumes cut into irregular facets: about
---hero_tris body triangles for mango.glb and cash.glb (--hero_res coats), --base_tris for cat_base.glb (the sleeper
-and the spectators, --base_res coats). The decimation is asymmetric, the face and ears densest; every triangle is
-its own facet, shaded from smooth normals that the runtime blends with the facet normal (primitive extras cbFacet).
-The hero anatomy is lean and leggy (a deep narrow chest, a tucked waist, slim tapering legs, round paws) with a
-soft brow, round forehead and face mass, cheek and chest ruffs, a bushy tail of fur locks and (the fighters only)
-hackle fins that the 'hackles' morph raises; Cash keeps crisper head planes (--round_head_cash) and a wedge face. --hero_mesh planes
-restores the earlier planarized small-plane hero mesh; --base_profile classic or --profile classic the designed-plane
-meshes (cat_base then shares its UV layout with a classic mango.glb).
+Profiles: with --profile hero (the default) every cat is built on rounded volumes cut into designed planes (cats3,
+--hero_mesh designed): about --hero_tris body triangles for mango.glb and cash.glb (--hero_res coats), --base_tris
+for cat_base.glb (the sleeper and the spectators, --base_res coats). The decimation keeps the face and ears dense;
+variational shape approximation then groups the triangles into anatomy-sized planes per zone (planes.DESIGN_ZONES:
+big on the torso and limbs, small on the face), flattens each plane and gives it one normal (custom split normals,
+soft only where two planes meet within --soft_deg, or inside the armpit zones). The runtime blends a little of the
+deformed triangle's own normal back in (primitive extras cbFacet, --facet). --hero_mesh facets is the cats2 mesh
+(every triangle its own facet, --facet 0.9), --hero_mesh planes the earlier planarized small-plane mesh.
+The hero anatomy is lean and leggy (a deep narrow chest, a tucked waist, slim tapering legs, round paws) with a soft
+brow, cheek ruffs and a chest ruff that melts into the breastbone, a tufted tail tube (Mango's plume, Cash's bottle
+brush) and (the fighters only) hackle fins that the 'hackles' morph raises; Cash keeps crisper head planes
+(--round_head_cash) and a wedge skull, muzzle and brow. --base_profile classic or --profile classic build the
+classic designed-plane meshes (cat_base then shares its UV layout with a classic mango.glb).
 
 Builds public/assets/cats/{mango,cash,cat_base}.glb, coat_<name>.jpg, coats.json and
 assets-src/cats/_build/report.json. Everything is procedural: SDF anatomy -> OpenVDB surface ->
@@ -50,7 +55,7 @@ def tick(key, t0):
 def parse_args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2, "profile": "hero",
-           "hero_tris": None, "hero_res": 1536, "hero_ss": 1, "base_tris": None, "base_res": 512, "base_ss": 2,
+           "hero_tris": None, "hero_res": 1536, "hero_ss": 1, "base_tris": None, "base_res": 512, "base_ss": 2, "sleeper_res": 1024,
            "base_profile": "hero", "round": 0.85, "round_head": 0.45, "round_head_cash": 0.22, "tail_fluff": 0.8,
            "facet": None, "hero_detail": 0.40, "hero_mesh": "designed", "hero_w": "", "soft_deg": 8.0}
     i = 0
@@ -65,7 +70,7 @@ def parse_args():
     # mode defaults: the designed planes (cats3) carry more body triangles and a light facet blend; the cats2
     # irregular facets (--hero_mesh facets) fewer triangles and a strong one
     designed = opt["hero_mesh"] == "designed"
-    for k, dv in (("hero_tris", (11000, 7000)), ("base_tris", (8500, 6000)), ("facet", (0.3, 0.9))):
+    for k, dv in (("hero_tris", (11000, 7000)), ("base_tris", (8500, 6000)), ("facet", (0.2, 0.9))):
         if opt[k] is None:
             opt[k] = dv[0] if designed else dv[1]
     opt["only"] = [s.strip() for s in str(opt["only"]).split(",") if s.strip()]
@@ -73,7 +78,7 @@ def parse_args():
     opt["tris"] = int(opt["tris"])
     opt["res"] = int(opt["res"])
     opt["ss"] = max(1, int(opt["ss"]))
-    for k in ("hero_tris", "hero_res", "hero_ss", "base_tris", "base_res", "base_ss"):
+    for k in ("hero_tris", "hero_res", "hero_ss", "base_tris", "base_res", "base_ss", "sleeper_res"):
         opt[k] = max(1, int(opt[k]))
     for k in ("round", "round_head", "round_head_cash", "tail_fluff", "facet", "soft_deg"):
         opt[k] = float(opt[k])
@@ -415,18 +420,51 @@ def _unpad_islands(ob, rec):
     _set_loop_uvs(me, uv)
 
 
-def _pack(objs, margin):
+def _pack(objs, margin, shape="CONCAVE"):
     bl.make_active(objs[0], also_select=objs[1:])
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
     try:
         bpy.ops.uv.pack_islands(rotate=True, rotate_method="ANY", scale=True, margin_method="FRACTION", margin=margin,
-                                shape_method="CONCAVE")
+                                shape_method=shape)
     except TypeError as exc:
         print("pack_islands fallback:", exc)
         bpy.ops.uv.pack_islands(rotate=True, margin=margin)
     bpy.ops.object.mode_set(mode="OBJECT")
+
+
+UV_OVERLAP_MAX = 200   # texels at 1024 shared by two triangles that still keep the concave pack (see unwrap_atlas)
+
+
+def uv_overlap(objs, res=1024):
+    """Texels of a res x res atlas covered by two or more triangles of `objs` (texel centres strictly inside), one
+    of them on the body (objs[0]; overlaps between the small parts' own islands do not count).
+    The concave packer can nest an island inside another one's outline when that outline crosses itself: on
+    the cats3 Cash it put a shoulder chart over the side of the white bib, which painted black wedges on it."""
+    cnt = np.zeros((res, res), np.int16)
+    body = np.zeros((res, res), bool)
+    for oi, ob in enumerate(objs):
+        for A in atlas.uv_tris(ob.data) * res:
+            lo = np.floor(A.min(0)).astype(int)
+            hi = np.ceil(A.max(0)).astype(int)
+            x0, y0 = max(lo[0], 0), max(lo[1], 0)
+            x1, y1 = min(hi[0], res), min(hi[1], res)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            xs, ys = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+            (ax, ay), (bx, by), (cx, cy) = A
+            d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+            if abs(d) < 1e-12:
+                continue
+            l1 = ((by - cy) * (xs - cx) + (cx - bx) * (ys - cy)) / d
+            l2 = ((cy - ay) * (xs - cx) + (ax - cx) * (ys - cy)) / d
+            inside = (l1 > 1e-4) & (l2 > 1e-4) & (1 - l1 - l2 > 1e-4)
+            iy, ix = (ys[inside] - 0.5).astype(int), (xs[inside] - 0.5).astype(int)
+            cnt[iy, ix] += 1
+            if oi == 0:
+                body[iy, ix] = True
+    return int(((cnt > 1) & body).sum())
 
 
 def unwrap_atlas(body, extras, L, head_density=1.8, margin=0.0035, mouth_moat=0.006):
@@ -443,15 +481,34 @@ def unwrap_atlas(body, extras, L, head_density=1.8, margin=0.0035, mouth_moat=0.
             _smart(ob, m, 70.0)
         r = _uv_area_ratio(ob, m)
         _scale_uv_faces(ob, m, math.sqrt(ref * dens / r))
-    # pack everything together; then once more with the mouth islands inflated, and shrink them back
+    # pack everything together; then once more with the mouth islands inflated, and shrink them back. The exact
+    # (concave) island shapes pack tightest; when that leaves islands overlapping (uv_overlap), pack by convex
+    # hulls instead
     objs = [body] + [o for o, _ in extras]
-    _pack(objs, margin)
-    pads = [(o, _pad_islands(o, mouth_moat)) for o, _ in extras if o.name.startswith("mouth")] if mouth_moat > 0 else []
-    if pads:
-        _pack(objs, margin)
-        for o, rec in pads:
-            _unpad_islands(o, rec)
-        st["mouth_islands"] = sum(len(rec) for _, rec in pads)
+
+    def pack_all(shape):
+        _pack(objs, margin, shape)
+        pads = [(o, _pad_islands(o, mouth_moat)) for o, _ in extras if o.name.startswith("mouth")] if mouth_moat > 0 else []
+        if pads:
+            _pack(objs, margin, shape)
+            for o, rec in pads:
+                _unpad_islands(o, rec)
+            st["mouth_islands"] = sum(len(rec) for _, rec in pads)
+    # A few dozen shared texels are a hock or toe chart folding over itself (the same colour on both sides; the
+    # convex packer leaves as many or more: 55 against 29 on Mango); a nested island covers thousands (2727 on the
+    # cats3 Cash's bib). The convex hulls cost about a tenth of the texel density (9.5 -> 8.5 px/cm on Mango), so
+    # they are kept for that case only.
+    pack_all("CONCAVE")
+    st["uv_overlap_concave"] = uv_overlap(objs)
+    st["pack_shape"] = "CONCAVE"
+    if st["uv_overlap_concave"] > UV_OVERLAP_MAX:
+        pack_all("CONVEX")
+        st["pack_shape"] = "CONVEX"
+        st["uv_overlap_convex"] = uv_overlap(objs)
+        if st["uv_overlap_convex"] >= st["uv_overlap_concave"]:
+            pack_all("CONCAVE")
+            st["pack_shape"] = "CONCAVE"
+    st["uv_overlap"] = uv_overlap(objs)
     # report usage + texel density (px / cm at 1024)
     tot2 = 0.0
     for ob in objs:
@@ -697,9 +754,13 @@ def main():
         hero_size = hero_profile(opt, geo)["res"] if hero else 1024
         if "mango" in outs:
             coat_list.append(("mango", hero_size))
+        bs = None
         if "base" in outs:
             bs = hero_size if hero else 512
-            coat_list += [("sleeper", bs), ("brownTabby", bs), ("black", bs), ("calico", bs), ("grey", bs)]
+            # the sleeper gets a bigger coat (art 07: the close sleeper shot); cat_base.glb embeds a bs-size copy
+            # (the runtime puts coat_sleeper.jpg on the sleeper, so the embedded one only backs up a failed load)
+            sl = max(bs, opt["sleeper_res"]) if hero else bs
+            coat_list += [("sleeper", sl), ("brownTabby", bs), ("black", bs), ("calico", bs), ("grey", bs)]
         if "cash" in outs:
             coat_list.append(("cash", hero_size))
         bake_res = G["maps"]["mask"].shape[0]
@@ -714,6 +775,10 @@ def main():
             path = os.path.join(pub, "coat_%s.jpg" % coat).replace("\\", "/")
             save_jpg(paint.to_srgb8(lin), path, 86 if size >= 2048 else (90 if size >= 1024 else 88))
             textures[coat] = path
+            if coat == "sleeper" and bs is not None and size > bs and size % bs == 0:
+                emb = os.path.join(contract.BUILD_DIR, "coat_sleeper_embed.jpg").replace("\\", "/")
+                save_jpg(paint.to_srgb8(downsample(lin, size // bs)), emb, 88)
+                textures["sleeper_embed"] = emb
             coats_manifest[coat] = {"texture": "coat_%s.jpg" % coat, "size": size, "iris": paint.EYE_TINTS[coat],
                                     "glb": "cash.glb" if coat == "cash" else ("mango.glb" if coat == "mango" else "cat_base.glb")}
             tick("paint." + coat, t1)
@@ -731,7 +796,7 @@ def main():
             for mname in ("fur", "fur_parts", "eye", "whisker"):
                 if mname in bpy.data.materials:
                     bpy.data.materials.remove(bpy.data.materials[mname])
-            fur = fur_material("fur", textures[coat])
+            fur = fur_material("fur", textures.get(coat + "_embed", textures[coat]))
             fur_parts = fur_material("fur_parts", None, double_sided=True,
                                      image=fur.node_tree.nodes["Image Texture"].image)
             eye = plain_material("eye", (1, 1, 1), 0.25, iris_path)
