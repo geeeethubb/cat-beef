@@ -84,8 +84,12 @@ export function createPropKit(scene: THREE.Object3D | null, shadow: (() => THREE
   return { material, colorSize, normals, texture, shadow: () => (shadow ? shadow() : null) }
 }
 
-/** Bag dimensions (m): width (x), depth (z), height (y). */
-export const BAG = { w: 0.4, d: 0.33, h: 0.4 } as const
+/**
+ * Bag dimensions (m): width (x), depth (z), height (y). A big takeout bag, deeper than it is wide: Mango sits
+ * in it facing the lens, and risen to peek over the rim he measures 40 cm from forepaws to rump below the rim (at 33 cm
+ * deep his rump came out through the back wall).
+ */
+export const BAG = { w: 0.4, d: 0.47, h: 0.4 } as const
 
 export interface DeliBag {
   root: THREE.Group

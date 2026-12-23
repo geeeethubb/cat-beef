@@ -127,7 +127,7 @@ test.describe('the ending (V2): gags, hood contact, rematch', () => {
       expect((await ending(page)).bagVisible).toBe(true)
       // odd rounds rematch mid-chew (the gag skipped), even rounds let the gag finish first
       const late = round % 2 === 0
-      if (late) await untilGag(page, clock, e.lossAt, G.gloatAtMs + 300, 'the end of the bag gag')
+      if (late) await untilGag(page, clock, e.lossAt, G.doneAtMs + 300, 'the end of the bag gag')
       const at = (await showNow(page)) - e.lossAt
       rows.push(`round ${round}: rematch ${Math.round(at)} ms after the knock-off (${late ? 'after the gag' : 'mid-chew'})`)
       if (round < 5) rs = await rematch(page, clock, touch, end, `rematch ${round} (${late ? 'after the gag' : 'mid-chew'})`)

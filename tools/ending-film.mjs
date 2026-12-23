@@ -6,7 +6,8 @@
 //
 //   node tools/ending-film.mjs --base http://localhost:5382 --out captures/v2end/film --plan clean --seed 7 --sleeper 1
 //   options: --view game|side  --from -1000 (ms from roundEnd)  --secs 15  --fps 30  --w 390 --h 844 --dpr 1.5
-//            --side-x 2.3 (+: from Cash's side)  --name <file stem>
+//            --side-x 2.4 (+: from Cash's side)  --side-y 1.12  --look-y 0.98  --look-z 0.3  --fov 30
+//            --name <file stem>  (side: 844 x 390 unless --w/--h)
 // Writes <out>/<name>.mp4 and keeps the frames in <out>/<name>/. Captures stay in captures/ (git-ignored).
 import { chromium } from '@playwright/test'
 import { mkdirSync, rmSync } from 'node:fs'
@@ -28,10 +29,12 @@ const view = args.view ?? 'game'
 const from = Number(args.from ?? -1000)
 const secs = Number(args.secs ?? 15)
 const fps = Number(args.fps ?? 30)
-const w = Number(args.w ?? 390)
-const h = Number(args.h ?? 844)
+// the side view is a landscape frame: the hood runs across it
+const w = Number(args.w ?? (view === 'side' ? 844 : 390))
+const h = Number(args.h ?? (view === 'side' ? 390 : 844))
 const dpr = Number(args.dpr ?? 1.5)
-const sideX = Number(args['side-x'] ?? -2.3)
+const sideX = Number(args['side-x'] ?? 2.4)
+const side = { x: sideX, y: Number(args['side-y'] ?? 1.12), lookY: Number(args['look-y'] ?? 0.98), lookZ: Number(args['look-z'] ?? 0.3), fov: Number(args.fov ?? 30) }
 const name = args.name ?? `${plan}_s${seed}${sleeper === '1' ? '_sleeper' : ''}_${view}`
 const frames = join(out, name)
 rmSync(frames, { recursive: true, force: true })
@@ -81,8 +84,11 @@ if (endT + from < 0) throw new Error('--from reaches before the round start')
 await page.goto(url, { waitUntil: 'load' })
 await page.waitForFunction(() => (window.__catbeef && window.__catbeef.ready) || (window.__lab && window.__lab.ready), null, { timeout: 60000 })
 if (!game) {
-  // debug side view: the shell hidden, a long lens level with the hood, panning with the car's length
-  await page.evaluate((sx) => {
+  // the shell letterboxes a portrait frame on a landscape screen: let the lab's canvas fill the viewport
+  await page.addStyleTag({ content: '#frame { width: 100vw !important; }' })
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')))
+  // debug side view: the shell hidden, a long lens just above the hood line, the hood's whole length across the frame
+  await page.evaluate((side) => {
     const lab = window.__lab
     const cam = lab.camera
     const hidden = ['sedan_body', 'sedan_fender', 'sedan_front', 'sedan_glass', 'hood_shadow', 'sedan_wheels']
@@ -91,12 +97,12 @@ if (!game) {
         const o = lab.scene.getObjectByName(n)
         if (o) o.visible = false
       }
-      cam.position.set(sx, 1.05, 0.55)
-      cam.fov = 38
-      cam.lookAt(0, 0.82, 0.55)
+      cam.position.set(side.x, side.y, side.lookZ)
+      cam.fov = side.fov
+      cam.lookAt(0, side.lookY, side.lookZ)
       cam.updateProjectionMatrix()
     })
-  }, sideX)
+  }, side)
 }
 const n = Math.round(secs * fps)
 const t0 = endT + from

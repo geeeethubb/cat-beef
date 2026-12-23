@@ -496,7 +496,10 @@ export class Ending {
       mango.lookAt = new THREE.Vector3(...(layout.cameras.lossBag.pos as [number, number, number]))
       this.lift.delete(mango)
       const bagQ = this.bag.root.quaternion
-      const inBag = this.v.set(0, 0, -0.06).applyQuaternion(bagQ).add(this.bag.root.position)
+      // 1 cm forward of the bag's centre. Risen to peek he measures 40 cm from forepaws to rump below the rim: his rump
+      // keeps 15 mm inside the back wall at the pop's overshoot and his front 5 cm inside the front wall (as before the
+      // bag grew), so the top folding shut on each chew still closes in front of his face (every skinned vertex measured)
+      const inBag = this.v.set(0, 0, 0.01).applyQuaternion(bagQ).add(this.bag.root.position)
       mango.holder.position.set(inBag.x, B.pos[1]! - 0.3, inBag.z)
       mango.holder.rotation.y = (B.yawDeg + 8) * DEG
       mango.plant()
@@ -541,8 +544,9 @@ export class Ending {
     p.ears(0.1 + 0.5 * mad, 0.15 + 0.5 * mad, 0)
     p.morph('brow_angry', 0.8 * mad)
     p.lids(0.3)
-    // a sitting cat's tail stays inside the bag: tucked round the feet
-    for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 10, 18, 0)
+    // the tail stays in the bag: a tuck still swept it out through the back wall (a cat's tail is longer than the bag is
+    // deep), so it folds away to its root, inside the bag below the rim
+    p.scl('tail_1', 0.02)
   }
 
   private updateLossGag(ms: number): void {

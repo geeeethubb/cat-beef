@@ -583,8 +583,12 @@ export const ending = {
   sitDeg: 26,
   /** How far the seated rivals' shoulders settle (m) so the straight forelegs reach the hood. */
   sitShoulderDropM: 0.03,
-  /** Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other. */
-  sleeperGag: { turnAtMs: 2050, turnMs: 1100, cashLagMs: 90, blinkAtMs: 3350, blinkMs: 420, earsAtMs: 3150 },
+  /**
+   * Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other, then share one
+   * slow blink (ms after the cut). They have locked eyes 2.4 s after the cut, so the title reel's 2.1 s hold shows most
+   * of the turn.
+   */
+  sleeperGag: { turnAtMs: 1500, turnMs: 800, cashLagMs: 90, blinkAtMs: 2650, blinkMs: 420, earsAtMs: 2450 },
   /** Victory gag: a spectator lifts a scorecard with a fish on it (insert shot), then back on the winner. */
   victoryGag: { cutAtMs: 1350, liftAtMs: 1440, liftMs: 360, backAtMs: 2300 },
   /**
@@ -595,7 +599,8 @@ export const ending = {
   victoryFit: { fromMs: 200, settleMs: 1340, reachM: 0.26, tipGain: 1.1 },
   /**
    * Loss gag: Mango slides off into a paper deli bag on the sidewalk, his ears pop out, then the bag angrily chews.
-   * Times from the knock-off contact (sim ms).
+   * Times from the knock-off contact (sim ms). doneAtMs: the gag is over (the last chew has let go and Mango glares over
+   * the rim until the rematch).
    */
-  lossGag: { cutAtMs: 760, landAtMs: 900, earsAtMs: 1450, chewAtMs: 1950, chewBeatMs: 330, chews: 6, gloatAtMs: 4300 },
+  lossGag: { cutAtMs: 760, landAtMs: 900, earsAtMs: 1450, chewAtMs: 1950, chewBeatMs: 330, chews: 6, doneAtMs: 4300 },
 } as const
