@@ -409,6 +409,13 @@
   visibility: visible;
   transition: opacity 0.12s ease-out, visibility 0s;
 }
+/* one message at a time (V3): under a callout the hint line and its picture cut out at once, no fade */
+.cbh-v2[data-calling='1'] .cbh-v2hint,
+.cbh-v2[data-calling='1'] .cbh-v2pic {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: none !important;
+}
 .cbh[data-screen='title'] .cbh-v2hint {
   bottom: calc(var(--u) * 520);
 }
@@ -461,10 +468,10 @@
   position: relative;
   --sx: 1.04;
   padding: 0 0.6em;
-  background: rgba(13, 11, 9, 0.84);
-  border-left: calc(var(--u) * 6) solid var(--cash);
-  border-right: calc(var(--u) * 6) solid var(--cash);
-  box-shadow: 0 calc(var(--u) * 4) calc(var(--u) * 12) rgba(0, 0, 0, 0.5);
+  background: linear-gradient(180deg, rgba(24, 27, 29, 0.93) 0%, rgba(9, 10, 11, 0.93) 100%);
+  border: calc(var(--u) * 4) solid var(--cash);
+  border-radius: calc(var(--u) * 10);
+  box-shadow: 0 0 calc(var(--u) * 12) rgba(30, 230, 255, 0.45), 0 calc(var(--u) * 4) calc(var(--u) * 12) rgba(0, 0, 0, 0.5);
 }
 .cbh-v2call {
   position: absolute;
@@ -488,34 +495,69 @@
   opacity: 0;
   transform-origin: 50% 50%;
 }
+/* V3: every callout and cue is one banner after 02-Duck's "PERFECT DODGE.": a dark leaning plate with a coloured
+   bevel, speed ticks on both ends, cream lettering. --cb: the bevel (cyan for ducks, gold for slaps, steel for a
+   block or WAIT, red for a hit), --ct: the lettering. */
 .cbh-v2call__t {
+  --cb: #e9e4da;
+  --ct: #f6f2ea;
   left: 0;
   right: 0;
   top: 50%;
   height: 1em;
   margin-top: -0.5em;
-  font-size: calc(var(--u) * 104);
-  letter-spacing: 0.03em;
-  color: #f4f1ea;
-  text-shadow: 0 calc(var(--u) * 5) 0 rgba(0, 0, 0, 0.55), 0 0 calc(var(--u) * 18) rgba(0, 0, 0, 0.6);
+  font-size: calc(var(--u) * 80);
+  letter-spacing: 0.05em;
+  color: var(--ct);
+  text-shadow: 0 calc(var(--u) * 4) 0 rgba(0, 0, 0, 0.7);
+}
+.cbh-v2call__t > span {
+  position: relative;
+  padding: 0.17em 0.62em 0.15em;
+  background: linear-gradient(180deg, rgba(24, 27, 29, 0.95) 0%, rgba(9, 10, 11, 0.95) 100%);
+  border: calc(var(--u) * 5) solid var(--cb);
+  border-radius: calc(var(--u) * 12);
+  box-shadow: 0 0 calc(var(--u) * 18) var(--cb), inset 0 calc(var(--u) * 2) 0 rgba(255, 255, 255, 0.12);
+}
+.cbh-v2call__t > span::before,
+.cbh-v2call__t > span::after {
+  content: '';
+  position: absolute;
+  top: 0.12em;
+  width: 0.62em;
+  height: 0.86em;
+  background:
+    linear-gradient(var(--cb), var(--cb)) 0 0 / 100% 0.11em no-repeat,
+    linear-gradient(var(--cb), var(--cb)) 100% 50% / 72% 0.11em no-repeat,
+    linear-gradient(var(--cb), var(--cb)) 0 100% / 100% 0.11em no-repeat;
+}
+.cbh-v2call__t > span::before {
+  right: calc(100% + 0.16em);
+}
+.cbh-v2call__t > span::after {
+  left: calc(100% + 0.16em);
+  transform: scaleX(-1);
 }
 .cbh-v2call[data-kind='big'] .cbh-v2call__t {
-  font-size: calc(var(--u) * 136);
+  font-size: calc(var(--u) * 104);
 }
 .cbh-v2call[data-kind='gold'] .cbh-v2call__t,
 .cbh-v2call[data-kind='big'] .cbh-v2call__t {
-  color: #ffc21a;
-  text-shadow: 0 calc(var(--u) * 5) 0 #3a2200, calc(var(--u) * 3) calc(var(--u) * 3) 0 #241400, calc(var(--u) * -3) calc(var(--u) * 3) 0 #241400, 0 0 calc(var(--u) * 22) rgba(0, 0, 0, 0.65);
+  --cb: #ffc21a;
+  --ct: #ffd75a;
+  text-shadow: 0 calc(var(--u) * 4) 0 #3a2200, 0 0 calc(var(--u) * 14) rgba(0, 0, 0, 0.6);
 }
 .cbh-v2call[data-kind='cyan'] .cbh-v2call__t {
-  color: #9ff6ff;
-  text-shadow: 0 calc(var(--u) * 5) 0 #00313a, 0 0 calc(var(--u) * 18) rgba(30, 230, 255, 0.55);
+  --cb: #1ee6ff;
+  --ct: #ffe3a0;
 }
 .cbh-v2call[data-kind='steel'] .cbh-v2call__t {
-  color: #d6dde6;
+  --cb: #c9d3dd;
+  --ct: #eef2f6;
 }
 .cbh-v2call[data-kind='red'] .cbh-v2call__t {
-  color: #ff8a6e;
+  --cb: #ff5a3c;
+  --ct: #ffd2c4;
 }
 
 /* ------------------------------------------------------------------ in-fight pause (under the clock) */

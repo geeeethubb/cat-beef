@@ -90,6 +90,11 @@ export interface HudV2 {
   /** Result card: a portrait of Mango and Cash's warning pose were grabbed this round. */
   portrait: boolean
   warnPose: boolean
+  /**
+   * V3: the player still learns (after the lesson, until two real perfect ducks: the DUCK glow's own count), so Cash's
+   * cues get their plain word in the callout lane: WAIT for the guard, DUCK! for the warning, BAP! in the reply.
+   */
+  coach?: boolean
 }
 
 export interface HudView {

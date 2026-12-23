@@ -1158,6 +1158,8 @@ export async function startApp(): Promise<void> {
     else x.challenge = mode === 'fight' ? (ch.live ? 'live' : ch.round ? ch.result : null) : null
     x.portrait = grabbed.mango
     x.warnPose = grabbed.cash
+    // V3 HUD (P2): the cue words show while the DUCK glow's count is still running (live fights only)
+    x.coach = live && prompts.left > 0
     view.settings.classic = false
     return view
   }

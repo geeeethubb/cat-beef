@@ -40,15 +40,26 @@ export interface V2Part {
   portrait(who: 'mango' | 'cash'): HTMLCanvasElement
 }
 
-/** The one short line for each lost point (and the first bounce off the shield). Shown above the pads. */
+/**
+ * The one short line for each lost point (and the first bounce off the shield), in the duel's three plain words
+ * (V3): paw drawn back means DUCK, guard forward means wait, a missed paw means BAP. Shown above the pads, alone: it
+ * replaces the callout it follows and goes at Cash's next cue.
+ */
 export const HINT_TEXT: Readonly<Record<HintId, string>> = {
-  'duck-back': 'Duck when the paw pulls BACK',
-  twice: 'Two pulses: duck TWICE',
-  'too-early': 'Too early! Wait for the paw',
+  'duck-back': 'Paw pulled back? DUCK!',
+  twice: 'Two swipes? DUCK twice!',
+  'too-early': 'Wait for the paw, then DUCK!',
   'not-now': 'Paw pulled back? DUCK, not bap',
   shield: 'Paw up front: wait, then duck',
-  wait: 'Shoulder bumps: wait for the swoosh',
+  wait: 'Bumps first: wait for the swipe',
 }
+
+/** The live cues while the player learns (after the lesson, until two real perfect ducks: HudV2.coach). */
+export const CUE_TEXT = { wait: 'Wait', duck: 'Duck!', bap: 'Bap!' } as const
+/** The reply's BAP! cue follows the perfect dodge's callout this long after the reply opens. */
+export const REPLY_CUE_MS = 300
+/** How long each cue word holds (ms): the guard's shield (1100 ms), the warning (850 ms), the rest of the reply. */
+const B2CUE = { guardMs: 1100, tellMs: 850, replyMs: 650 } as const
 
 /** The lesson's line for each step (the lit pad says the rest). */
 export const LESSON_TEXT: Readonly<Record<LessonStep, string>> = {
@@ -70,18 +81,21 @@ function callFor(e: GameEvent, gap: boolean): { text: string; kind: CallKind; ms
     case 'quickSlap':
       return { text: 'Quick slap!', kind: 'gold', ms: 900 }
     case 'clack':
-      return { text: 'Clack!', kind: 'steel', ms: 800 }
+      return { text: 'Blocked!', kind: 'steel', ms: 800 }
     case 'whiff':
-      return { text: e.at === 'short' ? 'Wobbly!' : 'Whiff', kind: 'white', ms: 700 }
+      // V3: what happened, in plain words (no "Wobbly"). In the warning and between the double's swipes the cue that
+      // matters is still DUCK, so the miss says nothing there (the paw's short swing shows it).
+      return e.at === 'warning' || e.at === 'gap' ? null : { text: 'Missed!', kind: 'white', ms: 650 }
     case 'earlyDuck':
       // a duck on the double's shoulder pump is forgiven (R3C2-02): not a mistake, so no "Too early" (C3-05); between
       // the swipes "One more!" already says it
       if (e.pulse) return gap ? null : { text: 'Wait for it!', kind: 'cyan', ms: 800, lead: 'pulse' }
-      return { text: 'Too early', kind: 'white', ms: 700 }
+      return { text: 'Too early!', kind: 'white', ms: 700 }
     case 'wobble':
-      return { text: 'Wobbly!', kind: 'white', ms: 600 }
+      // a duck while still down (not emitted since 8ff159c: DUCK always responds): the pad's press says it
+      return null
     case 'dodge':
-      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700, lead: 'tell' } : { text: 'Perfect duck!', kind: 'cyan', ms: 800 }
+      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700, lead: 'tell' } : { text: 'Perfect dodge!', kind: 'cyan', ms: 800 }
     case 'struck':
       return { text: 'Ouch!', kind: 'red', ms: 800 }
     case 'doubleSlap':
@@ -415,6 +429,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   ds.portrait = '0'
   ds.warn = '0'
   ds.hint = '0'
+  ds.calling = '0'
   ds.pic = ''
   help.dataset.open = '0'
   let lessonStep: LessonStep | null = null
@@ -440,7 +455,13 @@ export function createV2(ctx: V2Ctx): V2Part {
     hintTxt.style.fontSize = w > 901 ? `calc(var(--u) * ${Math.floor((46 * 901) / w)})` : ''
   }
 
-  function setHint(text: string, until: number, id: HintId | null = null): void {
+  /**
+   * The hint line. `fresh`: a new line (a lost point's hint, a lesson step, the challenge's line) that replaces the
+   * callout on screen, so the two never show together (V3: one message at a time). In the replay the line stays
+   * hidden and the callout keeps its place.
+   */
+  function setHint(text: string, until: number, id: HintId | null = null, fresh = false): void {
+    if (fresh && text && !replaying) dropCall()
     hintUntil = until
     hintId = text ? id : null
     if (text !== hintText) {
@@ -470,7 +491,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   const callWidth = new Map<string, number>()
   /** Shrink a callout that would not fit the frame (881u of 941u) at its kind's size; most fit as they are. */
   function fitCall(s: HTMLElement, text: string, kind: CallKind): void {
-    const base = kind === 'big' ? 136 : 104
+    const base = kind === 'big' ? 104 : 80
     const key = `${kind}|${text}`
     let w = callWidth.get(key)
     if (w === undefined) {
@@ -478,7 +499,7 @@ export function createV2(ctx: V2Ctx): V2Part {
       const unit = call.offsetWidth / 941
       if (!(unit > 0)) return // not laid out (hidden): measure next time
       // the span leans (skewX -8 deg: about 0.14 em more) and runs 8 % wide (scaleX 1.08), neither in offsetWidth
-      w = (s.offsetWidth * 1.08 + 0.14 * base * unit) / unit
+      w = (s.offsetWidth * 1.08 + (0.14 + 2 * 0.78) * base * unit) / unit
       callWidth.set(key, w)
     }
     callTxt.style.fontSize = w > 881 ? `calc(var(--u) * ${Math.floor((base * 881) / w)})` : ''
@@ -488,6 +509,27 @@ export function createV2(ctx: V2Ctx): V2Part {
   let callT = -Infinity
   let callMs = 1
   let callLead: CashCue | null = null
+  /** The instant replay is on (the last view): its hint line is hidden, so a hint never replaces its callouts. */
+  let replaying = false
+  /** The player still learns (the last view's HudV2.coach): Cash's cues get their plain word in the lane. */
+  let coaching = false
+  /** The reply opened at (HUD clock; NaN: no reply), and whether its BAP! cue has shown. */
+  let replyT = Number.NaN
+  let replyMs = 0
+  let replyCued = false
+
+  /** The callout goes at once (a fresh hint replaces it). */
+  function dropCall(): void {
+    if (!Number.isFinite(callT)) return
+    ctx.stop(callIn)
+    callIn.style.opacity = '0'
+    callT = -Infinity
+    callLead = null
+  }
+  /** A lost point's hint (and its picture) goes: a callout or Cash's next cue replaces it; a lesson line stays. */
+  function dropHint(): void {
+    if (hintId !== null) setHint(lessonStep ? lessonLine : '', Infinity)
+  }
   /** Between the double's two swipes (after the first duck, before the second warning). */
   let gap = false
 
@@ -515,6 +557,11 @@ export function createV2(ctx: V2Ctx): V2Part {
   }
 
   function callout(text: string, kind: CallKind, ms: number, lead: CashCue | null = null): void {
+    // one message at a time: a lost point's hint gives way (a lesson line or the challenge's line waits under it),
+    // from this very paint (update() keeps it so while the callout runs)
+    if (!replaying) dropHint()
+    ds.calling = '1'
+    ds.hint = '0'
     const s = callTxt.firstElementChild as HTMLElement
     s.textContent = text
     call.dataset.kind = kind
@@ -559,24 +606,42 @@ export function createV2(ctx: V2Ctx): V2Part {
         return
       case 'pulse':
         yieldCall(t, 'pulse')
+        dropHint()
         break
       case 'shield':
-        if (e.cause === 'guard') yieldCall(t, 'guard')
+        if (e.cause === 'guard') {
+          yieldCall(t, 'guard')
+          dropHint()
+          // guard forward means wait (V3): the plain cue while the player learns
+          if (coaching && !lessonStep && !attract && callLead !== 'guard') callout(CUE_TEXT.wait, 'steel', Number.isFinite(e.ms) && e.ms > 0 ? e.ms : B2CUE.guardMs, 'guard')
+        }
         break
       case 'exchangeOver':
         gap = false
+        replyT = Number.NaN
+        break
+      case 'reply':
+        // the missed paw hangs: a beat after "Perfect dodge!", a learner gets its word (update(): BAP!)
+        replyT = e.held ? Number.NaN : t
+        replyMs = Number.isFinite(e.ms) && e.ms > REPLY_CUE_MS ? e.ms : REPLY_CUE_MS + B2CUE.replyMs
+        replyCued = false
+        break
+      case 'doubleSlap':
+      case 'bigSlap':
+      case 'replyMiss':
+        replyT = Number.NaN
         break
       case 'lessonStep':
         lessonStep = e.step
         lessonLine = LESSON_TEXT[e.step]
-        setHint(lessonLine, e.step === 'done' ? t + 1300 : Infinity)
+        setHint(lessonLine, e.step === 'done' ? t + 1300 : Infinity, null, true)
         announce(lessonLine)
         if (e.step === 'reply') ghostHit()
         if (e.step === 'done') lessonStep = null
         return
       case 'hint': {
         const text = HINT_TEXT[e.id]
-        setHint(text, t + 2600, e.id)
+        setHint(text, t + 2600, e.id, true)
         announce(text)
         if (DUCK_HINTS.has(e.id)) flashDuck()
         return
@@ -589,6 +654,10 @@ export function createV2(ctx: V2Ctx): V2Part {
         if (e.type === 'tellStart') {
           gap = false
           yieldCall(t, 'tell')
+          // V3: a new warning drops every stale hint ("Wait for the paw" from the last swat included) and, while the
+          // player learns, says its one word: paw drawn back means DUCK ("One more!" already says it on swipe 2)
+          dropHint()
+          if (coaching && !lessonStep && !attract && callLead !== 'tell') callout(CUE_TEXT.duck, 'cyan', e.windowMs !== undefined && e.windowMs > 0 ? e.windowMs : B2CUE.tellMs, 'tell')
         }
         break
       case 'playBap':
@@ -724,9 +793,20 @@ export function createV2(ctx: V2Ctx): V2Part {
       const side = (x!.lit === 'duck') !== !!v.mirrored ? 'left' : 'right'
       if (demo) announce(x!.lit === 'duck' ? `Tap DUCK, the ${side} pad` : `Tap BAP, the ${side} pad`)
     }
-    // the hint line: a lost point's hint for a moment, the lesson's line while its step lasts
+    replaying = !!v.replay
+    coaching = on && !!x!.coach
+    // the reply's cue (V3: a missed paw means BAP), once, a beat after the perfect dodge, while the player learns
+    if (Number.isFinite(replyT) && !replyCued && on && x!.reply && t >= replyT + REPLY_CUE_MS) {
+      replyCued = true
+      if (coaching && !lessonStep && v.screen === 'fight' && !v.replay) callout(CUE_TEXT.bap, 'gold', Math.max(250, replyT + replyMs - t), null)
+    }
+    // the hint line: a lost point's hint for a moment, the lesson's line while its step lasts; never under a callout
+    // (one message at a time: the newer one shows)
     if (hintText && t > hintUntil) setHint(lessonStep ? lessonLine : '', Infinity)
-    set('hint', on && hintText && (v.screen === 'fight' || v.screen === 'title') && !v.replay ? '1' : '0')
+    const calling = Number.isFinite(callT) && t < callT + callMs
+    // data-calling: the hint line and its picture cut out at once under a callout (no cross-fade: never two at once)
+    set('calling', calling ? '1' : '0')
+    set('hint', on && hintText && (v.screen === 'fight' || v.screen === 'title') && !v.replay && !calling ? '1' : '0')
     // Help card
     const helpOpen = on && x!.help
     if (help.dataset.open !== (helpOpen ? '1' : '0')) {
@@ -762,14 +842,14 @@ export function createV2(ctx: V2Ctx): V2Part {
     const fch = on && v.screen === 'fight' && !v.replay ? (x!.challenge ?? '') : ''
     if (fch !== fightCh) {
       if (fch === 'live') {
-        setHint('Dodge twice: duck BOTH swipes!', t + 3200)
+        setHint('Dodge twice: duck BOTH swipes!', t + 3200, null, true)
         announce('Can you dodge twice? Two pulses: duck twice.')
       } else if (fch === 'won' && fightCh === 'live') {
         callout('Crown!', 'big', 1400)
         announce('Crown earned!')
         if (!ctx.rm()) play(crown, [{ transform: 'scale(0) rotate(-40deg)' }, { transform: 'scale(1.6) rotate(10deg)', offset: 0.55 }, { transform: 'scale(1) rotate(0deg)' }], { duration: 700, easing: 'cubic-bezier(.2,.8,.3,1)' })
       } else if (fch === 'lost' && fightCh === 'live') {
-        setHint('So close! Two pulses: duck TWICE', t + 2600)
+        setHint('So close! Two swipes: DUCK twice', t + 2600, null, true)
         announce('So close. Duck both swipes.')
       }
       fightCh = fch
