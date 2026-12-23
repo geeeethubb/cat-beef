@@ -64,6 +64,13 @@ export class Pose {
   jawSide = 0
   /** Upper-lid closure 0 (open) .. 1 (closed). */
   lid = { L: 0, R: 0 }
+  /**
+   * Most the lids may close outside a blink this frame (the duel's open-eyed glare, actingV2.eyes): the stance sets
+   * it, an expressive clip (a squeeze, a squint, a smug half-shut look) lifts it back to 1 (actor.ts LID_ACCENTS).
+   */
+  lidCap = 1
+  /** This frame's blink closure (added to both lids; never capped). */
+  blink = 0
   /** Lid tilt in degrees; + = angry (inner corners down). */
   lidTilt = 0
   /** Ears: back 0..1 (folded back), flat 0..1 (out sideways), swivel deg (+ = outward). */
@@ -99,6 +106,8 @@ export class Pose {
     this.jawSide = 0
     this.lid.L = 0
     this.lid.R = 0
+    this.lidCap = 1
+    this.blink = 0
     this.lidTilt = 0
     for (const s of ['L', 'R'] as const) Object.assign(this.ear[s], { back: 0, flat: 0, swivel: 0 })
     Object.assign(this.plant, { pawL: 1, pawR: 1, footL: 1, footR: 1 })

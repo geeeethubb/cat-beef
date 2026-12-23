@@ -11,7 +11,7 @@ import { clamp01, ease, envelope, handOffStart, handOffWeight, noise1, ramp } fr
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
 import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
 import { HEAD_PROXY, boxGap, clearDistance, cloudGap, freeDistance, type Gap, type HeadProxy } from './headProxy.ts'
-import { acting, ending as ENDING } from '../../tuning.ts'
+import { acting, actingV2, ending as ENDING } from '../../tuning.ts'
 
 /** A bone's local transform (inertialized hand-offs). */
 interface BoneXf {
@@ -68,6 +68,14 @@ export interface ChewPlan {
 }
 
 const LID_CLOSED_DEG = 58
+/**
+ * Clips whose lids are expression, not the resting glare: a squeeze on a hit, a squint, a smug or dazed half-shut look.
+ * While one runs the duel's lid cap (actingV2.eyes.lidMax) is off.
+ */
+const LID_ACCENTS: ReadonlySet<string> = new Set([
+  'boop', 'lick', 'duck', 'pancake', 'wobble', 'hitReact', 'struck', 'growl', 'finisherWindup', 'finisherSwing', 'finisherWhiff',
+  'launch', 'inBoxes', 'victory', 'smug', 'outraged', 'knockedOff', 'startle', 'dread', 'flinch', 'ooh', 'flee',
+])
 const DEG = Math.PI / 180
 /** How far the sleeper's belly-down body sinks to rest on the hood (legs folded under it), m. */
 const CURL_DROP = 0.15
@@ -363,6 +371,7 @@ export class CatActor {
         continue
       }
       def.fn(p, t, this, c.data)
+      if (LID_ACCENTS.has(c.name)) p.lidCap = 1
     }
     if (this.layer) this.layer(p, now)
 
@@ -693,7 +702,9 @@ export class CatActor {
           p.off('chest', 0, 0.006, 0.004 - 0.012 * w).rot('chest', -4, 0, 0).rot('neck', -6 - 2 * w).rot('head', 6 + w)
           tailCurve(p, [-24 - 6 * w, -18 - 6 * w, -10 - 4 * w, 12 - 2 * w, 26 + 2 * w, 34 + 6 * w], 0)
           p.ears(0.1 + (F.earsBack - 0.1) * w, F.earsFlat * w, 4 - 12 * w)
-          p.lids(0.32 - 0.02 * w)
+          p.lids(actingV2.eyes.mangoLids - 0.02 * w)
+          p.lidCap = actingV2.eyes.lidMax
+          p.eyeLimit = actingV2.eyes.limitDeg
           p.lidTilt += 14
           p.morph('brow_angry', 0.55 + 0.05 * w).morph('snarl', 0.4 * w).morph('nose_wrinkle', 0.25 * w)
           p.jawOpen += 3 * w
@@ -707,7 +718,9 @@ export class CatActor {
           p.rot('scapula_L', 0, 0, -3).rot('scapula_R', 0, 0, 3)
           tailCurve(p, [-34 - 2 * w, -22 - 4 * w, -8 - 2 * w, 6 + 2 * w, 14 + 4 * w, 24 + 4 * w], 0)
           p.ears(0.25 + (F.earsBack - 0.15) * w, 0.15 + (F.earsFlat - 0.15) * w, 10 - 20 * w)
-          p.lids(0.4 - 0.02 * w)
+          p.lids(actingV2.eyes.cashLids - 0.02 * w)
+          p.lidCap = actingV2.eyes.lidMax
+          p.eyeLimit = actingV2.eyes.limitDeg
           p.lidTilt += 18
           p.morph('brow_angry', 0.8).morph('snarl', 0.2 * w)
           p.whisker.fan += 8 * w
@@ -946,7 +959,8 @@ export class CatActor {
     }
     if (now < this.blinkUntil) {
       const u = 1 - Math.abs((this.blinkUntil - now - 65) / 65)
-      p.lids(Math.max(0, u), 1)
+      p.blink = Math.max(0, u)
+      p.lids(p.blink, 1)
     }
   }
 
@@ -1065,8 +1079,9 @@ export class CatActor {
     // dedicated channels folded into joints
     p.rot('jaw', p.jawOpen)
     p.off('jaw', p.jawSide, 0, 0)
-    const lidL = Math.min(1, Math.max(0, p.lid.L))
-    const lidR = Math.min(1, Math.max(0, p.lid.R))
+    // the duel's open-eyed glare: outside a blink and an expressive clip the lids stop at p.lidCap
+    const lidL = Math.min(1, Math.max(0, Math.min(p.lid.L - p.blink, p.lidCap) + p.blink))
+    const lidR = Math.min(1, Math.max(0, Math.min(p.lid.R - p.blink, p.lidCap) + p.blink))
     // the angry tilt fades as the lid comes down, so a blink (or a squeeze) closes flat
     p.rot('lid_L', lidL * LID_CLOSED_DEG, 0, p.lidTilt * (1 - 0.8 * lidL * lidL))
     p.rot('lid_R', lidR * LID_CLOSED_DEG, 0, -p.lidTilt * (1 - 0.8 * lidR * lidR))

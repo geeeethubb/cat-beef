@@ -225,8 +225,8 @@ export const acting = {
     tellShutMs: 35,
     faceTurnDeg: 30,
     chinUpDeg: 13,
-    /** Eye look-at limit while the head is turned away from the rival (side-eye). */
-    sideEyeDeg: 44,
+    /** Eye look-at limit while the head is turned away from the rival (side-eye; was 44: the pupils hid in the corners). */
+    sideEyeDeg: 36,
     /**
      * V2, the jaw on a recorded phrase (actor.ts chewVoice): it closes over voiceShutMs after the phrase ends. Under it
      * Cash chews his gum the whole chew: gumHz chomps a second, the jaw dropping gumOpenDeg over gumOpenPart of a chomp
@@ -350,6 +350,13 @@ export const actingV2 = {
   big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.62, punchInMs: 180, punchHoldMs: 620, stepInM: 0.09 },
   /** Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. */
   lesson: { lickMs: 520, contactMs: 110 },
+  /**
+   * Eyes in the fight stance (both modes; the cats4 eyes): resting lids cashLids / mangoLids (0 open .. 1 shut). Outside a
+   * blink and an expressive clip (actor.ts LID_ACCENTS) the lids never close past lidMax, so the iris and the slit pupil
+   * show at phone size (before: Cash's duel lids summed to 0.48-0.69, hiding 55-79% of the eye). The eyes turn at most
+   * limitDeg toward the rival, so the pupil stays toward the lens instead of in the far corner.
+   */
+  eyes: { cashLids: 0.2, mangoLids: 0.24, lidMax: 0.4, limitDeg: 28 },
   /**
    * KO crash: the open box Cash lands in (box_1) skids and turns under him instead of tumbling. Its random pitch
    * and roll spin is scaled by tumbleK and its turn by turnK (same draws: the rest of the scatter is unchanged).
