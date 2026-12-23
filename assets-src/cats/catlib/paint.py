@@ -258,7 +258,12 @@ class Regions:
     # half width of the white by height: narrow under the chin, a waist on the throat, full over the breastbone,
     # tapering into the belly strip (art 08, 12: one continuous white from the chin down the chest)
     _BIB_Y = (0.105, 0.125, 0.145, 0.170, 0.200, 0.230, 0.255, 0.275, 0.292)
-    _BIB_W = (0.020, 0.030, 0.040, 0.046, 0.044, 0.034, 0.025, 0.022, 0.018)
+    # V3 (art 01): the broad chest carries a broad bib (cats4: 0.020, 0.030, 0.040, 0.046, 0.044, 0.034, 0.025, 0.022, 0.018)
+    _BIB_W = (0.024, 0.036, 0.048, 0.056, 0.054, 0.042, 0.030, 0.026, 0.020)
+    # V3 (CatBeef-V3 review: "Cash's lower muzzle and bib form a single light column"; PROMPTS.md: "break the white
+    # muzzle from the chest with a visible chin shadow"): the bib's white stops on the throat below the jaw (y, the
+    # authoring frame), so a band of black fur parts the white chin from the chest (the V2 bib ran to y 0.29-0.30)
+    _BIB_TOP = (0.250, 0.260)
 
     def bib_front(self, P=None, width=1.0, depth=0.036):
         """V2 tuxedo bib: the white runs unbroken from under the chin down the throat into the chest, bounded by a
@@ -272,7 +277,7 @@ class Regions:
         w = np.interp(y, self._BIB_Y, self._BIB_W) * width
         lat = sstep(1.12, 0.86, ax / w)
         front = sstep(-depth - 0.008, -depth + 0.006, z - zf)
-        span = sstep(0.098, 0.112, y) * sstep(0.302, 0.290, y)
+        span = sstep(0.098, 0.112, y) * sstep(self._BIB_TOP[1], self._BIB_TOP[0], y)
         return lat * front * span
 
     def belly(self, P=None, N=None):
@@ -478,7 +483,7 @@ HERO_COATS = {
                  plane_light=(0.06, 0.03), ao_k=0.6,
                  ao_plane=0.0, jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
                  hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#ad5358",
-                 mouth_ao=0.88, ear_tuft="#cfcdc8",
+                 mouth_ao=0.88, ear_tuft="#cfcdc8", lid_sheen=("#6c707a", 0.70),
                  # v2fixd (C2R2-01): fur locks on the black and fur-tip edges on the white, at phone scale
                  locks=(0.2, 80.0, 3.2), white_flame=(0.22, 85.0, 4.0)),
     # cats4 (c4-4, art 07): the sleeper's stripes soft and broken, 70% strength
@@ -762,7 +767,8 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         white = hex_lin(cfg["white"])
         mz = R.muzzle(width=1.18)
         # white blaze up the sides of the nose (inverted V), lower cheeks white
-        lower_cheek = sstep(0.307, 0.296, y) * sstep(0.058, 0.04, R.ax) * R.head * (z > 0.225)
+        # V3: the white of the lower cheeks stops above the jaw line (the chin shadow below it stays black)
+        lower_cheek = sstep(0.307, 0.296, y) * sstep(0.272, 0.281, y) * sstep(0.058, 0.04, R.ax) * R.head * (z > 0.225)
         bibf = (lambda Q=None: R.bib_front(Q)) if cfg.get("bib_front") else (lambda Q=None: R.bib(Q, width=1.2))
         w = np.maximum.reduce([mz, lower_cheek, R.blaze(), bibf(), R.belly_strip(),
                                np.clip(R.paws(*cfg["paw_h"], soft=0.006), 0, 1)])
@@ -942,6 +948,12 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         # only the last ~1.5 mm before the edge is the dark lid margin
         edge = aux[lidm, 1]  # 0 top .. 1 edge
         lc = col[lidm]
+        if cfg.get("lid_sheen"):
+            # V3 (PROMPTS.md: Cash's "lid contrast"): a cool sheen band along the lid's roll, just above the dark margin,
+            # so the heavy lid reads as its own form over the iris instead of melting into the black head
+            sh, amt = cfg["lid_sheen"]
+            band = sstep(0.52, 0.76, edge) * (1.0 - sstep(0.84, 0.90, edge))
+            lc = mix(lc, np.tile(hex_lin(sh), (lidm.sum(), 1)), amt * band)
         lc = mix(lc, np.tile(hex_lin(cfg["rim"]), (lidm.sum(), 1)), sstep(*((0.86, 0.93) if bold else (0.915, 0.955)), edge))
         col[lidm] = lc
     tooth = pid == 2

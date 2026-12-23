@@ -285,21 +285,100 @@ frames or on the shipped meshes; "by eye" marks a judgement from the images.
   from the lens, so no painted pupil reaches the part of the eye the camera sees (a 0.14 UV debug pupil changed 3 of
   86 iris pixels): that half is the acting's eye and head aim, not the paint.
 
+## V3: stocky street toms (CatBeef-V3 art 01, PROMPTS.md "Rebuild the silhouettes")
+
+Built on e9c2f11 for every cat (Mango, Cash and `cat_base`). Judged in the cat lab (clay, front / three-quarter /
+profile / back, and the face at 0° and −38°, 390 × 844 DPR 2) beside art 01, and in the game at 390 × 844 DPR 1.5.
+All geometry is still procedural (SDF primitives in `catlib/anatomy.py`, no sculpts, scans or downloaded meshes).
+
+- **Head set** (`catlib/headset.py`, new). The V3 head sits lower, a little further back and larger: after export a
+  smooth space warp `W(p) = p + w(p)·((s − 1)(p − c) + D)` moves it, with `s` 1.10 about the middle of the skull `c`
+  (0, 0.345, 0.245), then `D` 28 mm down and 6 mm back. Inside the head `w` = 1, so the warp is a similarity: the
+  face, eyes, lids, teeth, whiskers, ears, the jaw hinge and every shape key keep their shapes and fit. Along the
+  chest → head axis `w` falls (a smoothstep from 0.38 to 0.88 of the chest-to-V2-head distance) so the body, legs,
+  shoulders and tail do not move and the neck between them shortens into a shallow taper (smallest Jacobian
+  determinant 0.446, no fold). The anatomy, painter, parts, weights and morphs stay authored on the V2 joint frame:
+  `cat_contract.json` holds the shipped (warped) rest positions and the build unwarps them (`authoring_contract`,
+  `contract.authoring_joints()` for `repaint.py` and `hero_preview.py`). `warp_glb` rewrites POSITION and NORMAL of
+  every mesh, the morph deltas (sparse accessors in place), the bone nodes, the inverse bind matrices and the chain
+  guide, in pure numpy (0.3 s a GLB). Fifteen rest positions moved (see Contract deviations).
+- **Body** (`_hero_torso`, `_hero_foreleg`, `_hero_hindleg`, `_hero_neck`; every cat, the plush split no longer
+  applies to these parts): a broad deep ribcage (radii 88 × 99 × 118 mm, x y z), a low brisket keel, a fuller belly,
+  pouch and croup, the back line carried over the shoulders, flank chisels further out; shaped forelegs, not tubes
+  (a shoulder mass, triceps, a forearm bulge, a narrower wrist); heavier haunches and calves; big round paws (the paw
+  mass 67 × 78 mm wide × long in front, 61 × 72 behind). Neck: a shorter, thicker taper with a scruff, throat and under-jowl fill;
+  the chest ruff is one broad soft mass for every cat (the cats4 ruff kept as `RUFF_CATS4`).
+- **Faces.** Jowls built rounder (`sdf.ROUND` at least 0.80 for them); a soft mass arches from the top of each jowl
+  to under the outer ear base (Cash: "arch the cheek into the ear base"). Mango: round whisker pads melted into
+  the face and a small round chin with the jaw bars of before (a receded chin showed the lower incisors). The ears
+  are 8% shorter and 4% narrower before the 1.10 head scale (`EAR_SCALE`). Cash's LEFT ear notch is deeper (10.0 /
+  7.2 mm bites, 7.4 / 5.8 before). Lids (`parts.LID_SHAPE`): Mango's scowl, a rest edge of 8° (12) and a pre-tilt
+  of 15° (10) that drops the inner corner; Cash's lids carry a cool sheen band above the dark margin
+  (`lid_sheen`, "lid contrast"). Cash's chin shadow: the bib's white stops on the throat (`_BIB_TOP` y 0.250-0.260
+  in the authoring frame, 0.29-0.30 before), so black fur parts the white chin from the chest; the bib is broader
+  over the broad chest (`_BIB_W`). The iris rim is a runtime change (`src/render/cat/eyes.ts` `IRIS_RIM`, cb64180: the iris colour and glow deepen
+  to amber from 0.07 to 0.15 UV off the iris centre).
+- **Chain guide.** Its loop centre moved to (0, 0.278, 0.140) (0.287, 0.152): the back runs over the withers and
+  the sides over the shoulder blades at the base of the short neck. Measured on mango.glb: lowest point y 186.8 mm
+  (193.3), 233.4 mm forward (220.4), loop length 576.8 mm (473.5; the chain keeps its link spacing, so it has more
+  links round the thicker neck).
+- **Soft shading at load** (`src/render/cat/facets.ts` `SOFTEN`, 5aea959; PROMPTS.md: "controlled planes on ears,
+  cheek tufts and brow ... without faceted cheeks or tubular legs"). The zone blend toward the welded smooth normal
+  rose for the torso (0.82 → 0.95), limbs (0.7 → 0.9), paws (0.45 → 0.66), tail (0.62 → 0.72), head (0.5 → 0.72)
+  and cheeks (0.88 → 0.96); the ears stay at 0, the brow at 0.08, and a tuft mask (0.3) keeps the combed planes of
+  the cheek ruffs. The cheek, brow and tuft masks are sized for the 1.10 head. By eye in the lab clay views: the
+  chest, flanks, forelegs, cheeks and muzzle shade in gradients; the ears, the brow ridge and the silhouette's
+  polygon edges still read as planes.
+- **Atlas.** A body chart that folds over itself in the angle-based unwrap survives both packs (on the first V3
+  Cash build, 2,442 texels: his right hind leg folded into the crotch and painted the white boot under the tail).
+  `unwrap_atlas` now re-charts the body with flatter charts (`UV_RECHART_DEG` 68°, then 61°, against 75°) while the
+  overlap stays above `UV_OVERLAP_MAX`; the report records `rechart_deg_overlap`. That cleared Mango (543 → 545 → 10
+  texels; it ships the 61° pass) but not Cash (2,442 → 3,171 → 3,425): the heavy V3 haunches make a deep saddle
+  of the crotch, and a chart grown across it from the right hind leg to the inside of the left folds. For the cats
+  in `UV_MIDLINE_SPLIT` (Cash) no body chart crosses the midline behind the belly and below the croup
+  (`atlas.MIDLINE_SPLIT`, z < −0.06 and y < 0.20 in the authoring frame).
+
+Measured at rest (mm, e9c2f11 → V3; `captures/` scripts, not shipped):
+
+| Measure | Mango | Cash | cat_base |
+|---|---|---|---|
+| Ear tip height | 431.6 → 405.9 | 433.0 → 409.5 | 431.9 → 406.2 |
+| Head top (no ears) | 393.8 → 370.9 | 391.8 → 369.7 | 393.5 → 370.7 |
+| Chin bottom (jaw) | 266.9 → 232.5 | 269.7 → 230.8 | 269.2 → 232.0 |
+| Head width (y 0.24-0.40, z > 0.19) | 170.2 → 187.0 | 167.1 → 188.0 | 155.0 → 175.2 |
+| Withers (midline, z 0.08-0.15) | 330.2 → 329.8 | 334.7 → 334.8 | 330.9 → 332.5 |
+| Chest floor (midline, z 0.10-0.19) | 101.9 → 77.5 | 101.7 → 77.2 | 111.7 → 76.9 |
+| Belly (midline, z −0.10-0.05) | 124.4 → 104.6 | 125.8 → 104.4 | 136.9 → 106.3 |
+| Ribcage width (z −0.02-0.10) | 155.9 → 186.5 | 163.8 → 201.5 | 157.3 → 189.4 |
+| Chest + shoulder width | 186.1 → 209.2 | 190.2 → 210.9 | 181.0 → 210.0 |
+| Forepaw width / toe front z | 56.6 → 69.3 / 179.5 → 185.7 | 57.5 → 69.4 / 179.5 → 185.7 | 56.7 → 70.0 / 180.0 → 185.0 |
+| Hind paw width / toe front z | 52.3 → 62.4 / −124.6 → −120.9 | 52.3 → 62.4 / −124.6 → −120.8 | 51.5 → 62.8 / −125.2 → −120.9 |
+| Soles (lowest paw / foot point) | 0.3-0.6 → 0.0-0.1 | 0.3-0.7 → −0.2-0.1 | 0.1-0.6 → −0.2-0.1 |
+
+**Contacts the integrators re-tune** (the joints below the neck, the paw sockets and the reach did not move):
+every head socket and bone is 26-32 mm lower and up to 9 mm further back (table in Contract deviations), so
+anything aimed at `socket_cheek_*`, `socket_mouth`, the eyes or the jaw (slap contact, hit sparks, the faces
+probe, the head proxy) follows the contract; the toe fronts sit 5-6 mm (fore) and 4-5 mm (hind) further forward of
+`socket_paw_*` / the feet and the paws are 11-13 mm wider; the chest is 24-35 mm deeper and 21-38 mm wider, so the
+runtime chain colliders in `actor.ts` (neck r 45 mm, chest r 86 mm) sit inside the V3 fur in places; the sleeper
+and spectators (`cat_base`) are heavier, so the sleeper's curl and the spectators' sits meet the hood and kerb with
+the new belly. `HEAD_PROXY` (`src/render/cat/headProxy.ts`) is regenerated from the V3 GLBs.
+
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
 |---|---|---|
-| `mango.glb` | 1,495,368 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
-| `cash.glb` | 1,366,128 | Black tuxedo with a two-bite notch in the LEFT ear, a wedge skull, muzzle and brows. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
-| `cat_base.glb` | 935,172 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² copy of the sleeper coat |
-| `coat_mango.jpg`, `coat_cash.jpg` | 431,891 / 297,319 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
-| `coat_sleeper.jpg` | 239,081 | 1024² sleeper atlas on `cat_base.glb`'s UV layout |
-| `coat_brownTabby/black/calico/grey.jpg` | 71,093 / 35,137 / 71,571 / 50,909 | 512² atlases on `cat_base.glb`'s UV layout |
-| `coats.json` | 1,619 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
+| `mango.glb` | 1,604,812 | Orange mackerel tabby. Its own mesh and UVs, embedded 1536² coat, yellow-green iris (`#c8d43a`), `chain_guide` loop, hackle fins |
+| `cash.glb` | 1,445,244 | Black tuxedo with a two-bite notch in the LEFT ear, a wedge skull, muzzle and brows. Its own mesh and UVs, embedded 1536² coat, yellow iris (`#f2c21a`), hackle fins |
+| `cat_base.glb` | 949,472 | Shared mesh and rig for the sleeper and spectators (the hackles morph without fins). Embedded 512² copy of the sleeper coat |
+| `coat_mango.jpg`, `coat_cash.jpg` | 483,137 / 305,147 | 1536² colour atlases (the same images are embedded in the hero GLBs) |
+| `coat_sleeper.jpg` | 214,949 | 1024² sleeper atlas on `cat_base.glb`'s UV layout |
+| `coat_brownTabby/black/calico/grey.jpg` | 70,135 / 35,894 / 69,316 / 49,907 | 512² atlases on `cat_base.glb`'s UV layout |
+| `coats.json` | 1,632 | Manifest: `texture`, `size`, `iris` hex and `glb` per coat, plus `bounce` (see Materials) |
 
-All cat files total 5.10 MB (V2 5.00 MB, cats2 3.69 MB). Mango holds 14,180 triangles: body 11,672, eyes 2 × 440,
-lids 2 × 456, mouth 524, whiskers 192; Cash 14,348; the base mesh 11,008 (body 8,500). The bodies have 12,692 / 13,043
-/ 9,736 vertices (V2 12,159 / 12,332 / 9,734, cats2 5,907 / 6,269 / 4,787): every plane border splits its vertices for the plane normals. That is 7
+All cat files total 5.23 MB (V3; V2 5.10 MB, cats2 3.69 MB). Mango holds 14,180 triangles: body 11,672, eyes 2 × 440,
+lids 2 × 456, mouth 524, whiskers 192; Cash 14,348; the base mesh 11,008 (body 8,500); V3 kept every budget. The bodies have 12,937 / 13,278
+/ 10,117 vertices (before V3 12,692 / 13,043 / 9,736; V2 12,159 / 12,332 / 9,734, cats2 5,907 / 6,269 / 4,787): every plane border splits its vertices for the plane normals. That is 7
 triangle primitives per cat plus a hidden LINES guide on Mango, and 4 shadow-pass draws (body, lids, mouth).
 
 ## Rebuild
@@ -569,6 +648,18 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
     7.2 mm down; the chain follows the guide.
 
 ## Contract deviations
+
+V3 moved fifteen rest positions with the head set (`catlib/headset.py`; names, parents, sockets, the 46 bones, the
+morph list and every `cb_*` property unchanged; mm, e9c2f11 → V3): `neck` [0, 270, 170] → [0, 263.9, 167.7] (6.5);
+`head` [0, 330, 215] → [0, 300.5, 206.0] (30.8); `jaw` [0, 313, 226] → [0, 281.8, 218.1] (32.2); `ear_L/R`
+[±42, 385, 218] → [±46.2, 361.0, 209.3] (25.9); `eye_L/R` and `lid_L/R` [±32, 346, 276] → [±35.2, 318.1, 273.1]
+(28.2); `whisker_L/R` [±22, 312, 302] → [±24.2, 280.7, 301.7] (31.4); `socket_cheek_L/R` [±58, 318, 262] →
+[±63.8, 287.3, 257.7] (31.5); `socket_mouth` [0, 305, 300] → [0, 273.0, 299.5] (32.0); `socket_chain` [0, 235, 190]
+→ [0, 232.0, 189.1] (3.1). Every other bone and socket (the spine, the legs, the paws and `socket_paw_*`, the tail)
+is where it was. The `proportions` guidance follows the V3 head (`headWidth` 0.143, `earTipHeight` 0.395; 0.13 and
+0.42 before). Measured with the definitions of the table below (one script for both builds, not shipped): ear tip 0.406 / 0.409 /
+0.406, nose to rump 0.581 / 0.584 / 0.578, withers 0.328 / 0.330 / 0.329, head width 0.187 / 0.188 / 0.175 (Mango /
+Cash / base; e9c2f11 0.432 / 0.433 / 0.432, 0.579 / 0.576 / 0.577, 0.328 / 0.335 / 0.331, 0.170 / 0.167 / 0.155).
 
 V2 moved one rest position: the `jaw` bone, from [0, 0.305, 0.232] to [0, 0.313, 0.226] (8 mm up and 6 mm back, toward
 the ear base; same name and parent; see V2 above). cats3: none to the bone names, hierarchy, rest positions or sockets, the mesh names or the first nine morph names; the morph

@@ -40,7 +40,7 @@ tag = _opt("tag", variant + ("_head" if head_only else ""))
 views = _opt("views", "face,face34,faceside" if head_only else "front,side,q34,back,face,face34").split(",")
 
 bl.clear_scene()
-J = contract.joints()
+J = contract.authoring_joints()   # V3: the V2 authoring frame (headset.py)
 t0 = time.perf_counter()
 node, L = anatomy.build_body(J, variant, round_body=opt["round"], round_head=build.hero_round_head(opt, variant), tail_fluff=opt["tail_fluff"],
                              hero=True)

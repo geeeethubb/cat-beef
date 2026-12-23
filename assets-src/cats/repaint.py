@@ -135,7 +135,7 @@ def main():
         out = args[args.index("--out") + 1]
     ss = 1 if "--fast" in args else 2
     os.makedirs(out, exist_ok=True)
-    J = contract.joints()
+    J = contract.authoring_joints()   # V3: the V2 authoring frame (headset.py)
     cache = {}
     jpgs = {}
     for coat in coats:

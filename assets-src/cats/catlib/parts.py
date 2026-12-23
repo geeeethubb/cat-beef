@@ -65,6 +65,13 @@ def eyeball(L, side, seg=20, rings=12):
                 aux=None)
 
 
+# V3 (CatBeef-V3 PROMPTS.md: "define small chin and eyelids"; art 01): Mango's heavy scowl. A lower rest edge (12
+# degrees before) puts more lid over the eye at every acting value, and a steeper pre-tilt (10 before) drops the
+# inner corner toward the nose, so even his rest face glowers. Both stay inside the range the closed lid was checked
+# over (cats4: 4 / 17 before, 12 / 10 after), so the blink still covers the window.
+LID_SHAPE = {"mango": dict(edge_deg=8.0, pre_tilt_deg=15.0)}
+
+
 def lid(L, side, edge_deg=12.0, pre_tilt_deg=10.0, seg=24, rings=10):
     """Upper-lid shell: spherical cap above a plane through the eye centre.
 
@@ -330,7 +337,10 @@ def chain_guide(L, J, sdf_sample, n=24, offset=0.010):
     the runtime chest collider, and a third of it vanished into the chest (6550-6583 ms). 10 mm gives 437.4 mm.
     """
     sc = J["socket_chain"]
-    c = np.array([0.0, 0.287, 0.152])
+    # V3 (CatBeef-V3 PROMPTS.md: "the collar rides the shoulder line"; art 01): the loop's plane leans back so its
+    # back runs over the withers and its sides over the shoulder blades, the base of the short V3 neck, instead of
+    # climbing the scruff (V2: centre (0, 0.287, 0.152)); its front still passes under the throat at socket_chain
+    c = np.array([0.0, 0.278, 0.140])
     front = normalize(sc - c)
     side = np.array([1.0, 0.0, 0.0])
     pts = []

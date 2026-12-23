@@ -128,8 +128,10 @@ def landmarks(J):
         L["ear_up_" + side] = up
         L["ear_fwd_" + side] = fwd
         L["ear_v_" + side] = v
-    L["ear_h"] = 0.0530
-    L["ear_pts"] = [(0.0, -0.0246), (0.0, 0.0298), (L["ear_h"], -0.0012)]  # (u, v): inner base, outer base, tip
+    # V3 (art 01: big round heads, ears set at the corners, not tall): the ear 8% shorter and 4% narrower before the
+    # head set (headset.py) scales the head 1.10, so it ends 1% taller and 6% wider than V2's on a 10% bigger head
+    L["ear_h"] = 0.0530 * EAR_SCALE[0]
+    L["ear_pts"] = [(0.0, -0.0246 * EAR_SCALE[1]), (0.0, 0.0298 * EAR_SCALE[1]), (L["ear_h"], -0.0012 * EAR_SCALE[1])]  # (u, v): inner base, outer base, tip
     return L
 
 
@@ -291,17 +293,22 @@ class EarPlate(Custom):
         super().__init__(fn, B - ext, B + ext)
 
 
+EAR_SCALE = (0.92, 0.96)   # V3: ear height, base width (see landmarks)
+
+
 def ear_node(L, side, variant):
     s = 1.0 if side == "L" else -1.0
     R_e = ear_frame(L, side)
     ear = Node("ear_" + side)
     ear.add(EarPlate(L, side, t_base=0.0124, t_tip=0.0058, rnd=0.0018))
     # inner-ear hollow (pink): deep cup that leaves a thick rim around it (art 01)
-    Bc = L["ear_B_" + side] + L["ear_up_" + side] * 0.0234 + L["ear_fwd_" + side] * 0.0101 + L["ear_v_" + side] * 0.0026
+    eu, ev = EAR_SCALE
+    Bc = L["ear_B_" + side] + L["ear_up_" + side] * 0.0234 * eu + L["ear_fwd_" + side] * 0.0101 + L["ear_v_" + side] * 0.0026 * ev
     R_c = np.stack([L["ear_v_" + side], L["ear_up_" + side], L["ear_fwd_" + side]])
-    ear.sub(Ellipsoid(Bc, (0.0150, 0.0272, 0.0101), R_c), 0.0022)
+    ear.sub(Ellipsoid(Bc, (0.0150 * ev, 0.0272 * eu, 0.0101), R_c), 0.0022)
     if variant == "cash" and side == "L":
-        # the ragged double bite out of the outer edge near the tip (art 01)
+        # the ragged double bite out of the outer edge near the tip (art 01); V3: deeper (7.4 / 5.8 mm before), so the
+        # notch reads at game framing
         (u0, v0), (u1, v1) = L["ear_pts"][1], L["ear_pts"][2]
         ex, ey = (u1 - u0), (v1 - v0)
         el = math.hypot(ex, ey)
@@ -309,7 +316,7 @@ def ear_node(L, side, variant):
         nx, ny = ey, -ex
         if ny < 0:
             nx, ny = -nx, -ny
-        for t, depth, half, skew in ((0.56, 0.0074, 0.0042, 0.0012), (0.76, 0.0058, 0.0034, -0.0008)):
+        for t, depth, half, skew in ((0.56, 0.0100, 0.0052, 0.0012), (0.76, 0.0072, 0.0040, -0.0008)):
             pu, pv = u0 + (u1 - u0) * t, v0 + (v1 - v0) * t
             apex = (pu - nx * depth + ex * skew, pv - ny * depth + ey * skew)
             a1 = (pu + ex * half + nx * 0.005, pv + ey * half + ny * 0.005)
@@ -416,20 +423,21 @@ def _hero_torso(hv):
                 (0, 0.7, 0.7), (0, 0.7, -0.7), (0, -0.7, 0.7), (0, -0.7, -0.7),
                 (0.55, 0.55, 0.62), (-0.55, 0.55, 0.62), (0.55, -0.55, 0.62), (-0.55, -0.55, 0.62),
                 (0.55, 0.55, -0.62), (-0.55, 0.55, -0.62), (0.55, -0.55, -0.62), (-0.55, -0.55, -0.62)]
-    # cats4 (c4-3, art 01, 02, 08): a deeper, broader barrel and a brisket that pushes forward and down past the
-    # elbows, fuller loins and croup, so the torso stops reading as a long tube between thin legs
-    torso.add(Gem(_pl((0, 0.2110, 0.060), (0, 0.2150, 0.056)), _pl((0.0700 * hv, 0.0870, 0.108), (0.0640 * hv, 0.0800, 0.110)), dirs=rib_dirs, shrink=0.965, k=0.002))   # ribs
+    # V3 (CatBeef-V3 art 01, every cat): a heavy street tom's barrel, broad and deep, its floor low between the
+    # elbows (the forelegs show from the elbow down, about a quarter of the shoulder height), a low round belly and
+    # a wide croup: the cats4 barrel (0.070 x 0.087 x 0.108 at y 0.211) read as a long tube on stilts
+    torso.add(Gem((0, 0.2030, 0.052), (0.0880 * hv, 0.0990, 0.1180), dirs=rib_dirs, shrink=0.965, k=0.002))   # ribs
     # the keel of the chest: deep and narrow between the elbows, its front the breastbone under the throat
     keel = [((1, 0.0, 0), 0.97), ((-1, 0.0, 0), 0.97), (0, -1, 0.05), (0, 0.3, 1), (0, 1, 0), (0, 0, -1),
             (0.7, -0.7, 0.1), (-0.7, -0.7, 0.1), (0.6, -0.45, 0.65), (-0.6, -0.45, 0.65), (0.7, 0.2, 0.7), (-0.7, 0.2, 0.7),
             (0, -0.6, 0.8), (0, -0.7, -0.7)]
-    torso.add(Gem(_pl((0, 0.1660, 0.140), (0, 0.1720, 0.136)), _pl((0.0500 * hv, 0.0650, 0.0580), (0.0440 * hv, 0.0600, 0.0520)), dirs=keel, shrink=0.965, k=0.002), 0.024)
-    torso.add(Gem((0, 0.2225, -0.068), _pl((0.0570 * hv, 0.0535, 0.0900), (0.0520 * hv, 0.0500, 0.0900)), dirs=26, shrink=0.965, k=0.002), 0.030)   # waist
-    torso.add(Gem((0, 0.1920, -0.106), (0.0360, 0.0200, 0.0520), dirs=14, shrink=0.95, k=0.002), 0.030)      # small pouch (V2: a softer tuck)
-    torso.add(Gem((0, 0.2330, -0.182), _pl((0.0625 * hv, 0.0520, 0.0800), (0.0575 * hv, 0.0485, 0.0780)), dirs=rib_dirs, shrink=0.965, k=0.002), 0.030)  # croup
-    torso.add(TaperPrism((0, 0.2470, 0.118), (0, 0.2440, -0.212), 0.0320, 0.0280, n=6, up=(0, 1, 0), phase=0.0), 0.022)  # back
-    for s, side in _sides():   # flat flanks: long side planes over the ribs (art 02, 06)
-        torso.sub(Chisel(_pl((s * 0.0655 * hv, 0.210, 0.048), (s * 0.0595 * hv, 0.212, 0.045)), (s, 0.06, 0.03), _pl((s * 0.0700 * hv, 0.210, 0.048), (s * 0.0640 * hv, 0.212, 0.045)), _pl((0.014, 0.052, 0.080), (0.014, 0.050, 0.080))), 0.004)
+    torso.add(Gem((0, 0.1530, 0.142), (0.0660 * hv, 0.0760, 0.0640), dirs=keel, shrink=0.965, k=0.002), 0.026)
+    torso.add(Gem((0, 0.2050, -0.066), (0.0800 * hv, 0.0820, 0.1000), dirs=26, shrink=0.965, k=0.002), 0.034)   # belly
+    torso.add(Gem((0, 0.1600, -0.098), (0.0560, 0.0420, 0.0700), dirs=14, shrink=0.95, k=0.002), 0.034)      # the low pouch
+    torso.add(Gem((0, 0.2280, -0.180), (0.0740 * hv, 0.0620, 0.0860), dirs=rib_dirs, shrink=0.965, k=0.002), 0.032)  # croup
+    torso.add(TaperPrism((0, 0.2540, 0.118), (0, 0.2480, -0.212), 0.0400, 0.0340, n=6, up=(0, 1, 0), phase=0.0), 0.024)  # back
+    for s, side in _sides():   # the flanks: long, gently flattened sides over the ribs
+        torso.sub(Chisel((s * 0.0835 * hv, 0.200, 0.040), (s, 0.06, 0.03), (s * 0.0880 * hv, 0.200, 0.040), (0.016, 0.060, 0.090)), 0.004)
     return torso
 
 
@@ -445,28 +453,30 @@ def _hero_foreleg(J, s, side, hv, blade=True):
     R_blade = rot_from_axes(np.array([s, 0.0, 0.0]), -blade_axis)
     leg = Node("fore_" + side)
     # cats4 (c4-3, art 01, 03, 12): sturdy forelegs, the forearm nearly as wide as the paw (no thin sticks)
-    leg.add(Gem((sc_top + sh) / 2 + np.array([s * 0.0040, 0.004, -0.006]), _pl((0.0225 * hv, 0.052, 0.036), (0.0205 * hv, 0.050, 0.034)), R_blade, dirs=14, shrink=0.95))
-    leg.add(Gem(np.array([s * 0.0565, 0.1965, 0.1215]), _pl((0.0300 * hv, 0.0470, 0.0390), (0.0275 * hv, 0.0440, 0.0360)), dirs=18, shrink=0.95), 0.012)   # shoulder
+    # V3 (CatBeef-V3 art 01): heavy shoulders that rise round the neck, thick shaped forelegs (a broad upper arm and
+    # triceps, a forearm that swells at the front below the elbow and narrows to a sturdy wrist) and big round paws
+    leg.add(Gem((sc_top + sh) / 2 + np.array([s * 0.0050, 0.006, -0.006]), (0.0300 * hv, 0.0600, 0.0440), R_blade, dirs=14, shrink=0.95))
+    leg.add(Gem(np.array([s * 0.0600, 0.1950, 0.1220]), (0.0400 * hv, 0.0560, 0.0480), dirs=18, shrink=0.95), 0.014)   # shoulder
     # V2 (ART.md: "a shoulder blade sliding under skin"): the blade's top edge beside the withers, a faceted ridge about
     # 2 cm above and 1 cm behind the scapula joint. Measured on mango.glb: the back rises 6-9 mm at 4-5 cm off the
     # spine (z 8-15 cm) and 1-2 mm at the spine, so a shallow groove runs between the blades; those vertices carry
     # about 0.7 scapula_* weight (rig.LIMB_RULES), so the ridge rides the scapula when a pose moves it (the reach, the
     # guard). Cash has none: his build with it fell back to a convex UV pack (1238 overlapping texels, 8% fewer px/cm)
     if blade:
-        leg.add(Gem(np.array([s * 0.0400, 0.2865, 0.1100]), (0.0105 * hv, 0.0095, 0.0240), rot_euler(rx=-6.0), dirs=14, shrink=0.96), 0.010)
-    leg.add(TaperPrism(sh, el, _pl(0.0335, 0.0310) * hv, _pl(0.0245, 0.0215), n=6, up=(0, 0, 1), phase=0.0), 0.010)                         # upper arm
-    tri_c = np.array([s * 0.0565, 0.1560, 0.1030])
-    leg.add(Gem(tri_c, _pl((0.0240 * hv, 0.0445, 0.0260), (0.0215 * hv, 0.0420, 0.0235)), rot_from_axes(np.array([s, 0, 0.0]), normalize(sh - el)), dirs=14, shrink=0.95), 0.010)
-    leg.add(Gem(np.array([s * 0.0570, 0.1180, 0.1060]), _pl((0.0135, 0.0140, 0.0135), (0.0120, 0.0130, 0.0125)), dirs=14, shrink=0.97), 0.005)   # elbow point
-    # forearm: six-sided, flat front, tapering to the wrist
-    leg.add(TaperPrism(el + np.array([0, 0, 0.002]), wr + np.array([0, 0.006, -0.002]), _pl(0.0244, 0.0218), _pl(0.0190, 0.0162), n=6, up=(0, 0, 1), phase=0.0), 0.0)
-    leg.add(Gem(np.array([s * 0.0575, 0.0905, 0.1205]), _pl((0.0226, 0.0350, 0.0210), (0.0200, 0.0340, 0.0185)), dirs=14, shrink=0.95), 0.010)
-    leg.add(Gem(wr + np.array([0, 0.0045, 0.004]), _pl((0.0186, 0.0110, 0.0188), (0.0168, 0.0105, 0.0172)), dirs=14, shrink=0.96), 0.007)   # wrist
+        leg.add(Gem(np.array([s * 0.0420, 0.2925, 0.1100]), (0.0120 * hv, 0.0105, 0.0260), rot_euler(rx=-6.0), dirs=14, shrink=0.96), 0.010)
+    leg.add(TaperPrism(sh, el, 0.0440 * hv, 0.0320, n=6, up=(0, 0, 1), phase=0.0), 0.012)                         # upper arm
+    tri_c = np.array([s * 0.0590, 0.1560, 0.1010])
+    leg.add(Gem(tri_c, (0.0330 * hv, 0.0520, 0.0340), rot_from_axes(np.array([s, 0, 0.0]), normalize(sh - el)), dirs=14, shrink=0.95), 0.012)
+    leg.add(Gem(np.array([s * 0.0590, 0.1170, 0.1050]), (0.0175, 0.0180, 0.0175), dirs=14, shrink=0.97), 0.006)   # elbow point
+    # forearm: thick, its front swelling below the elbow, tapering to a sturdy wrist (no tube)
+    leg.add(TaperPrism(el + np.array([0, 0, 0.002]), wr + np.array([0, 0.006, -0.002]), 0.0315, 0.0250, n=6, up=(0, 0, 1), phase=0.0), 0.004)
+    leg.add(Gem(np.array([s * 0.0590, 0.0900, 0.1220]), (0.0300, 0.0400, 0.0285), dirs=14, shrink=0.95), 0.012)
+    leg.add(Gem(wr + np.array([0, 0.0055, 0.004]), (0.0245, 0.0140, 0.0245), dirs=14, shrink=0.96), 0.008)   # wrist
     paw = Node("forepaw_" + side)
     cx = s * 0.0565
-    _paw(paw, np.array([cx, 0.0210, 0.1430]), (0.0272, 0.0210, 0.0325), 0.1625, (0.0084, 0.0122, 0.0134),
-         ((-0.0200, -0.0040), (-0.0067, 0.0036), (0.0067, 0.0036), (0.0200, -0.0040)), 0.0128, s)
-    leg.add(paw, 0.011)
+    _paw(paw, np.array([cx, 0.0245, 0.1440]), (0.0335, 0.0245, 0.0390), 0.1650, (0.0104, 0.0150, 0.0160),
+         ((-0.0245, -0.0045), (-0.0082, 0.0040), (0.0082, 0.0040), (0.0245, -0.0045)), 0.0150, s)
+    leg.add(paw, 0.012)
     return leg
 
 
@@ -483,22 +493,23 @@ def _hero_hindleg(J, s, side, hv):
                    (0.7, 0.7, 0), (-0.7, 0.7, 0), (0.7, -0.7, 0), (-0.7, -0.7, 0), (0.7, 0, 0.7), (0.7, 0, -0.7),
                    (-0.7, 0, 0.7), (-0.7, 0, -0.7), (0, 0.7, 0.7), (0, 0.7, -0.7), (0, -0.7, 0.7), (0, -0.7, -0.7)]
     # cats4 (c4-3, art 02, 08): full haunches and a sturdy gaskin and hock
-    leg.add(Gem(np.array([s * _pl(0.0515, 0.0500), 0.1930, -0.1680]), _pl((0.0375 * hv, 0.0640, 0.0650), (0.0325 * hv, 0.0590, 0.0600)), R_th, dirs=haunch_dirs, shrink=0.95))
-    leg.add(TaperPrism(hip + np.array([s * 0.002, 0.0, -0.004]), kn + np.array([0, 0.0, 0.002]), _pl(0.0385, 0.0350), _pl(0.0240, 0.0212), n=6, up=(0, 0, 1)), 0.014)
-    leg.add(TaperPrism(kn, hk, _pl(0.0258, 0.0232), _pl(0.0158, 0.0140), n=6, up=(0, 0, -1)), 0.0)
+    # V3 (art 01): big round haunches, a thick gaskin and hock, broad hind paws
+    leg.add(Gem(np.array([s * 0.0560, 0.1920, -0.1660]), (0.0470 * hv, 0.0740, 0.0740), R_th, dirs=haunch_dirs, shrink=0.95))
+    leg.add(TaperPrism(hip + np.array([s * 0.002, 0.0, -0.004]), kn + np.array([0, 0.0, 0.002]), 0.0470, 0.0290, n=6, up=(0, 0, 1)), 0.014)
+    leg.add(TaperPrism(kn, hk, 0.0310, 0.0190, n=6, up=(0, 0, -1)), 0.004)
     shin = normalize(hk - kn)
-    leg.add(Gem(np.array([s * 0.0500, 0.1050, -0.1600]), _pl((0.0208, 0.0335, 0.0235), (0.0185, 0.0320, 0.0210)), rot_from_axes(np.array([s, 0, 0.0]), -shin), dirs=14, shrink=0.95), 0.009)
-    leg.add(Gem(hk + np.array([0, 0.002, 0.0]), _pl((0.0118, 0.0118, 0.0118), (0.0108, 0.0108, 0.0108)), dirs=14, shrink=0.97), 0.0)
+    leg.add(Gem(np.array([s * 0.0500, 0.1050, -0.1600]), (0.0265, 0.0380, 0.0295), rot_from_axes(np.array([s, 0, 0.0]), -shin), dirs=14, shrink=0.95), 0.010)
+    leg.add(Gem(hk + np.array([0, 0.002, 0.0]), (0.0148, 0.0148, 0.0148), dirs=14, shrink=0.97), 0.002)
     # V2: a distinct hock, the heel point (calcaneus) standing out behind the joint with the tendon running up
     # from it into the gaskin
-    leg.add(Gem(hk + np.array([0, 0.0050, -0.0100]), (0.0075, 0.0120, 0.0078), rot_euler(rx=-25.0), dirs=14, shrink=0.96), 0.0035)
-    leg.add(TaperPrism(hk + np.array([0, 0.010, -0.010]), kn + np.array([0, -0.0095, -0.037]), 0.0050, 0.0085, n=5, up=(0, 0, -1)), 0.0060)
-    leg.add(TaperPrism(hk, ft + np.array([0, 0.006, 0.002]), _pl(0.0146, 0.0132), _pl(0.0164, 0.0150), n=6, up=(0, 0, 1)), 0.0)
+    leg.add(Gem(hk + np.array([0, 0.0050, -0.0105]), (0.0092, 0.0140, 0.0095), rot_euler(rx=-25.0), dirs=14, shrink=0.96), 0.0040)
+    leg.add(TaperPrism(hk + np.array([0, 0.010, -0.010]), kn + np.array([0, -0.0095, -0.037]), 0.0060, 0.0100, n=5, up=(0, 0, -1)), 0.0060)
+    leg.add(TaperPrism(hk, ft + np.array([0, 0.006, 0.002]), 0.0185, 0.0200, n=6, up=(0, 0, 1)), 0.003)
     paw = Node("hindpaw_" + side)
     cx = s * 0.0505
-    _paw(paw, np.array([cx, 0.0195, -0.1585]), (0.0250, 0.0195, 0.0300), -0.1405, (0.0076, 0.0110, 0.0120),
-         ((-0.0184, -0.0034), (-0.0062, 0.0032), (0.0062, 0.0032), (0.0184, -0.0034)), 0.0122, s)
-    leg.add(paw, 0.009)
+    _paw(paw, np.array([cx, 0.0225, -0.1585]), (0.0305, 0.0225, 0.0360), -0.1395, (0.0094, 0.0136, 0.0146),
+         ((-0.0222, -0.0038), (-0.0074, 0.0036), (0.0074, 0.0036), (0.0222, -0.0038)), 0.0146, s)
+    leg.add(paw, 0.010)
     return leg
 
 
@@ -506,11 +517,12 @@ def _hero_neck(hv, variant):
     """Neck under a fur ruff (art 02, 03): a slimmer column, the scruff lower, the throat full; Mango's chest ruff
     fluffs out under the chain (the chain guide is traced on the neck without the ruff tips, so it sinks in)."""
     neck = Node("neck")
-    # cats4 (c4-3, art 01, 03, 08): a thick neck under the ruff
-    neck.add(TaperPrism((0, 0.2335, 0.118), (0, 0.3100, 0.205), _pl(0.0545, 0.0505) * hv, _pl(0.0500, 0.0465) * hv, n=8, up=(0, 1, 0), phase=22.5))
-    neck.add(Gem((0, 0.2990, 0.1640), _pl((0.0485 * hv, 0.0365, 0.0510), (0.0445 * hv, 0.0340, 0.0490)), dirs=18, shrink=0.95), 0.018)    # scruff
-    neck.add(Gem((0, 0.2560, 0.2010), _pl((0.0460 * hv, 0.0355, 0.0400), (0.0420 * hv, 0.0330, 0.0380)), dirs=18, shrink=0.95), 0.018)    # throat
-    neck.add(Gem((0, 0.2700, 0.2230), _pl((0.0440 * hv, 0.0265, 0.0390), (0.0410 * hv, 0.0250, 0.0380)), dirs=18, shrink=0.95), 0.020)    # under the jowls
+    # V3 (art 01): a short, thick neck (headset.py lowers the head onto it) under a broad scruff that rises between
+    # the shoulder blades, a full throat
+    neck.add(TaperPrism((0, 0.2335, 0.118), (0, 0.3100, 0.205), 0.0640 * hv, 0.0600 * hv, n=8, up=(0, 1, 0), phase=22.5))
+    neck.add(Gem((0, 0.3020, 0.1600), (0.0600 * hv, 0.0420, 0.0580), dirs=18, shrink=0.95), 0.018)    # scruff
+    neck.add(Gem((0, 0.2540, 0.2020), (0.0560 * hv, 0.0400, 0.0450), dirs=18, shrink=0.95), 0.018)    # throat
+    neck.add(Gem((0, 0.2700, 0.2230), (0.0520 * hv, 0.0290, 0.0420), dirs=18, shrink=0.95), 0.020)    # under the jowls
     return neck
 
 
@@ -522,7 +534,7 @@ def _chest_ruff(hv, heavy):
     other way, its foot stood 2 cm proud of the chest, a shelf whose shadow was the horizontal chest crease of the
     finisher wind-up), and the points follow the chest down instead of hanging off it."""
     ruff = Node("ruff")
-    RF = RUFF if PLUSH else RUFF_CATS3
+    RF = RUFF   # V3: the broad chest's ruff on every cat (RUFF_CATS3, the cats3 ruff, is kept for reference)
     ruff.add(Ellipsoid(RF["c"], (RF["r"][0] * hv, RF["r"][1], RF["r"][2]), rot_euler(rx=RF["rx"])))
     for x, y, z, ln, r in RF["pts"]:
         for s in ((1.0,) if x == 0.0 else (1.0, -1.0)):
@@ -537,8 +549,11 @@ def _chest_ruff(hv, heavy):
 # (the fighters; cat_base keeps RUFF_CATS3)
 RUFF_CATS3 = dict(c=(0.0, 0.2180, 0.1930), r=(0.0400, 0.0520, 0.0205), rx=36.0, k=0.022, tip_back=0.55, tip_r=0.0040, pt_k=0.012,
                   pts=((0.0, 0.1880, 0.1990, 0.0140, 0.0110), (0.0215, 0.1920, 0.1950, 0.0120, 0.0100)))
-RUFF = dict(c=(0.0, 0.2170, 0.1970), r=(0.0460, 0.0560, 0.0240), rx=36.0, k=0.022, tip_back=0.55, tip_r=0.0045, pt_k=0.012,
-            pts=((0.0, 0.1860, 0.2030, 0.0160, 0.0120), (0.0240, 0.1900, 0.1990, 0.0140, 0.0110)))
+RUFF_CATS4 = dict(c=(0.0, 0.2170, 0.1970), r=(0.0460, 0.0560, 0.0240), rx=36.0, k=0.022, tip_back=0.55, tip_r=0.0045, pt_k=0.012,
+                  pts=((0.0, 0.1860, 0.2030, 0.0160, 0.0120), (0.0240, 0.1900, 0.1990, 0.0140, 0.0110)))
+# V3 (art 01): the broad, deep chest's ruff, wider and fuller over the lower keel
+RUFF = dict(c=(0.0, 0.2120, 0.2030), r=(0.0600, 0.0640, 0.0300), rx=36.0, k=0.024, tip_back=0.55, tip_r=0.0050, pt_k=0.012,
+            pts=((0.0, 0.1800, 0.2080, 0.0160, 0.0130), (0.0280, 0.1840, 0.2040, 0.0140, 0.0120)))
 
 
 class TuftTube(Custom):
@@ -906,6 +921,9 @@ def head_node(L, J, variant, hero=False):
         # face mass: the face plane round the eyes comes forward to the eyeballs, so they sit in almond sockets
         # under the brow instead of bulging from rings with a crease (the eye bags) below them
         head.add(Ellipsoid((0, 0.3380, 0.2620), (0.0500, 0.0300, 0.0340)), 0.012)
+    # V3 (art 01, "round the cheek pads into the face", no faceted cheeks): the jowls are rounder volumes
+    head_round = _sdf.ROUND
+    _sdf.ROUND = max(head_round, 0.80)
     for s, side in _sides():
         # jowl: the big tomcat cheek mass, flat side plane and a flat front plane under the eye
         jw = [((s, 0.05, -0.45 if wedge else 0.0), 0.97), (s * 0.75, -0.65, 0.05), (0, -1, 0.1), ((s * 0.25, -0.1, 1), 0.96), (s * 0.7, 0.0, 0.7),
@@ -925,6 +943,13 @@ def head_node(L, J, variant, hero=False):
             head.add(Gem(np.array([s * 0.0380, 0.3325, 0.2590]), (0.0178, 0.0122, 0.0212), dirs=14, shrink=0.95), 0.008)
         else:
             head.add(Gem(np.array([s * 0.0405, 0.3325, 0.2575]), (0.0192, 0.0122, 0.0212), dirs=14, shrink=0.95), 0.008)
+        if hero:
+            # V3 (art 01; PROMPTS.md: Cash's "cheek arches into the ear base"): a soft mass up the side of the head
+            # from the top of the jowl to under the outer ear base, so the outline runs round from the jowl to the
+            # ear instead of pinching in at the temple
+            x0 = 0.0560 if wedge else 0.0600
+            head.add(RoundCone(np.array([s * x0, 0.3180, 0.2320]), np.array([s * (x0 + 0.002), 0.3620, 0.2140]), 0.0170, 0.0120), 0.014)
+    _sdf.ROUND = head_round
     if hero:
         # cheek ruffs (art 03, 08): behind the jowls under the ears (behind the jaw hinge, so the jaw never pulls
         # on them), one mass per side with soft spikes
@@ -949,6 +974,9 @@ def head_node(L, J, variant, hero=False):
         if wedge:
             # round whisker pads melted into the wedge and the cheeks (no box planes, no crease round them)
             head.add(Ellipsoid(L["pad_c_" + side] + np.array([s * 0.0002, 0.0002, -0.0036]), (0.0150, 0.0118, 0.0126), R_pad), 0.0105)
+        elif hero:
+            # V3 (art 01): Mango's round whisker pads melted into the face (the faceted pad blocks read as boxes)
+            head.add(Ellipsoid(L["pad_c_" + side] + np.array([s * 0.0018, -0.0002, -0.0032]), (0.0172, 0.0128, 0.0134), R_pad), 0.0095)
         else:
             head.add(Gem(L["pad_c_" + side] + np.array([s * 0.0022, -0.0002, -0.0030]), (0.0178, 0.0128, 0.0132), R_pad, dirs=pad_dirs,
                          shrink=0.975, k=0.0012), 0.0070)
@@ -985,6 +1013,13 @@ def head_node(L, J, variant, hero=False):
         for s, side in _sides():   # jaw line: a slimmer bar converging on the narrow chin
             head.add(TaperPrism(np.array([s * 0.0075, 0.2885, 0.2735]), np.array([s * 0.0385, 0.2945, 0.2335]), 0.0080, 0.0140 * hj,
                                 n=6, up=(0, -1, 0.2)), 0.010)
+    elif hero:
+        # V3 (art 01): Mango's small, round chin under the pads (the squared chin block read as a box); it keeps the
+        # old block's front, so the lower lip still covers the lower incisors at rest
+        head.add(Ellipsoid(L["chin"] + np.array([0, 0.0016, -0.0085]), (0.0122, 0.0090, 0.0118), rot_euler(rx=8.0)), 0.0065)
+        for s, side in _sides():   # jaw line: a bar from the chin back to the lower jowl
+            head.add(TaperPrism(np.array([s * 0.0095, 0.2875, 0.2770]), np.array([s * 0.0405, 0.2935, 0.2335]), 0.0095, 0.0145 * hj,
+                                n=5, up=(0, -1, 0.2)), 0.009)
     else:
         # squared chin: flat front and underside
         ch = [((0, -0.1, 1), 0.95), ((0, -1, 0.15), 0.95), (1, -0.2, 0.4), (-1, -0.2, 0.4), (0, -0.7, 0.7), (0.6, -0.3, 0.7),
@@ -1014,8 +1049,9 @@ def head_node(L, J, variant, hero=False):
                 c = (b_out + b_in) / 2 - nb * 0.0002
                 head.add(Gem(c, (half, 0.0086, 0.0094), rot_from_axes(ax, nb), dirs=14, shrink=0.95), 0.0080)
             else:
-                c = (b_out + b_in) / 2 - nb * 0.0008
-                head.add(Ellipsoid(c, (half, 0.0074, 0.0082), rot_from_axes(ax, nb)), 0.009)
+                # V3 (art 01): Mango's heavier scowling brow over the almond
+                c = (b_out + b_in) / 2 - nb * 0.0004
+                head.add(Ellipsoid(c, (half, 0.0084, 0.0092), rot_from_axes(ax, nb)), 0.009)
         for s, side in _sides():
             head.add(Sphere(L["eye_c_" + side], L["eye_rim"]), 0.004)
     else:

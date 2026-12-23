@@ -21,6 +21,12 @@ HEAD_R = np.array([0.072, 0.075, 0.075])
 # (max angle from the chart's mean normal deg, max chart area m^2)
 CHARTS = {"body": (75.0, 0.060), "head": (62.0, 0.0080), "face": (50.0, 0.0030), "paws": (65.0, 0.0040)}
 MIN_AREA = {"body": 0.0008, "head": 0.00015}
+# V3: when set (build.UV_MIDLINE_SPLIT, per cat), no body chart crosses the midline behind the belly and below the
+# croup (z < MIDLINE_ZY[0], y < MIDLINE_ZY[1], authoring frame): on the V3 Cash the heavy haunches turned the crotch
+# into a deep saddle, and one chart grown across it from the right hind leg to the inside of the left folded over
+# itself in the unwrap (2,442 to 3,425 shared texels in every pack and at every chart angle tried)
+MIDLINE_SPLIT = False
+MIDLINE_ZY = (-0.06, 0.20)
 
 
 def _zones(C):
@@ -82,9 +88,15 @@ def region_graph(T, region):
 
 def charts_from_regions(P, T, region, head, ang_deg, amax, min_area, smooth_passes=4):
     """Grow charts over the plane regions (their borders are straight, so chart outlines are too)."""
-    Nr, _, Ar = facets.region_planes(P, T, region)
+    Nr, Cr, Ar = facets.region_planes(P, T, region)
     K = len(Nr)
     hr = np.bincount(region, head.astype(np.float64), K) > 0.5 * np.bincount(region, minlength=K)
+    # the join key: head / body, and with MIDLINE_SPLIT the side of the midline in the hind saddle
+    side = np.zeros(K)
+    if MIDLINE_SPLIT:
+        hind = (Cr[:, 2] < MIDLINE_ZY[0]) & (Cr[:, 1] < MIDLINE_ZY[1])
+        side = np.where(hind, np.sign(np.where(np.abs(Cr[:, 0]) > 0.004, Cr[:, 0], 0.0)) + 2.0, 0.0)
+    hr = hr.astype(np.float64) * 10.0 + side
     cosl = np.cos(np.radians(ang_deg))
     adj = region_graph(T, region)
     lab = np.full(K, -1, np.int64)

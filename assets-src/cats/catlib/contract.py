@@ -33,6 +33,13 @@ def joints(contract=None):
     return {b["name"]: np.array(b["pos"], np.float64) for b in c["bones"]}
 
 
+def authoring_joints():
+    """The joints on the V2 authoring frame that the anatomy, the parts, the painter and the rig work in: the
+    contract's shipped (V3) rest positions taken back through the head set (headset.py, build.py)."""
+    from . import headset
+    return joints(headset.authoring_contract(load_contract()))
+
+
 def gl_to_bl(p):
     p = np.asarray(p, np.float64)
     if p.ndim == 1:

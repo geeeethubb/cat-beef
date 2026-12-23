@@ -38,7 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy  # noqa: E402
 import numpy as np  # noqa: E402
 
-from catlib import anatomy, atlas, bake, bl, coatpaint, contract, export, mesher, paint, parts, planes, rig, sdf  # noqa: E402
+from catlib import anatomy, atlas, bake, bl, coatpaint, contract, export, headset, mesher, paint, parts, planes, rig, sdf  # noqa: E402
 from catlib.contract import bl_to_gl, gl_to_bl  # noqa: E402
 
 T = {}
@@ -436,6 +436,8 @@ def _pack(objs, margin, shape="CONCAVE"):
 
 
 UV_OVERLAP_MAX = 200   # texels at 1024 shared by two triangles that still keep the concave pack (see unwrap_atlas)
+UV_RECHART_DEG = (68.0, 61.0)   # V3: flatter body charts to try when both packs still overlap (CHARTS["body"] 75)
+UV_MIDLINE_SPLIT = ("cash",)    # V3: cats whose body charts never cross the hind midline (atlas.MIDLINE_SPLIT)
 
 
 def uv_overlap(objs, res=1024):
@@ -468,12 +470,8 @@ def uv_overlap(objs, res=1024):
     return int(((cnt > 1) & body).sum())
 
 
-def unwrap_atlas(body, extras, L, head_density=1.8, margin=0.0035, mouth_moat=0.006):
-    """Body: charts + seams + angle-based unwrap (catlib/atlas), one texel density per zone.
-    Lids: their own single azimuthal island (parts.lid). Mouth: smart projection.
-    Then everything is packed into one atlas. The mouth's many small islands (red gums, white teeth, pink tongue)
-    get an extra moat of `mouth_moat` so their colours do not bleed into a neighbouring fur chart through
-    mipmaps and JPEG chroma subsampling."""
+def _atlas_pass(body, extras, head_density, margin, mouth_moat):
+    """One chart + unwrap + pack pass of unwrap_atlas (see there)."""
     lab, head, st = atlas.body_atlas(body)
     ref = atlas.normalize_density(body, lab, head, head_density)
     for ob, dens in extras:
@@ -510,6 +508,32 @@ def unwrap_atlas(body, extras, L, head_density=1.8, margin=0.0035, mouth_moat=0.
             pack_all("CONCAVE")
             st["pack_shape"] = "CONCAVE"
     st["uv_overlap"] = uv_overlap(objs)
+    return lab, head, st
+
+
+def unwrap_atlas(body, extras, L, head_density=1.8, margin=0.0035, mouth_moat=0.006):
+    """Body: charts + seams + angle-based unwrap (catlib/atlas), one texel density per zone.
+    Lids: their own single azimuthal island (parts.lid). Mouth: smart projection.
+    Then everything is packed into one atlas. The mouth's many small islands (red gums, white teeth, pink tongue)
+    get an extra moat of `mouth_moat` so their colours do not bleed into a neighbouring fur chart through
+    mipmaps and JPEG chroma subsampling."""
+    # V3: a body chart that folds over itself in the angle-based unwrap survives both packs (the V3 Cash's right hind
+    # leg folded into the crotch: 2442 texels, his white boot painted under the tail); re-chart the body with flatter
+    # charts (CHARTS["body"] angle) until the atlas is clean, keeping the first pass whenever it already is
+    body_chart = atlas.CHARTS["body"]
+    tries = []
+    try:
+        for ang in (body_chart[0],) + tuple(a for a in UV_RECHART_DEG if a < body_chart[0]):
+            atlas.CHARTS["body"] = (ang, body_chart[1])
+            lab, head, st = _atlas_pass(body, extras, head_density, margin, mouth_moat)
+            tries.append([ang, st["uv_overlap"]])
+            if st["uv_overlap"] <= UV_OVERLAP_MAX:
+                break
+    finally:
+        atlas.CHARTS["body"] = body_chart
+    if len(tries) > 1:
+        st["rechart_deg_overlap"] = tries
+    objs = [body] + [o for o, _ in extras]
     # report usage + texel density (px / cm at 1024)
     tot2 = 0.0
     for ob in objs:
@@ -606,7 +630,8 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
         fins, REPORT[geo_variant]["hackle_fins"] = make_hackle_fins(sample, anat)
     t0 = time.perf_counter()
     eyes = {s: make_part("eye_" + s, parts.eyeball(L, s), smooth=True) for s in ("L", "R")}
-    lids = {s: make_part("lid_" + s, parts.lid(L, s), smooth=True) for s in ("L", "R")}
+    lid_kw = parts.LID_SHAPE.get(geo_variant, {}) if hero else {}   # V3: Mango's scowl lids
+    lids = {s: make_part("lid_" + s, parts.lid(L, s, **lid_kw), smooth=True) for s in ("L", "R")}
     mouth = make_part("mouth", parts.mouth(L, hidden_rest=hero))
     wh = make_part("whiskers", dict(parts.whiskers(L), uv=None))   # plain material: no UVs (validator: unused TEXCOORD_0)
     tick(geo_variant + ".parts", t0)
@@ -629,7 +654,12 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
         bake.add_face_centroid_attr(o)
         bake.add_face_centroid_attr(o, "cc")
     extras = [(lids["L"], 1.6), (lids["R"], 1.6), (mouth, 1.4)] + ([(fins, 1.0)] if fins is not None else [])
-    uvinfo = unwrap_atlas(body, extras, L)
+    atlas.MIDLINE_SPLIT = hero and geo_variant in UV_MIDLINE_SPLIT
+    try:
+        uvinfo = unwrap_atlas(body, extras, L)
+    finally:
+        atlas.MIDLINE_SPLIT = False
+    uvinfo["midline_split"] = bool(hero and geo_variant in UV_MIDLINE_SPLIT)
     REPORT[geo_variant]["uv"] = uvinfo
     tick(geo_variant + ".uv", t0)
     # bakes
@@ -721,7 +751,11 @@ def main():
     opt = parse_args()
     t_all = time.perf_counter()
     bl.clear_scene()
-    C = contract.load_contract()
+    # V3 head set (catlib/headset.py): cat_contract.json holds the shipped rest positions; the anatomy, the parts, the
+    # paint, the weights and the shape keys are authored on the V2 frame, which unwarp recovers, and warp_glb lowers
+    # and enlarges the head of every export (the bones and the mesh together)
+    C_ship = contract.load_contract()
+    C = headset.authoring_contract(C_ship)
     J = contract.joints(C)
     os.makedirs(contract.PUBLIC_DIR, exist_ok=True)
     os.makedirs(contract.BUILD_DIR, exist_ok=True)
@@ -836,6 +870,7 @@ def main():
                        "cb_profile": "hero" if hero else "classic"},
                 smooth_meshes=("eye_L_geo", "eye_R_geo"), plane_meshes=() if hero else ("body_geo",),
                 smooth_morph_meshes=("body_geo",) if hero else (), prim_extras={"body_geo": body_extras})
+            info["headset"] = headset.warp_glb(path)
             tick("export." + out_name, t1)
             REPORT.setdefault("files", {})[fname] = {"bytes": os.path.getsize(path), "summary": export.summarize(path),
                                                      "postprocess": info}
