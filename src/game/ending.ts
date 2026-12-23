@@ -597,10 +597,13 @@ export class Ending {
     this.host.at(hitT + G.earsAtMs, () => this.host.cue('collarTick', hitT + G.earsAtMs + 40))
     for (let i = 0; i < G.chews; i++) {
       const ct = hitT + G.chewAtMs + i * G.chewBeatMs
+      // R2-14: a paper bag bites in paper. Each bite is a crunch of the rim folding shut (the harder, even bites a full
+      // crunch, the others the thin crinkle); a faint gum smack (0.3, was six at 0.9) sits only under the hard bites,
+      // the echo of Cash's chew, never the wet layer on top
+      const hard = i % 2 === 0
       this.host.at(ct, () => {
-        this.host.cue('smack', ct + 60, { intensity: 0.9, pan: -0.4 })
-        // the bag's rim folding shut on each bite crinkles
-        this.host.cue('paperCrunch', ct + 50, { pan: -0.4, soft: true })
+        this.host.cue('paperCrunch', ct + 50, hard ? { pan: -0.4 } : { pan: -0.4, soft: true })
+        if (hard) this.host.cue('smack', ct + 60, { intensity: 0.3, pan: -0.4 })
       })
       // Mango's muffled protest under every other bite
       if (i % 2 === 1) this.host.at(ct + 120, () => this.host.cue('catGrumble', ct + 120, { who: 'mango' }))
