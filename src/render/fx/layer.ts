@@ -23,6 +23,7 @@ import * as THREE from 'three'
 import { fx as T } from '../../tuning.ts'
 import { FxQueue, FxRng, fxPort, fxSeed, type FxAudioPort, type FxEvent, type FxKind } from './schedule.ts'
 import { PathHistory } from './history.ts'
+import { HEAD_PROXY } from '../cat/headProxy.ts'
 import { RIBBON_LINE, RIBBON_SMEAR, RibbonBatch, SpriteBatch, type SpriteWrite } from './batches.ts'
 import { ATLAS_GRID, CELL, cellUv } from './atlas.ts'
 
@@ -30,6 +31,29 @@ import { ATLAS_GRID, CELL, cellUv } from './atlas.ts'
 export interface FxActor {
   readonly rig: { worldPos(name: string, out?: THREE.Vector3): THREE.Vector3 }
   readonly holder: THREE.Object3D
+  /** World points of the head proxy (CatActor.headCloud: head, jaw, ears), for the stats' head boxes (probes). */
+  headCloud?(): Float32Array | null
+  readonly headCloudN?: number
+  /** Each eye's aim against the direction to the lens (deg; CatActor.eyeLensDeg). */
+  readonly eyeLensDeg?: { L: number; R: number }
+}
+
+/** A fighter's head proxy on screen (CSS px): its box, the box without the ears, and whether all of it is inside the frame. */
+export interface FxHeadStat {
+  x0: number
+  x1: number
+  y0: number
+  y1: number
+  w: number
+  /** Width of the skull and jaw only (the ears' points left out). */
+  wSkull: number
+  inFrame: boolean
+  /** Both forepaw sockets (CSS px). */
+  paws: { L: { x: number; y: number }; R: { x: number; y: number } }
+  /** The head bone's world position (m). */
+  world: { x: number; y: number; z: number }
+  /** Each eye's aim against the direction to the lens (deg). */
+  eyeLens: { L: number; R: number } | null
 }
 export interface FxCast {
   readonly mango: FxActor
@@ -310,6 +334,7 @@ export class ImpactFx {
     drawn: { stars: number; flashes: number; sparks: number; dust: number }
     stars: FxStarStat[]
     eyes: { mango: Array<{ x: number; y: number }>; cash: Array<{ x: number; y: number }> } | null
+    heads: { mango: FxHeadStat | null; cash: FxHeadStat | null } | null
   } {
     const el = this.opts.renderer?.domElement
     const w = el?.clientWidth ?? 0
@@ -349,7 +374,44 @@ export class ImpactFx {
       drawn: { ...this.drawn },
       stars,
       eyes,
+      heads: w > 0 ? { mango: this.headStat('mango', w, h), cash: this.headStat('cash', w, h) } : null,
     }
+  }
+
+  /** The head proxy's screen box (CSS px) for one fighter, from its current bone matrices (stats only). */
+  private headStat(who: 'mango' | 'cash', w: number, h: number): FxHeadStat | null {
+    const a = this.cast[who]
+    const pts = a.headCloud?.()
+    const n = a.headCloudN ?? 0
+    if (!pts || n === 0) return null
+    const p = HEAD_PROXY[who]
+    const skullN = (p.head.length + p.jaw.length) / 3
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, s0 = Infinity, s1 = -Infinity
+    let inFrame = true
+    for (let i = 0; i < n; i++) {
+      const d = this.toScreen(pts[i * 3]!, pts[i * 3 + 1]!, pts[i * 3 + 2]!)
+      const x = (0.5 + this.sc.x) * w
+      const y = h / 2 - this.sc.y * w
+      if (d <= 0.02 || x < 0 || x > w || y < 0 || y > h) inFrame = false
+      x0 = Math.min(x0, x)
+      x1 = Math.max(x1, x)
+      y0 = Math.min(y0, y)
+      y1 = Math.max(y1, y)
+      if (i < skullN) {
+        s0 = Math.min(s0, x)
+        s1 = Math.max(s1, x)
+      }
+    }
+    const r = (v: number): number => Math.round(v * 10) / 10
+    const paw = (side: 'L' | 'R'): { x: number; y: number } => {
+      const q = a.rig.worldPos(`socket_paw_${side}`, this.v4)
+      this.toScreen(q.x, q.y, q.z)
+      return { x: r((0.5 + this.sc.x) * w), y: r(h / 2 - this.sc.y * w) }
+    }
+    const hw = a.rig.worldPos('head', this.v4)
+    const m = (v: number): number => Math.round(v * 1000) / 1000
+    const world = { x: m(hw.x), y: m(hw.y), z: m(hw.z) }
+    return { x0: r(x0), x1: r(x1), y0: r(y0), y1: r(y1), w: r(x1 - x0), wSkull: r(s1 - s0), inFrame, paws: { L: paw('L'), R: paw('R') }, world, eyeLens: a.eyeLensDeg ? { L: r(a.eyeLensDeg.L), R: r(a.eyeLensDeg.R) } : null }
   }
 
   dispose(): void {
