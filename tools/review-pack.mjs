@@ -66,6 +66,26 @@ const ff = (args) => {
   return r.status === 0
 }
 
+/**
+ * R2-13: every exported soundtrack, the WAV and the MP4's AAC, stays under TP_CEIL_DB true peak. The engine's master
+ * limiter is sample-peak only, and the cycle 1 gameplay clip measured -1.1 dBTP (ebur128). alimiter runs at 4x
+ * (192 kHz), where its sample peaks track the true peak, with lookahead compensated (latency=1: no shift against the
+ * picture) and no auto-gain (level=0: only the peaks change). The ceiling sits a margin under the target: the
+ * resample back to 48 kHz and the AAC encode overshoot it a little.
+ */
+const TP_CEIL_DB = -1.5
+const tpFilter = (marginDb) => `aresample=192000,alimiter=limit=${(10 ** ((TP_CEIL_DB - marginDb) / 20)).toFixed(4)}:attack=1:release=80:level=0:latency=1,aresample=48000`
+/** Limit a WAV in place (16-bit PCM, 48 kHz, its channels kept). */
+function limitWav(wav) {
+  const tmp = wav.replace(/\.wav$/, '.tp.wav')
+  const ok = ff(['-i', wav, '-af', tpFilter(0.3), '-c:a', 'pcm_s16le', tmp])
+  if (ok) {
+    copyFileSync(tmp, wav)
+    rmSync(tmp, { force: true })
+  }
+  return ok
+}
+
 const browser = await chromium.launch({
   channel: 'msedge',
   headless: true,
@@ -199,11 +219,13 @@ async function record(file, from, to, fps, simHzPerFrame, withAudio = false, url
     if (b64) {
       wav = join(out, file.replace(/\.mp4$/, '.wav'))
       writeFileSync(wav, Buffer.from(b64, 'base64'))
+      limitWav(wav)
     } else console.error('no soundtrack: this build has no __catbeef.renderAudio')
   }
   await ctx.close()
   const audioIn = wav ? ['-i', wav] : []
-  const audioOut = wav ? ['-c:a', 'aac', '-b:a', '160k', '-shortest'] : []
+  // the mux limits again, harder (the AAC encode's overshoot): its output measured, not assumed (R2-13)
+  const audioOut = wav ? ['-af', tpFilter(0.8), '-c:a', 'aac', '-b:a', '160k', '-shortest'] : []
   ff(['-framerate', String(fps), '-i', join(dir, 'f_%05d.png'), ...audioIn, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', ...audioOut, join(out, file)])
   rmSync(dir, { recursive: true, force: true })
   return i
