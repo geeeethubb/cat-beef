@@ -91,6 +91,8 @@ export class V2Director {
   private away = false
   /** Sim ms of the last big slap's contact (its KO launch waits out the big slap's own hit-stop). */
   bigAt = Number.NaN
+  /** Sim ms of the last DUCK the events acted (press() leaves those to them). */
+  private lastDuck = Number.NaN
 
   constructor(port: V2Port) {
     this.d = port
@@ -123,7 +125,12 @@ export class V2Director {
         // Mango stays flat under the stuck paw (art 04) until the counter pops him up (popUp) or the reply runs out,
         // so he never stands up into the paw hanging over him
         const pk = mango.instance('pancake')
-        if (pk && pk.data.early !== true) pk.data.until = e.held ? Infinity : e.ms + 80
+        if (pk && pk.data.early !== true) {
+          const local = Math.max(0, mango.localTime(pk, d.show(e.t)))
+          pk.data.until = e.held ? Infinity : local + e.ms + 80
+          // pass 3: he glances up at the paw hanging over him before his answer
+          pk.data.glanceAt = local + AV.pancake.glanceDelayMs
+        }
         if (e.big) {
           d.glint(e.t)
           d.cue('charged', e.t + 60)
@@ -156,8 +163,8 @@ export class V2Director {
         return true
       }
       case 'earlyDuck': {
-        // the same pancake, up again at once, then the wobble to untilT
-        d.act(mango, 'pancake', e.t, { until: 150, early: true })
+        // the same pancake, up again at once, then the wobble to untilT (a renewed press when he is still down)
+        this.duckDown(e.t, 150, true)
         if (e.pulse) {
           // a duck on the double's pulse is forgiven (beginner.ts pulseDuck: up again in pulseDuckMs, no wobble): only a
           // quick, lighter swish. No dizzy whistle and no look from Cash, so it never sounds like a mistake.
@@ -293,18 +300,19 @@ export class V2Director {
   private startStrike(t: number, whiff: boolean, data: Record<string, unknown> = {}): void {
     this.strikeT = t
     if (this.warn) this.warn.until = Math.min(this.warn.until, t)
-    this.d.act(this.d.cast.cash, 'strike', t, whiff ? { whiffAt: 0, hangMs: 160, backMs: 220, over: true, ...data } : data)
+    this.d.act(this.d.cast.cash, 'strike', t, whiff ? { whiffAt: 0, hangMs: AV.stuck.missHangMs, backMs: 220, over: true, ...data } : data)
     if (whiff) this.d.cue('swipeWhoosh', t + 60)
   }
 
   /** A perfect duck at t: Mango pancakes, Cash commits at once and the paw sails over (stuck when reply). */
   private duck(t: number, reply: boolean): void {
     const d = this.d
-    const { mango, cash } = d.cast
+    const { cash } = d.cast
     this.dodged = true
     if (this.warn) this.warn.until = Math.min(this.warn.until, t)
-    // flat until the reply's counter pops him out (a double's first swipe: up again for the second warning)
-    d.act(mango, 'pancake', t, { until: reply ? AV.pancake.holdMs : 200 })
+    // flat until the reply's counter pops him out (a double's first swipe: up again for the second warning); a fresh
+    // duck while he is still down renews the press instead of restarting the clip from standing
+    this.duckDown(t, reply ? AV.pancake.holdMs : 200, false)
     d.cue('duckSwish', t)
     d.chainKick(1.5)
     const stuck = reply ? { stuck: true, hangMs: 1000 } : {}
@@ -316,11 +324,49 @@ export class V2Director {
         s.data.whiffAt = cash.localTime(s, d.show(t))
         s.data.over = true
         if (reply) Object.assign(s.data, stuck)
-        else Object.assign(s.data, { hangMs: 160, backMs: 220 })
+        else Object.assign(s.data, { hangMs: AV.stuck.missHangMs, backMs: 220 })
       }
       d.cue('swipeWhoosh', t + 40)
     }
     d.at(this.strikeT + REACH + 120, () => d.spectatorsOoh(0.6))
+  }
+
+  /**
+   * Mango down for a DUCK at t: a new pancake, or, when one is still mostly down, the same one renewed (V3 pass 1: a
+   * fresh press while he is flat shows its own squash and ear tuck and never snaps him upright first). `until` is the
+   * hold from t (local ms of a new clip); early marks a duck before the warning (the reply never holds it).
+   */
+  private duckDown(t: number, until: number, early: boolean): void {
+    const d = this.d
+    const { mango } = d.cast
+    const pk = mango.instance('pancake')
+    const P = AV.pancake
+    if (pk) {
+      const local = mango.localTime(pk, d.show(t))
+      const held = (pk.data.until as number | undefined) ?? P.holdMs
+      if (local >= 0 && local < held + 0.4 * P.riseMs) {
+        pk.data.until = Math.max(held, local + until)
+        ;((pk.data.renew as number[] | undefined) ?? (pk.data.renew = [])).push(local)
+        if (!early) pk.data.early = false
+        this.lastDuck = t
+        return
+      }
+    }
+    d.act(mango, 'pancake', t, { until, early })
+    this.lastDuck = t
+  }
+
+  /**
+   * A press as the app took it (V3 pass 1), after the round judged it. A DUCK the round answers with no event (a
+   * second duck in the reply: Mango is already down, the counter stays open) still shows on him: the renewed press.
+   * Returns the clip it asked for ('pancake'), or null when the round's own events already acted the press.
+   */
+  press(kind: 'duck' | 'bap', t: number): string | null {
+    if (kind !== 'duck' || this.lastDuck === t || this.d.replay) return null
+    const pk = this.d.cast.mango.instance('pancake')
+    if (!pk) return null
+    this.duckDown(t, 120, false)
+    return 'pancake'
   }
 
   /** Cash comes out of the stuck swing from t over backMs (a counter knocks him out, or the reply ran out). */

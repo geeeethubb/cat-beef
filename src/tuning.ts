@@ -390,13 +390,23 @@ export const actingV2 = {
    * into the hood (ending(true).gaps); flat now comes from the splay and the low head. rearTailDeg: the V2 rear-up
    * lifts the tail so it stays over the hood.
    */
-  pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.05, pelvisDropM: 0.08, splayDeg: 30, rearTailDeg: 22 },
+  pancake: {
+    squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.05, pelvisDropM: 0.08, splayDeg: 30, rearTailDeg: 22,
+    /**
+     * V3: a fresh DUCK while already down: the renewed press (in, hold, out ms), the extra chest drop and the shoulder
+     * blades' squash (m). Pass 3: the glance up at the hanging paw in the reply (from glanceDelayMs after the reply
+     * opens, over glanceMs): eyes up glanceEyeDeg, head up glanceHeadDeg.
+     */
+    renew: { inMs: 16, holdMs: 40, outMs: 140, dropM: 0.012, shoulderM: 0.01 },
+    glanceDelayMs: 90, glanceMs: 140, glanceEyeDeg: 16, glanceHeadDeg: 9,
+  },
   /**
    * Cash stuck with the paw in the air after a perfect duck: teeter period and roll (deg), lean onto the swing (m); a
    * ducked swipe hangs overM higher than the classic whiff (8.5 cm over the ducked cheek), a gap over the pancake.
    * A counter yanks it back over yankMs from the press, while Mango pops up from under it.
+   * missHangMs: a ducked swipe with no reply (a double's first) holds out over Mango that long before it comes back (pass 3: 150-250 ms).
    */
-  stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03, overM: 0.045, yankMs: 150 },
+  stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03, overM: 0.045, yankMs: 150, missHangMs: 200 },
   /** Mango struck (V2): the body's recoil scale (1 = V1's; less keeps his head in the closer duel lens). */
   struckBodyK: 0.35,
   /** Off balance (the wobble clip): the body rolls rollDeg, the chest chestDeg and the head headDeg more; lids squint. */

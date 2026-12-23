@@ -268,6 +268,14 @@ export class Director {
     this.cam.setFit('bigSlap', head, layout.cameras.bigSlap.fit)
   }
 
+  /**
+   * A V2 press as the app took it, after the round judged it (V3 pass 1: every press shows on Mango). Returns the clip
+   * it asked for, or null when the round's events act it. Wiring (src/game/app.ts v2Press, after feed()): one call.
+   */
+  press(kind: 'duck' | 'bap', t: number): string | null {
+    return this.v2 ? this.v2a.press(kind, t) : null
+  }
+
   /** What the V2 presentation uses of this director (director-v2.ts). */
   private v2Port(): V2Port {
     const d = this

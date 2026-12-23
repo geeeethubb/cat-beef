@@ -654,8 +654,21 @@ const defs = {
       if (t > until + P.riseMs + 20) return
       const down = ramp(t, 0, P.squashMs, 'snap') * (1 - ramp(t, until, until + P.riseMs, 'out'))
       // a squash overshoot on landing, and a little bounce as he settles
-      const land = envelope(t - P.squashMs * 0.6, 20, 10, 90)
-      p.off('chest', 0, -P.dropM * down - 0.008 * land, 0.012 * down).off('pelvis', 0, -P.pelvisDropM * down, -0.012 * down)
+      let land = envelope(t - P.squashMs * 0.6, 20, 10, 90)
+      // V3: every fresh DUCK while he is already down (d.renew, local ms) shows its own answer: a renewed press into
+      // the metal (the shoulders and chest squash a little further, the ears tuck tighter), never a pop up first
+      const R2 = P.renew
+      let renew = 0
+      for (const r of (d.renew as number[] | undefined) ?? []) renew = Math.max(renew, envelope(t - r, R2.inMs, R2.holdMs, R2.outMs))
+      land = Math.max(land, renew)
+      // pass 3: in the reply he glances up at the paw hanging over him (eyes first, the head lifts after), so the
+      // BAP reads as his answer to it; any press cuts it (the counter's popUp, a new duck)
+      const glance = d.glanceAt === undefined ? 0 : ramp(t, d.glanceAt as number, (d.glanceAt as number) + P.glanceMs, 'out') * down
+      p.eyeLift += P.glanceEyeDeg * glance
+      p.rot('head', -P.glanceHeadDeg * glance).rot('neck', -0.4 * P.glanceHeadDeg * glance)
+      p.off('chest', 0, -P.dropM * down - 0.008 * land - R2.dropM * renew, 0.012 * down).off('pelvis', 0, -P.pelvisDropM * down, -0.012 * down)
+      p.off('scapula_L', 0, -R2.shoulderM * renew, 0).off('scapula_R', 0, -R2.shoulderM * renew, 0)
+      p.ears(0.25 * renew, 0.1 * renew)
       p.rot('pelvis', -4 * down).rot('chest', 10 * down).rot('neck', 40 * down).rot('head', -18 * down, 0, -3 * down)
       p.scl('head', 1 - 0.03 * land)
       // elbows splayed out to the sides (planted paws hold: the forelegs fold flat): the flat read comes from the

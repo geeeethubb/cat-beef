@@ -1192,7 +1192,7 @@ export class CatActor {
         const pitch = Math.atan2(-d.y, Math.hypot(d.x, d.z)) / DEG
         const lim = p.eyeLimit
         const ej = p.j.get(`eye_${s}`) ?? { rx: 0, ry: 0, rz: 0 }
-        const rx = Math.max(-lim, Math.min(lim, pitch)) * p.look
+        const rx = Math.max(-lim, Math.min(lim, pitch - p.eyeLift)) * p.look
         const ry = Math.max(-lim, Math.min(lim, yaw)) * p.look
         rig.rotate(`eye_${s}`, { rx: ej.rx + rx, ry: ej.ry + ry })
         if (lens) {
