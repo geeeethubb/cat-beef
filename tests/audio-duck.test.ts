@@ -398,6 +398,45 @@ describe('contact ducks', () => {
     }
   })
 
+  test("one mouth for Mango: his taunt never sounds over the player's growl (skipped over it, silenced by it)", () => {
+    assert.deepEqual(CUES.mangoTaunt.yieldsTo, ['growl'])
+    const run = (script: Script): FakeNode[] => {
+      const { ctx, nodes } = fakeOffline()
+      const orig = ctx.createBufferSource.bind(ctx)
+      ;(ctx as unknown as { createBufferSource: () => FakeNode }).createBufferSource = () => {
+        const s = orig() as unknown as FakeNode
+        s.start = (when = 0, offset = 0) => {
+          s.started = when
+          ;(s as { off?: number }).off = offset
+        }
+        return s as never
+      }
+      script(createAudio({ context: ctx, storageKey: null }))
+      return nodes.filter((n) => n.kind === 'source' && n.started !== undefined)
+    }
+    const taunt = (s: FakeNode): boolean => clipOf(s).startsWith('mango.grumble')
+    // the growl held first: the taunt does not start
+    assert.equal(run((e) => {
+      e.play('growl', 100)
+      assert.equal(e.play('mangoTaunt', 300, { durMs: 320 }), null)
+    }).filter(taunt).length, 0)
+    // the taunt asked for first (at chew start, for 80 ms later), the growl pressed before it begins: it never sounds
+    const early = run((e) => {
+      e.play('mangoTaunt', 480, { durMs: 320 })
+      e.play('growl', 440)
+    })
+    for (const s of early.filter(taunt)) for (const T of [0.49, 0.6, 0.75]) assert.ok(pathGain(s, T) < 1e-6, `silent at ${T}`)
+    // the taunt sounding, then the growl: it fades out from the press (60 ms), the growl whole
+    const late = run((e) => {
+      e.play('mangoTaunt', 100, { durMs: 320 })
+      e.play('growl', 250)
+    })
+    const t = late.filter(taunt)[0]!
+    assert.ok(pathGain(t, 0.24) > 0.01, 'the taunt before the press')
+    assert.ok(pathGain(t, 0.25 + MOUTH_FADE_MS / 1000 + 0.002) < 1e-6, 'gone 60 ms after it')
+    assert.ok(pathGain(late.filter(loopSrc)[0]!, 0.6) > 0.01, 'the growl plays')
+  })
+
   test("Cash's grumble waits for Mango's hurt to end, at most its maxMs; without a hurt it starts on the guard", () => {
     const after = LAYERS.guardUp!.find((l) => l.cue === 'catGrumble')!.after!
     assert.ok(after.cues.includes('mangoHurt') && after.maxMs <= 600)

@@ -97,6 +97,12 @@ export interface CueDef<P> {
    * `MOUTH_FADE_MS`, silent at its onset. Cash's grumble after the cheap shot ran into his next phrase (3 of 5 seeds).
    */
   readonly mouth?: readonly string[]
+  /**
+   * One mouth, the other way: this cue yields to the same cat's voices with these keys. It does not start while one
+   * sounds, and one starting silences it (`MOUTH_FADE_MS`, or entirely before its onset). Mango's taunt and the
+   * player's growl: the growl is input feedback and wins.
+   */
+  readonly yieldsTo?: readonly string[]
 }
 
 /**
@@ -242,7 +248,7 @@ export const CUES: Registry = {
   // +10 dB: the grumble takes are levelled for the layers (+4 / +6 there); at 0 the taunt was -34.3 dB phone alone,
   // under the street. In the loss round (seed 7) its loudest 300 ms is -21.5 / -20.6 dB phone, 3 dB under Cash's
   // phrase (-18.1 / -17.9) and 14 dB over the street alone (-35.5).
-  mangoTaunt: { synth: mangoTaunt, bus: 'voice', gainDb: 10, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 420, needs: 'bank', duck: VOICE_DUCK },
+  mangoTaunt: { synth: mangoTaunt, bus: 'voice', gainDb: 10, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 420, needs: 'bank', duck: VOICE_DUCK, yieldsTo: ['growl'] },
   // beginner mode: the blocked bap, paw meeting paw (a hollow woody knock), not a slap
   clack: { synth: clack, bus: 'sfx', gainDb: -3, cooldownMs: 60, maxVoices: 2, pitchVar: 0.6, held: false, renderMs: 200 },
 }

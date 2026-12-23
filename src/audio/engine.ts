@@ -420,6 +420,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       const oldest = overlapping.reduce((a, b) => (a.start <= b.start ? a : b))
       stopVoice(oldest, Math.max(when, oldest.start + 1e-3), 0.015)
     }
+    // one mouth: a voice that yields to the cat's own (Mango's taunt to the growl) does not start over it
+    if (def.yieldsTo && voices.some((o) => def.yieldsTo!.includes(o.key) && !o.stopped && o.start <= when + 1e-4 && o.end > when)) return skip('mouth')
     // one mouth: the same cat's grumble, hiss or reaction still sounding fades out, silent at this onset
     if (def.mouth) {
       const f = MOUTH_FADE_MS / 1000
@@ -471,6 +473,8 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       e.smacks = notes.filter((n) => n.smack).length
       recordVoice(e)
     }
+    // ... and one starting silences the voices that yield to it (from its onset; one not begun yet never sounds)
+    for (const o of voices) if (!o.stopped && o.end > when && CUES[o.cue].yieldsTo?.includes(key)) stopVoice(o, Math.max(when, o.start), MOUTH_FADE_MS / 1000)
     voices.push(v)
     lastStart.set(key, when)
     if (def.duck) addDuck(v, def.duck)
