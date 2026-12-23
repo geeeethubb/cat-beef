@@ -56,7 +56,10 @@ export interface V2Port {
    * every phrase still ending before the tell. True when the yelp may sound (Director.reactRoom).
    */
   reactRoom(r: number, ms: number): boolean
-  spectatorsOoh(chance: number): void
+  /** The spectators' ooh at a big hit; `skip` sits through it (the late ducker). */
+  spectatorsOoh(chance: number, skip?: CatActor | null): void
+  /** V3: one spectator the lens sees ducks late after a big hit (null: none in the shot). */
+  spectatorLateDuck(t: number): CatActor | null
   chainKick(k: number): void
   bounceKick(k: number): void
   /** The gold glint along Mango's chain (from sim time t). */
@@ -599,7 +602,7 @@ export class V2Director {
       d.bounceKick(0.7)
       d.chainKick(1.2)
       if (!d.reducedMotion) d.cam.kick(1, 0.3, 1)
-      d.at(c + 80, () => d.spectatorsOoh(1))
+      d.at(c + 80, () => d.spectatorsOoh(1, d.spectatorLateDuck(c + 80)))
       if (d.koPending) return
       d.act(cash, 'hitReact', c, { side: 'L', big: true })
       cash.jolt(-90, -160, 1.2)

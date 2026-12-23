@@ -903,6 +903,15 @@ export const ending = {
    */
   contactShadow: { paw: [0.075, 0.105], haunch: [0.22, 0.24], belly: [0.2, 0.17], liftM: 0.0025, pawForwardM: 0.012 },
   /**
+   * V3, "on a big hit, one spectator ducks late" (director.ts spectatorLateDuck): the spectator the lens sees dives flat
+   * delayMs after a big slap, once the others have oohed; in a KO, koDelayMs after Cash lands in the box pile beside it
+   * (the box-pile lens sees the fence regular only from just before the crash, and the boxes the crash throws pass in
+   * front of it 200-350 ms after it, so the dive comes first). It must be in the shot: its head within edgeX of the
+   * frame's centre (NDC), between topY and bottomY of the frame height (clear of the HUD bands), and not behind a
+   * fighter's body on screen (its bones' screen box, padded by bodyPadX/Y in NDC).
+   */
+  lateDuck: { delayMs: 200, koDelayMs: 90, edgeX: 0.85, topY: 0.12, bottomY: 0.8, bodyPadX: 0.06, bodyPadY: 0.05 },
+  /**
    * R1-09: on a win with HOOD STOLEN planned, a tap this long (sim ms) after the KO skips straight to the reveal (the
    * KO flight, the victory sit and the judge's insert run on silently); skipHorizonMs: the skip's safety stop if the
    * reveal never comes.

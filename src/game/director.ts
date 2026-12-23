@@ -326,7 +326,8 @@ export class Director {
         return m !== null && m.t < to && m.end > from
       },
       reactRoom: (r, ms) => d.reactRoom(r, ms),
-      spectatorsOoh: (k) => d.spectatorsOoh(k),
+      spectatorsOoh: (k, skip) => d.spectatorsOoh(k, skip),
+      spectatorLateDuck: (t) => d.spectatorLateDuck(t),
       chainKick: (k) => d.chainKick(k),
       bounceKick: (k) => d.bounceKick(k),
       glint: (t) => {
@@ -370,6 +371,8 @@ export class Director {
   }
   private readonly tmpV = new THREE.Vector3()
   private readonly followV = new THREE.Vector3()
+  /** Scratch for spectatorLateDuck's screen tests. */
+  private readonly lateV = new THREE.Vector3()
 
   // ── clock ──────────────────────────────────────────────────────────────
   /** Map a sim timestamp to show time. */
@@ -908,17 +911,67 @@ export class Director {
     this.zoneHandle = null
   }
 
-  private spectatorsOoh(chance: number): void {
+  /** The spectators' ooh at a big hit; `skip` (the one ducking late, spectatorLateDuck) sits through it blank. */
+  private spectatorsOoh(chance: number, skip: CatActor | null = null): void {
     const t0 = this.simOf(this.lastShow)
     let first = Infinity
     for (const s of this.cast.spectators) {
       if (this.rng.next() >= chance) continue
+      // drawn for the skipped one too, so the stream after it is the same with or without a late duck
       const t = t0 + this.rng.range(0, 140)
+      if (s === skip) continue
       this.act(s, 'ooh', t)
       first = Math.min(first, t)
     }
     // the crowd's voice starts with the first mouth that opens (cue cooldown keeps repeats from stacking)
     if (first < Infinity) this.cue('spectatorOoh', first + 40)
+  }
+
+  /**
+   * V3, "on a big hit, one spectator ducks late" (PROMPTS pass 3): of the spectators the lens sees now (the head inside
+   * the frame, clear of the HUD bands, not behind a fighter's body on screen), the one nearest the frame's centre sits
+   * through the others' ooh and dives flat `delayMs` later (the spectators' lateDuck clip). Returns it for
+   * spectatorsOoh to leave out; null when no spectator is in the shot (nobody ducks unseen).
+   */
+  private spectatorLateDuck(t: number, delayMs: number = ENDING.lateDuck.delayMs): CatActor | null {
+    const L = ENDING.lateDuck
+    const cam = this.cam.camera
+    cam.updateMatrixWorld()
+    // the fighters' screen boxes (NDC) and their distance to the lens
+    const boxes = [this.cast.mango, this.cast.cash]
+      .filter((a) => a.holder.visible)
+      .map((a) => {
+        const b = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, d: Infinity }
+        for (const n of ['head', 'ear_L', 'ear_R', 'chest', 'pelvis', 'paw_L', 'paw_R', 'hock_L', 'hock_R']) {
+          if (!a.rig.has(n)) continue
+          const w = a.rig.worldPos(n, this.lateV)
+          b.d = Math.min(b.d, w.distanceTo(cam.position))
+          w.project(cam)
+          b.x0 = Math.min(b.x0, w.x)
+          b.x1 = Math.max(b.x1, w.x)
+          b.y0 = Math.min(b.y0, w.y)
+          b.y1 = Math.max(b.y1, w.y)
+        }
+        return b
+      })
+    let best: CatActor | null = null
+    let bestR = Infinity
+    for (const s of this.cast.spectators) {
+      if (!s.holder.visible || s.stance !== 'sit') continue
+      const w = s.rig.worldPos('head', this.lateV)
+      const d = w.distanceTo(cam.position)
+      w.project(cam)
+      const sy = (1 - w.y) / 2
+      if (!(w.z < 1) || Math.abs(w.x) > L.edgeX || sy < L.topY || sy > L.bottomY) continue
+      if (boxes.some((b) => b.d < d && w.x > b.x0 - L.bodyPadX && w.x < b.x1 + L.bodyPadX && w.y > b.y0 - L.bodyPadY && w.y < b.y1 + L.bodyPadY)) continue
+      const r = Math.hypot(w.x, w.y)
+      if (r < bestR) {
+        bestR = r
+        best = s
+      }
+    }
+    if (best) this.act(best, 'lateDuck', t + delayMs)
+    return best
   }
 
   private cancelBeats(t: number): void {
@@ -1146,7 +1199,9 @@ export class Director {
       this.cue('boxCrash', land)
       this.cam.kick(0.5, -1, 1)
       this.knockBoxes()
-      this.spectatorsOoh(1)
+      // V3, "on a big hit, one spectator ducks late": Cash has already landed in the pile beside it when the regular the
+      // box-pile lens sees (the fence one) dives for cover, far too late; it sits out the crash's ooh
+      this.spectatorsOoh(1, this.spectatorLateDuck(land, ENDING.lateDuck.koDelayMs))
       for (const s of this.cast.spectators) s.lookAt = boxes.clone().setY(0.5)
     })
     this.at(land + SHOW.victoryDelayMs, () => {

@@ -1699,6 +1699,41 @@ const defs = {
       p.whisker.fan += 14 * jump
     },
   },
+  lateDuck: {
+    dur: 1700,
+    group: 'face',
+    exclusive: true,
+    snap: true,
+    fn(p, t) {
+      // V3 (PROMPTS pass 3, "on a big hit, one spectator ducks late"): the one regular who missed it. The others have
+      // already oohed; this one sat blank through the hit, then (the director starts this a beat late) dives flat as if
+      // the slap were still coming for it: chest to the ground between the planted forepaws, head down and in, ears
+      // pinned, eyes screwed shut, tail clamped round; it holds there trembling, then the head comes up first, wide-eyed,
+      // to check it is over, and it sits back up as if nothing happened
+      const down = curve(t, [
+        [0, 0],
+        [70, 1.08, 'snap'],
+        [140, 1, 'inOut'],
+        [780, 1],
+        [1350, 0, 'inOut'],
+      ])
+      const peek = envelope(t - 780, 220, 300, 380)
+      const shake = Math.sin(t * 0.09) * Math.max(0, Math.min(1, (780 - t) / 300)) * down
+      p.off('chest', 0, -0.14 * down + 0.03 * peek, 0.035 * down).off('pelvis', 0, -0.03 * down, 0)
+      p.rot('spine', 16 * down).rot('chest', 12 * down)
+      p.rot('neck', 38 * down - 22 * peek, 0, 2 * shake).rot('head', 26 * down - 24 * peek)
+      p.ears(1.1 * down - 0.6 * peek, 0.9 * down - 0.4 * peek, -20 * down + 25 * peek)
+      p.lids(0.95 * down * (1 - peek) - 0.45 * peek)
+      p.lidCap = 1
+      p.morph('brow_up', 0.9 * peek).morph('brow_angry', -0.4 * peek)
+      p.whisker.fan += -16 * down + 12 * peek
+      p.puff = Math.max(p.puff, 1 + 0.07 * down)
+      p.tailPuff = Math.max(p.tailPuff, 1 + 0.4 * down)
+      for (let i = 1; i <= 4; i++) p.rot(`tail_${i}`, 10 * down, 0, 0)
+      // the eyes come back on the street only with the peek
+      p.look = Math.min(p.look, peek)
+    },
+  },
   chewAlong: {
     dur: 1600,
     group: 'face',
