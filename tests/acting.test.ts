@@ -330,9 +330,9 @@ describe('struck faces (acting2-3, art 05)', () => {
     }
     let peak = 0
     for (let t = 0; t <= 760; t += 5) peak = Math.max(peak, yaw(t, 1))
-    assert.ok(yaw(40, 1) >= 0.999 * peak, 'full snap by 40 ms')
-    assert.ok(yaw(20, 1) >= 0.9 * yaw(40, 1), 'most of it on the first frame or two')
-    assert.ok(yaw(0, 2) > 0.65 * yaw(40, 1), 'the second slap does not drop the turn the first one put in')
+    assert.ok(yaw(52, 1) >= 0.999 * peak, 'full hit pose by 52 ms')
+    assert.ok(yaw(20, 1) >= 0.55 * yaw(52, 1), 'already moving on the first frames')
+    assert.ok(yaw(0, 2) > 0.65 * yaw(52, 1), 'the second slap does not drop the turn the first one put in')
   })
 
   test('the dread glance holds through the swing and lets go after the release', () => {

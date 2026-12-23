@@ -149,6 +149,9 @@ export class Director {
 
   // show clock: equals sim time until a KO slow-mo stretches it
   private slowFrom = Infinity
+  private beatSlowFrom = Infinity
+  private beatSlowMs = 0
+  private beatSlowRate = 1
   private queue: Timed[] = []
   private seq = 0
   private seed = 1
@@ -257,7 +260,7 @@ export class Director {
       for (const n of ['duel', 'boop', 'bigSlap'] as const) this.cam.setFit(n, null)
       return
     }
-    const pts = restPoints(this.cast.cash.holder, restPoints(this.cast.mango.holder))
+    const pts = restPoints(this.cast.cash.holder, restPoints(this.cast.mango.holder, [], () => true), () => true)
     if (pts.length === 0) return
     // headroom over the highest point (Cash's cocked paw, Mango's rear-up)
     let top = pts[0]!
@@ -337,6 +340,7 @@ export class Director {
         d.chargeGlowT = t
       },
       rand: () => d.rng.next(),
+      beatSlow: (t, ms, rate) => d.beatSlow(t, ms, rate),
     }
   }
 
@@ -380,14 +384,30 @@ export class Director {
   // ── clock ──────────────────────────────────────────────────────────────
   /** Map a sim timestamp to show time. */
   show(t: number): number {
+    if (this.beatSlowFrom !== Infinity && t > this.beatSlowFrom && (this.slowFrom === Infinity || t <= this.slowFrom)) {
+      const len = this.beatSlowMs / this.beatSlowRate
+      if (t <= this.beatSlowFrom + len) return this.beatSlowFrom + (t - this.beatSlowFrom) * this.beatSlowRate
+      return this.beatSlowFrom + this.beatSlowMs + (t - this.beatSlowFrom - len)
+    }
     if (t <= this.slowFrom) return t
     const slowSimLen = SHOW.koSlowMoMs / SHOW.koSlowMo
     if (t <= this.slowFrom + slowSimLen) return this.slowFrom + (t - this.slowFrom) * SHOW.koSlowMo
     return this.slowFrom + SHOW.koSlowMoMs + (t - this.slowFrom - slowSimLen)
   }
 
+  /** Brief comic slow-mo (big slap). KO slow-mo still owns the clock once it starts. */
+  beatSlow(t: number, ms: number, rate: number): void {
+    this.beatSlowFrom = t
+    this.beatSlowMs = ms
+    this.beatSlowRate = rate
+  }
+
   /** Inverse of show(): the sim time at which show time `st` is reached. */
   simOf(st: number): number {
+    if (this.beatSlowFrom !== Infinity && st > this.beatSlowFrom && (this.slowFrom === Infinity || st <= this.slowFrom)) {
+      if (st <= this.beatSlowFrom + this.beatSlowMs) return this.beatSlowFrom + (st - this.beatSlowFrom) / this.beatSlowRate
+      return this.beatSlowFrom + this.beatSlowMs / this.beatSlowRate + (st - this.beatSlowFrom - this.beatSlowMs)
+    }
     if (st <= this.slowFrom) return st
     if (st <= this.slowFrom + SHOW.koSlowMoMs) return this.slowFrom + (st - this.slowFrom) / SHOW.koSlowMo
     return this.slowFrom + SHOW.koSlowMoMs / SHOW.koSlowMo + (st - this.slowFrom - SHOW.koSlowMoMs)
@@ -1355,6 +1375,7 @@ export class Director {
     this.lastTakes = []
     this.tauntSpan = null
     this.slowFrom = Infinity
+    this.beatSlowFrom = Infinity
     this.lastContact = -Infinity
     this.koPending = false
     this.counterCam = false

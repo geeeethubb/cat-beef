@@ -121,7 +121,9 @@ export async function startApp(): Promise<void> {
   boot.loaded()
   // impact effects: in the scene before the precompile, so their programs and atlas are ready before the first hit
   const fx = createImpactFx(stage, cast, { reducedMotion: () => settings.reducedMotion })
+  cast.sleeper.holder.visible = true
   await stage.precompile(true)
+  cast.sleeper.holder.visible = false
   boot.hideAfterRender(stage.scene, capture || settings.reducedMotion)
   const cam = new CameraRig(stage.camera, 'intro')
   cam.reducedMotion = settings.reducedMotion
@@ -1384,6 +1386,22 @@ export async function startApp(): Promise<void> {
     if (c.position.distanceTo(lastCam.pos) > budget.cut.moveM || Math.abs(c.fov - lastCam.fov) > budget.cut.fovDeg) governor.quiet(t + budget.quietMs.cut)
     lastCam.pos.copy(c.position)
     lastCam.fov = c.fov
+  }
+  // Pose the fight, a chew morph and the sleeper once under the title so the first round does not compile or
+  // upload on the first chew (the 217-433 ms hitch 2.6 s after the title tap).
+  {
+    const sleeperWas = cast.sleeper.holder.visible
+    cast.sleeper.holder.visible = true
+    cast.mango.stance = 'fight'
+    cast.cash.stance = 'fight'
+    cast.cash.chew = { start: 0, end: 400, beats: [], ex: 0, voice: [] }
+    director.update(0, aspect())
+    stage.render()
+    director.update(120, aspect())
+    stage.render()
+    cast.cash.chew = null
+    cast.sleeper.holder.visible = sleeperWas
+    await stage.precompile(true)
   }
   startAttract(clock())
   if (capture) {

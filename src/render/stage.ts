@@ -48,7 +48,7 @@ export const LOOK = {
   /** Linear RGB floor added under the ACES curve, fading out by (1 - c)^4 so mid-tones and highlights keep. */
   toeLift: [0.0052, 0.0044, 0.0034] as [number, number, number],
   fillColor: '#ffb27a',
-  fillIntensity: 0.5,
+  fillIntensity: 0.78,
   /** Points FROM the light toward the scene (front-right, a little above). */
   fillDir: [-0.6, -0.3, -0.75] as [number, number, number],
 }

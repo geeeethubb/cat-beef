@@ -14,7 +14,7 @@ import { PHRASES } from '../src/audio/samples/phrases.ts'
 import { round as R, bap as BAP } from '../src/tuning.ts'
 
 const T = PHRASE_TIMING
-const durations = [BAP.resumeMinMs, 700, 850, 1000, R.chewMinMs, 1350, 1500, 1650, 1777, R.chewMaxMs, 2400]
+const durations = [400, 520, BAP.resumeMinMs, 700, 850, 1000, R.chewMinMs, 1350, 1500, 1650, 1777, R.chewMaxMs, 2400]
 
 describe('phrasePlan', () => {
   for (const mode of ['B', 'C'] as const)
@@ -26,7 +26,7 @@ describe('phrasePlan', () => {
             const tell = start + d
             const p = phrasePlan(start, d, seed, PHRASE_LENGTHS, { mode, tauntAt: taunt ? start + 80 : null, avoid: seed % PHRASE_LENGTHS.length })
             assert.deepEqual(phrasePlan(start, d, seed, PHRASE_LENGTHS, { mode, tauntAt: taunt ? start + 80 : null, avoid: seed % PHRASE_LENGTHS.length }), p, 'deterministic')
-            if (d >= 700) assert.ok(p.phrases.length >= 1, 'Cash speaks in every chew long enough for a phrase')
+            if (d >= 400) assert.ok(p.phrases.length >= 1, 'Cash speaks in every chew long enough for a phrase')
             assert.ok(p.phrases.length <= (mode === 'C' ? 2 : 1), 'B: one phrase, C: at most two')
             let prevEnd = p.mango ? p.mango.t + p.mango.durMs : -Infinity
             if (p.mango) assert.ok(p.mango.t >= start && p.mango.durMs <= 400, 'Mango: short')
@@ -42,7 +42,8 @@ describe('phrasePlan', () => {
                 assert.equal(ph.durMs, take.durMs, 'a phrase that ends on its own plays whole')
               } else {
                 assert.ok(ph.durMs < take.durMs, 'a fade only when the take is longer than the room')
-                assert.ok((take.durMs - ph.durMs) / take.durMs <= T.maxCut + 1e-9, `a faded take loses at most ${T.maxCut * 100} % (${take.durMs - ph.durMs} of ${take.durMs} ms)`)
+                const cap = d <= T.shortChewMs ? T.maxCutShort : T.maxCut
+                assert.ok((take.durMs - ph.durMs) / take.durMs <= cap + 1e-9, `a faded take loses at most ${cap * 100} % (${take.durMs - ph.durMs} of ${take.durMs} ms)`)
                 assert.ok(ph.fadeMs >= 20 && ph.fadeMs <= ph.durMs)
               }
               prevEnd = end
@@ -94,7 +95,7 @@ describe('phrasePlan', () => {
             worstCut = Math.max(worstCut, 1 - ph.durMs / lengths[ph.take]!)
           } else assert.equal(ph.durMs, lengths[ph.take], 'whole')
         }
-    assert.ok(worstCut <= T.maxCut + 1e-9, `worst cut ${worstCut}`)
+    assert.ok(worstCut <= T.maxCutShort + 1e-9, `worst cut ${worstCut}`)
     // only the shortest resumes (600-670 ms: room for less than take 3's 622 ms) leave no whole take
     assert.equal(faded, 8 * 5 * 8, `${faded} of ${n} faded`)
   })
@@ -118,7 +119,8 @@ describe('phrasePlan', () => {
     for (let d = R.chewMinMs; d <= R.chewMaxMs; d += 25)
       for (const seed of [1, 2, 3, 7, 11]) {
         const p = phrasePlan(0, d, seed, PHRASE_LENGTHS, { mode: 'C' })
-        for (const ph of p.phrases) assert.ok(ph.fadeMs === 0 || 1 - ph.durMs / PHRASE_LENGTHS[ph.take]!.durMs <= T.maxCut + 1e-9, `${d} ms, seed ${seed}: take ${ph.take} plays ${ph.durMs} ms`)
+        const cap = d <= T.shortChewMs ? T.maxCutShort : T.maxCut
+        for (const ph of p.phrases) assert.ok(ph.fadeMs === 0 || 1 - ph.durMs / PHRASE_LENGTHS[ph.take]!.durMs <= cap + 1e-9, `${d} ms, seed ${seed}: take ${ph.take} plays ${ph.durMs} ms`)
         if (p.phrases.length === 2) {
           const gap = p.phrases[1]!.t - (p.phrases[0]!.t + p.phrases[0]!.durMs)
           assert.ok(gap >= T.breathMs[0] - 1e-9 && gap <= T.breathMs[1] + 1e-9, `${d} ms: a breath of ${gap} ms`)

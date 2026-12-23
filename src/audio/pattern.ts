@@ -151,6 +151,9 @@ export const PHRASE_TIMING = {
    * (the jaw keeps chewing the gum in silence).
    */
   maxCut: 0.15,
+  /** Short re-chews (under ~720 ms) may fade a take further so Cash still yowls before the tell. */
+  maxCutShort: 0.55,
+  shortChewMs: 720,
   /** That fade (ms). */
   fadeMs: 90,
   /** The breath between two phrases (C, and a chew longer than one take can fill). */
@@ -179,8 +182,8 @@ const REACH = PHRASE_TIMING.silenceMs - PHRASE_TIMING.endMs + PHRASE_TIMING.maxD
 
 /** Whether a whole take of `d` ms fits `room` (ms from its earliest start to the latest a phrase may end). */
 const wholeFits = (d: number, room: number): boolean => d <= room && room - d <= REACH
-/** Whether a take of `d` ms, faded to end on `room`, loses at most maxCut of itself. */
-const cutFits = (d: number, room: number): boolean => d > room && d - room <= PHRASE_TIMING.maxCut * d
+/** Whether a take of `d` ms, faded to end on `room`, loses at most `maxCut` of itself. */
+const cutFits = (d: number, room: number, maxCut: number = PHRASE_TIMING.maxCut): boolean => d > room && d - room <= maxCut * d
 
 /**
  * Cash's voice for one chew `[startMs, startMs + durationMs)`, the tell at its end: whole recorded phrases at native
@@ -234,12 +237,18 @@ export function phrasePlan(startMs: number, durationMs: number, seed: number, ta
       }
     }
     // no whole take fits: the one that loses the smallest share of itself, faded out, if that share is at most maxCut
+    const cap = durationMs <= T.shortChewMs ? T.maxCutShort : T.maxCut
     for (const use of pools(not)) {
-      const cut = use.filter((k) => cutFits(k.d, room))
+      const cut = use.filter((k) => cutFits(k.d, room, cap))
       if (cut.length) {
         const k = cut.reduce((a, b) => ((b.d - room) / b.d < (a.d - room) / a.d ? b : a))
         return { t: t0, take: k.i, durMs: room, fadeMs: Math.min(T.fadeMs, room / 2) }
       }
+    }
+    // a re-chew shorter than every take still yowls: fade the shortest take to the room that is left
+    if (durationMs <= T.shortChewMs && room >= 180) {
+      const k = all.reduce((a, b) => (b.d < a.d ? b : a))
+      return { t: t0, take: k.i, durMs: room, fadeMs: Math.min(T.fadeMs, room / 2) }
     }
     return null
   }

@@ -103,13 +103,13 @@ function callFor(e: GameEvent, gap: boolean): { text: string; kind: CallKind; ms
       // a duck while still down (not emitted since 8ff159c: DUCK always responds): the pad's press says it
       return null
     case 'dodge':
-      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700, lead: 'tell' } : { text: 'Perfect dodge!', kind: 'cyan', ms: 800 }
+      return e.reply === false ? { text: 'One more!', kind: 'cyan', ms: 700, lead: 'tell' } : { text: 'PERFECT DODGE!', kind: 'cyan', ms: 900 }
     case 'struck':
       return { text: 'Ouch!', kind: 'red', ms: 800 }
     case 'doubleSlap':
       return { text: 'Double slap!', kind: 'big', ms: 1000 }
     case 'bigSlap':
-      return { text: 'Big slap!', kind: 'big', ms: 1200 }
+      return { text: 'POW!', kind: 'big', ms: 1200 }
     case 'replyMiss':
       return { text: e.by === 'time' ? 'Too slow!' : 'Stay up!', kind: 'white', ms: 800 }
     case 'timeUp':

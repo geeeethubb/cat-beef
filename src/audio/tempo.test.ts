@@ -112,11 +112,13 @@ describe('the V2 director: Cash swats right back', () => {
     assert.deepEqual(h.until, [1320])
   })
 
-  test('no yelp runs into the tell: with 250-450 ms to the swat neither yelp fits', () => {
+  test('a quick slap still yelps: the short mek when the long yelp would run into the tell', () => {
     for (const ms of [250, 320, 450]) {
       const h = harness()
       slap(h, 1000, ms)
-      assert.deepEqual(yelps(h), [], `${ms} ms`)
+      const y = yelps(h)
+      assert.equal(y.length, 1, `${ms} ms`)
+      assert.equal(y[0]!.params?.variant, 'mek')
     }
   })
 
@@ -140,8 +142,9 @@ describe('the V2 director: Cash swats right back', () => {
     const h = harness()
     slap(h, 1000, 300)
     h.d.after({ type: 'roundStart', t: 0, rematch: 1 } as unknown as GameEvent)
+    const before = yelps(h).length
     h.d.handle({ type: 'quickSlap', t: 1000, ex: 0, nerve } as GameEvent)
     h.run()
-    assert.deepEqual(yelps(h), [{ name: 'cashReact', t: 1000 + contact + 110 }])
+    assert.deepEqual(yelps(h).slice(before), [{ name: 'cashReact', t: 1000 + contact + 110 }])
   })
 })
