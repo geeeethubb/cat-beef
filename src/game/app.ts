@@ -158,7 +158,7 @@ export async function startApp(): Promise<void> {
         location.reload()
       },
       onExit: () => exitToTitle(),
-      onChallenge: () => undefined,
+      onChallenge: () => startChallenge(clock()),
     },
     { sleeperDelayMs: SHOW.sleeperDelayMs, now: () => showNow, barNow: () => simShown },
   )
@@ -256,6 +256,10 @@ export async function startApp(): Promise<void> {
   let replayOffset = 0
 
   function begin(seed: number, introMs: number, t: number, player: Bot | BeginnerPlayer | null, forceSleeper = false, o?: V2Opts): void {
+    ch.round = false
+    ch.live = false
+    ch.ducked = 0
+    ch.result = null
     round = makeRound(seed, introMs, forceSleeper, o)
     bot = player
     recorded = []
@@ -428,7 +432,37 @@ export async function startApp(): Promise<void> {
     if (round instanceof BeginnerRound && round.lesson) v2Press('bap', t)
   }
 
-  function rematch(t: number): void {
+  /**
+   * "Can you dodge twice?" (PLAY.md, 40-60 s): offered on a win's result card until the crown is earned. The challenge
+   * is the next round opening with Cash's double swat: both swipes ducked in that first exchange earns the crown
+   * (localStorage catbeef.crown), and the round goes on like any other. Skipping it costs nothing.
+   */
+  const ch: { round: boolean; live: boolean; ducked: number; result: 'won' | 'lost' | null } = { round: false, live: false, ducked: 0, result: null }
+  const CHALLENGE_ATTACKS: readonly BeginnerAttack[] = ['double', 'swat', 'guard', 'swat', 'double']
+  let crown = localStorage.getItem(LS.crown) === '1'
+  const crownEarned = (): boolean => crown
+  function startChallenge(t: number): void {
+    if (!v2 || mode !== 'fight' || round.state.phase !== 'over' || !rematchOpen(t)) return
+    rematch(t, true)
+    ch.round = true
+    ch.live = true
+  }
+  /** The challenge's first exchange: count the ducked swipes; the second swipe decides. */
+  function challengeEvent(e: GameEvent): void {
+    if (!ch.live) return
+    if (e.type === 'swat' && e.ex === 0 && !e.lesson) {
+      if (e.ducked) ch.ducked += 1
+      if (e.swipe !== 2) return
+    } else if (e.type !== 'roundEnd' && !(e.type === 'exchangeOver' && e.ex === 0)) return
+    ch.live = false
+    ch.result = ch.ducked >= 2 ? 'won' : 'lost'
+    if (ch.result === 'won') {
+      crown = true
+      localStorage.setItem(LS.crown, '1')
+    }
+  }
+
+  function rematch(t: number, challengeRound = false): void {
     if (mode === 'replay') return
     director.attract = false
     const seed = (round.seed * 1103515245 + 12345) & 0x7fffffff
@@ -436,7 +470,7 @@ export async function startApp(): Promise<void> {
     if (v2) {
       v2RoundIx += 1
       const po = isV2Plan(plan) ? v2PlanOptions(plan!) : null
-      const o: V2Opts = { lesson: false, rematches: (po?.rematches ?? 0) + v2RoundIx, attacks: po?.attacks }
+      const o: V2Opts = { lesson: false, rematches: (po?.rematches ?? 0) + v2RoundIx, attacks: challengeRound ? CHALLENGE_ATTACKS : po?.attacks }
       begin(seed, B2.rematchIntroMs, t, isV2Plan(plan) ? v2Player(plan!, seed) : null, !sessionWon, o)
       lastRound = { seed, introMs: B2.rematchIntroMs, forceSleeper: !sessionWon, log: recorded, startT: t, endT: NaN, v2: o }
     } else {
@@ -592,6 +626,7 @@ export async function startApp(): Promise<void> {
       if (v2) {
         syncNerve(e)
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
+        if (mode === 'fight') challengeEvent(e)
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
         if (mode !== 'replay') hud.event(e)
         if (mode === 'fight') planGrab(e)
@@ -1049,8 +1084,10 @@ export async function startApp(): Promise<void> {
     x.clockOut = !(s.timeLeftMs > 0)
     x.help = helpOpen
     x.keys = hoverPointer
-    x.crown = localStorage.getItem(LS.crown) === '1'
-    x.challenge = null
+    x.crown = crownEarned()
+    // the challenge: offered on a win's card (no crown yet), live in its first exchange, then its result
+    if (view.screen === 'result') x.challenge = ch.round && ch.result ? (outcome === 'loss' ? null : ch.result) : outcome === 'win' && !x.crown ? 'offer' : null
+    else x.challenge = mode === 'fight' ? (ch.live ? 'live' : ch.round ? ch.result : null) : null
     x.portrait = grabbed.mango
     x.warnPose = grabbed.cash
     view.settings.classic = false
@@ -1377,6 +1414,15 @@ export async function startApp(): Promise<void> {
       practice: (): void => {
         if (v2 && mode !== 'replay') startFight(manual ? manualNow : clock(), { practice: true })
       },
+      /** V2: take the result card's "Can you dodge twice?" (tests, captures); false unless the rematch is open. */
+      challenge: (): boolean => {
+        const t = manual ? manualNow : clock()
+        if (!v2 || mode !== 'fight' || round.state.phase !== 'over' || !rematchOpen(t)) return false
+        startChallenge(t)
+        return true
+      },
+      /** V2: the challenge's state this frame (tests): offer, live, won, lost or null. */
+      challengeState: () => view.v2?.challenge ?? null,
       /** V2: forget the finished lesson, so the next fresh fight runs it again. */
       lessonReset: (): void => localStorage.removeItem(LS.lessonDone),
       /** V2 presses the round took, oldest first (tests): kind, sim time and press id. */

@@ -344,6 +344,12 @@
 .cbh[data-screen='title'] .cbh-v2call {
   bottom: calc(var(--u) * 600);
 }
+/* the result card takes over: a callout still running fades out */
+.cbh[data-screen='result'] .cbh-v2call,
+.cbh[data-screen='paused'] .cbh-v2call {
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
 .cbh-v2call__in {
   position: absolute;
   inset: 0;
@@ -769,10 +775,15 @@
   opacity: 0;
   visibility: hidden;
 }
-.cbh-v2[data-ch='offer'][data-btns='1'] .cbh-v2res__challenge {
+.cbh-v2[data-ch='offer'][data-btns='1'] .cbh-v2res__challenge,
+.cbh-v2[data-ch='lost'][data-btns='1'] .cbh-v2res__challenge {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+}
+/* a missed challenge: "So close! Try again?" with the button under it */
+.cbh-v2[data-ch='lost'] .cbh-v2res__challenge {
+  top: calc(var(--u) * 282);
 }
 .cbh-v2res__chplate {
   inset: 0;

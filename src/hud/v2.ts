@@ -316,20 +316,55 @@ export function createV2(ctx: V2Ctx): V2Part {
   let hintText = ''
   let lessonLine = ''
 
+  /** Layout width (art units, at 46u) of each hint line seen so far. */
+  const hintWidth = new Map<string, number>()
+  /** Shrink a hint line that would not fit the frame (901u: its plate's padding included) at 46u. */
+  function fitHint(s: HTMLElement, text: string): void {
+    let w = hintWidth.get(text)
+    if (w === undefined) {
+      hintTxt.style.fontSize = ''
+      const unit = hint.offsetWidth / 941
+      if (!(unit > 0) || !text) return
+      w = (s.offsetWidth * 1.04 + 0.14 * 46 * unit) / unit
+      hintWidth.set(text, w)
+    }
+    hintTxt.style.fontSize = w > 901 ? `calc(var(--u) * ${Math.floor((46 * 901) / w)})` : ''
+  }
+
   function setHint(text: string, until: number): void {
     hintUntil = until
     if (text !== hintText) {
       hintText = text
       const s = hintTxt.firstElementChild as HTMLElement
       s.textContent = text
+      fitHint(s, text)
       if (text && !ctx.rm()) play(hint, [{ opacity: 0, transform: 'translateY(18%)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' })
     }
+  }
+
+  /** Layout width (art units, at the kind's base size) of each callout text seen so far: one measure per text. */
+  const callWidth = new Map<string, number>()
+  /** Shrink a callout that would not fit the frame (881u of 941u) at its kind's size; most fit as they are. */
+  function fitCall(s: HTMLElement, text: string, kind: CallKind): void {
+    const base = kind === 'big' ? 136 : 104
+    const key = `${kind}|${text}`
+    let w = callWidth.get(key)
+    if (w === undefined) {
+      callTxt.style.fontSize = ''
+      const unit = call.offsetWidth / 941
+      if (!(unit > 0)) return // not laid out (hidden): measure next time
+      // the span leans (skewX -8 deg: about 0.14 em more) and runs 8 % wide (scaleX 1.08), neither in offsetWidth
+      w = (s.offsetWidth * 1.08 + 0.14 * base * unit) / unit
+      callWidth.set(key, w)
+    }
+    callTxt.style.fontSize = w > 881 ? `calc(var(--u) * ${Math.floor((base * 881) / w)})` : ''
   }
 
   function callout(text: string, kind: CallKind, ms: number): void {
     const s = callTxt.firstElementChild as HTMLElement
     s.textContent = text
     call.dataset.kind = kind
+    fitCall(s, text, kind)
     const rm = ctx.rm()
     play(
       callIn,
@@ -378,7 +413,9 @@ export function createV2(ctx: V2Ctx): V2Part {
         play(vignette, [{ opacity: 0 }, { opacity: 1, offset: 0.14 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
         break
       case 'roundEnd':
-        clearFight()
+        // the finishing slap keeps its callout; the hint line and the lesson's line go
+        setHint('', -Infinity)
+        lessonLine = ''
         return
     }
     const c = callFor(e)
@@ -422,6 +459,7 @@ export function createV2(ctx: V2Ctx): V2Part {
   // ------------------------------------------------------------------ per-frame view
   let resOutcome = ''
   let lastDemo = false
+  let fightCh = ''
   function update(v: HudView, t: number): void {
     const x = v.v2
     const on = v.controls === 'beginner' && !!x
@@ -476,6 +514,22 @@ export function createV2(ctx: V2Ctx): V2Part {
       ds.ch = ch
       const s = chResult.firstElementChild as HTMLElement
       s.textContent = ch === 'won' ? 'Crown earned!' : ch === 'lost' ? 'So close! Try again?' : ''
+    }
+    // the challenge in the fight: its line as it opens, the crown as the second swipe sails over
+    const fch = on && v.screen === 'fight' && !v.replay ? (x!.challenge ?? '') : ''
+    if (fch !== fightCh) {
+      if (fch === 'live') {
+        setHint('Dodge twice: duck BOTH swipes!', t + 3200)
+        announce('Can you dodge twice? Two pulses: duck twice.')
+      } else if (fch === 'won' && fightCh === 'live') {
+        callout('Crown!', 'big', 1400)
+        announce('Crown earned!')
+        if (!ctx.rm()) play(crown, [{ transform: 'scale(0) rotate(-40deg)' }, { transform: 'scale(1.6) rotate(10deg)', offset: 0.55 }, { transform: 'scale(1) rotate(0deg)' }], { duration: 700, easing: 'cubic-bezier(.2,.8,.3,1)' })
+      } else if (fch === 'lost' && fightCh === 'live') {
+        setHint('So close! Two pulses: duck TWICE', t + 2600)
+        announce('So close. Duck both swipes.')
+      }
+      fightCh = fch
     }
     set('btns', on && r && r.canRematch ? '1' : '0')
   }

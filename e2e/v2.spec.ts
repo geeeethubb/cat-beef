@@ -413,6 +413,47 @@ test.describe('V2 pads and HUD (beginner controls, real touch, paused page clock
   })
 })
 
+test.describe('V2 dodge-twice challenge (plan v2big, paused page clock)', () => {
+  test('a win offers "Dodge twice?"; its round opens with the double swat; both ducks earn the crown, which stays; skipping costs nothing', async ({ page, clock, touch }) => {
+    test.setTimeout(180_000)
+    const rs = await fight(page, clock, touch, DONE, '&plan=v2big')
+    const end = await waitEvent(page, clock, 'roundEnd', { since: rs.t, step: 50, maxMs: 30_000 })
+    expect(end.outcome, 'plan v2big wins').toBe('win')
+    await untilRematchOpen(page, clock, end, B.resultLockMs)
+    await expect(page.locator('.cbh-v2')).toHaveAttribute('data-ch', 'offer')
+    const offer = await seen(page, '.cbh-v2res__challenge', 'the challenge button on the win card')
+    for (const sel of ['.cbh-rematch', '.cbh-replay', '.cbh-v2exit']) {
+      const b = await box(page, sel)
+      if (b) expect(overlap(offer, b), `the challenge button clear of ${sel}`).toBe(false)
+    }
+    await touch.tap(mid(offer).x, mid(offer).y)
+    await expect.poll(async () => only(await gameEvents(page, { since: end.t }), 'roundStart').length, { message: 'the challenge starts a round' }).toBe(1)
+    const cs = only(await gameEvents(page, { since: end.t }), 'roundStart')[0]!
+    const chew = await waitEvent(page, clock, 'chewStart', { since: cs.t, step: 16, maxMs: 4000 })
+    expect(chew.attack, 'the challenge opens with the double swat').toBe('double')
+    expect(await page.evaluate(() => (window as unknown as { __catbeef: { challengeState(): string | null } }).__catbeef.challengeState())).toBe('live')
+    await expect(page.locator('.cbh-v2hint__t')).toHaveText('Dodge twice: duck BOTH swipes!')
+    const d2 = await waitEvent(page, clock, 'dodge', { since: chew.t, where: (e) => e.swipe === 2, step: 16, maxMs: 6000 })
+    expect(only(await gameEvents(page, { since: chew.t }), 'dodge').map((e) => e.swipe), 'both swipes ducked').toEqual([1, 2])
+    await clock.to(d2.t + 50)
+    expect(await stored(page, 'catbeef.crown'), 'the crown is stored').toBe('1')
+    await expect(page.locator('.cbh-crown')).toHaveClass(/is-on/)
+    await expect(page.locator('.cbh-v2call__t')).toHaveText('Crown!')
+    // the round goes on to its own result: "Crown earned!", no more offers
+    const end2 = await waitEvent(page, clock, 'roundEnd', { since: cs.t, step: 50, maxMs: 30_000 })
+    await untilRematchOpen(page, clock, end2, B.resultLockMs)
+    if (end2.outcome !== 'loss') await expect(page.locator('.cbh-v2res__chres')).toHaveText('Crown earned!')
+    // skipping costs nothing: Rematch plays a normal round (the seeded opening), the crown stays
+    const plate = await seen(page, '.cbh-rematch', 'the Rematch plate')
+    await touch.tap(mid(plate).x, mid(plate).y)
+    await expect.poll(async () => only(await gameEvents(page, { since: end2.t }), 'roundStart').length).toBe(1)
+    const rs3 = only(await gameEvents(page, { since: end2.t }), 'roundStart')[0]!
+    const chew3 = await waitEvent(page, clock, 'chewStart', { since: rs3.t, step: 16, maxMs: 4000 })
+    expect(chew3.attack, 'a plain rematch opens with the round index\'s own schedule').not.toBe(undefined)
+    await expect(page.locator('.cbh-crown')).toHaveClass(/is-on/)
+  })
+})
+
 test.describe('V2 visits (real clock)', () => {
   /** goto and wait for the game (no fake clock: these tests reload the page). */
   async function open(page: Page, path: string): Promise<void> {
