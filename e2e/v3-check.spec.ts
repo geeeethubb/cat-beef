@@ -471,6 +471,60 @@ test.describe('CHECK.md through the pads (paused page clock)', () => {
   })
 })
 
+type CaptureWindow = {
+  __catbeef: {
+    ready?: boolean
+    seek(ms: number): void
+    events(): Array<{ type: string; t: number; mode?: string; [k: string]: unknown }>
+    faces(): { frame: { w: number; h: number }; cashPaws: Record<'L' | 'R', { x: number; y: number; inFront: boolean }> }
+  }
+}
+
+test.describe('V3 flurry (capture plan v3flurry, seeded)', () => {
+  test('three warnings 340 ms apart, each its own tell with the paw in front, three fresh ducks; the third opens the wide reply and the big slap', async ({ page }, info) => {
+    test.setTimeout(180_000)
+    const url = `/?capture=1&plan=v3flurry&seed=${SEED}`
+    const load = async (): Promise<void> => {
+      await page.goto(url, { waitUntil: 'load' })
+      await expect.poll(() => page.evaluate(() => (window as unknown as Partial<CaptureWindow>).__catbeef?.ready === true), { timeout: 60_000 }).toBe(true)
+    }
+    await load()
+    await page.evaluate(() => (window as unknown as CaptureWindow).__catbeef.seek(14_000))
+    const ev = await page.evaluate(() => (window as unknown as CaptureWindow).__catbeef.events().filter((e) => e.mode === 'fight'))
+    const tells = ev.filter((e) => e.type === 'tellStart').slice(0, 3)
+    const dodges = ev.filter((e) => e.type === 'dodge').slice(0, 3)
+    expect(tells.map((e) => [e.nth, e.of, e.windowMs]), 'three warnings of 850 ms, numbered').toEqual([
+      [1, 3, RULES.warning],
+      [2, 3, RULES.warning],
+      [3, 3, RULES.warning],
+    ])
+    expect(dodges.map((e) => e.reply), 'one fresh duck each; only the third opens the reply').toEqual([false, false, true])
+    expect([tells[1]!.t - dodges[0]!.t, tells[2]!.t - dodges[1]!.t], 'the flurry gap').toEqual([B.flurryGapMs, B.flurryGapMs])
+    expect(ev.find((e) => e.type === 'reply')?.ms, 'the wide reply').toBe(RULES.replyDouble)
+    expect(ev.some((e) => e.type === 'bigSlap'), 'the big slap').toBe(true)
+    expect(ev.filter((e) => e.type === 'struck'), 'nothing lands').toEqual([])
+    // Cash's paw through each warning: in front of the lens (the tell is drawn); its margin to the frame edge reported
+    await load()
+    const margins: string[] = []
+    for (const [k, tell] of tells.entries()) {
+      let min = Number.POSITIVE_INFINITY
+      for (let t = tell.t; t <= dodges[k]!.t; t += 1000 / 60) {
+        const f = await page.evaluate((t) => {
+          const cb = (window as unknown as CaptureWindow).__catbeef
+          cb.seek(t)
+          return cb.faces()
+        }, t)
+        const p = f.cashPaws.L
+        expect(p.inFront, `warning ${k + 1}, ${Math.round(t - tell.t)} ms in: the paw is in front of the lens`).toBe(true)
+        min = Math.min(min, p.x, f.frame.w - p.x, p.y, f.frame.h - p.y)
+      }
+      margins.push(`warning ${k + 1}: ${min.toFixed(1)} px`)
+    }
+    info.annotations.push({ type: 'flurry paw margin', description: margins.join('; ') })
+    console.log(`flurry paw margin ${viewport(page).width}: ${margins.join('; ')}`)
+  })
+})
+
 // ------------------------------------------------------------------------------------------------ latency
 
 interface Lat {

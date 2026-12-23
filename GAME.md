@@ -39,6 +39,12 @@ The margins pinned in tests/beginner-balance.test.ts: honest and imitating play 
 
 Earlier rule choices that V3 keeps: the swat costs two; an early duck raises Cash's shield; a press during Cash's recovery makes him chew guarded; the big slap needs perfect ducks in a row; his recovery beat is seeded (R3C2-01); a duck on the double's stamp beat is forgiven (R3C2-02); from the first rematch the guard and a multi-swipe attack open (R1-07, decided for Zuyu: round one is the teaching round, and from the first rematch a sharp player meets the guard and a double or flurry before the KO). The ones V3 drops, with Zuyu's decision: the press-extended off balance (R3-01) and the pounce (R3C2-01), both added only so that mashing and blind rhythms would lose.
 
+CatBeef-V3/tests/CHECK.md runs as tests: tests/check.test.ts in the node sim and e2e/v3-check.spec.ts in the browser, through the real pads and keys at 360, 390 and 430 px wide, with the frame-timing rows at 30, 60 and 120 Hz on the paused page clock. A dev build keeps a ring buffer of presses (window.__catbeef.pressLog(), src/sim/presslog.ts, absent from production bundles). For each press it records the event's timestamp, when the handler ran, the phase, the verb, the ruling, when the director started its clip and when the first frame drawn after that finished. Measured in headless Edge on a desktop GPU (not a phone, and not touch-to-photon) with CDP touches at 390 x 844 on the real clock, over 60 single taps and 240 spammed taps (11 to 12 a second, the automation's limit):
+- From the handler to the ruling and to the clip start: p50 0.1 ms and p95 0.2 to 0.4 ms.
+- From the handler to the first rendered pose: p50 14 to 15 ms and p95 17 ms, which is the next 60 Hz frame.
+- From the event's own timestamp to the handler: p50 29 to 32 ms and p95 37 to 40 ms. This is the browser's delivery of a CDP touch, so it does not measure the game.
+- No press went unruled. Every ruled press got a clip, except the DUCKs in a reply, where Mango is already down (the ruling is "none"; the pad still squashes).
+
 ## Classic rules (V1)
 
 Tap to start a 20-second duel. Both cats have four nerve points. Use combat.mjs as the pure exchange and bap resolver. Send monotonic elapsed milliseconds relative to each phase, excluding pause. Build the gesture recognizer and round controller in TypeScript.

@@ -112,6 +112,20 @@ const EXPECT: Record<string, { outcome: 'win' | 'loss' | 'tie'; reason: 'ko' | '
       assert.ok(count(ev, 'bigSlap') >= 1)
     },
   },
+  v3flurry: {
+    outcome: 'win',
+    reason: 'ko',
+    check: (ev) => {
+      // three warnings per flurry, each its own tell; one fresh duck each; only the third opens the wide reply
+      const tells = ev.filter((e) => e.type === 'tellStart')
+      assert.deepEqual(tells.slice(0, 3).map((e) => e.type === 'tellStart' && [e.nth, e.of]), [[1, 3], [2, 3], [3, 3]])
+      const dodges = ev.filter((e) => e.type === 'dodge')
+      assert.deepEqual(dodges.slice(0, 3).map((e) => e.type === 'dodge' && e.reply), [false, false, true])
+      assert.ok(ev.some((e) => e.type === 'reply' && e.ms === 1250))
+      assert.equal(count(ev, 'struck'), 0)
+      assert.ok(count(ev, 'bigSlap') >= 1)
+    },
+  },
   [V2_SPAM]: { outcome: 'loss', reason: 'ko', check: (ev) => assert.equal(count(ev, 'dodge'), 0) },
 }
 

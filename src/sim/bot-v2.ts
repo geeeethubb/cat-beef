@@ -70,6 +70,8 @@ export const V2_PLANS: Readonly<Record<string, V2Plan>> = {
   v2retry: { attacks: ['swat'], exchanges: [{ earlyAt: -120, duckAt: [60] }, CLEAN] },
   /** The double's forgiven pulse duck (R3C2-02): a DUCK on the shoulder pump ("Wait for it!", the 'wait' hint), then both swipes ducked and the big slap. */
   v2pulse: { attacks: ['double'], exchanges: [{ earlyAt: -400, duckAt: [300, 330], replyAt: 300 }] },
+  /** V3's flurry (round two on; fixed here): three warnings 340 ms apart, each its own tell and a fresh duck; only the third opens the wide reply: the big slap, twice. */
+  v3flurry: { attacks: ['flurry'], exchanges: [{ duckAt: [300, 300, 300], replyAt: 300 }] },
 }
 
 /** v2spam: mashing BAP every 90-200 ms (seeded), never looking at Cash. */
