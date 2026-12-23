@@ -403,7 +403,7 @@ export class V2Director {
     this.popUp(t)
     // up on the hind legs for the pair (art 05), down again after the second; the chest turns into each swat
     d.act(mango, 'rear', t, { until: hitGap + SLAP_CONTACT + 160, k: AV.double.rearK })
-    d.act(mango, 'slap', t, { side: 'R', n: 1 })
+    d.act(mango, 'slap', t, { side: 'R', n: 1, face: true })
     d.cue('bapSwing', t)
     const c1 = t + SLAP_CONTACT
     const c2 = c1 + hitGap
@@ -411,7 +411,7 @@ export class V2Director {
     d.at(t + hitGap, () => {
       const prev = mango.instance('slap')
       if (prev && prev.data.yieldAt === undefined) prev.data.yieldAt = mango.localTime(prev, d.show(t + hitGap))
-      d.act(mango, 'slap', t + hitGap, { side: 'R', n: 2 })
+      d.act(mango, 'slap', t + hitGap, { side: 'R', n: 2, face: true })
     })
     d.at(c1, () => {
       this.unstick(c1, 170)

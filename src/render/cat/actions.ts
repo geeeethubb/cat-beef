@@ -842,6 +842,12 @@ const defs = {
       reachLunge(p, a, s, goal, into, big ? 0.02 : 0)
       p.rot('spine', 0, (s === 'R' ? 6 : -6) * into, 0)
       p.morph('snarl', 0.85 * into).lids(0.15 * into).ears(0.55 * into, 0.2 * into)
+      // V2 (d.face): neck and head turn back to the lens and the chin comes down onto him, as the BAP does (the double
+      // slap from the rear-up kept his nose to the sky); classic sends no flag
+      if (d.face) {
+        const face = into * actingV2.bap.faceLensK
+        p.rot('neck', 10 * face, 10 * a.lensSide * face, 0).rot('head', 8 * face, 14 * a.lensSide * face, 0)
+      }
       // pop up out of the duck on the first slap
       if (d.n === 1) p.off('chest', 0, 0.03 * antic * settle * keep, 0)
     },
