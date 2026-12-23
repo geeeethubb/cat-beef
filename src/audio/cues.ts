@@ -1,11 +1,11 @@
 // Cue registry: every game sound, its synth, bus, level, cooldown, voice limit and pitch variation.
 // This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
 import type { Bus } from './mix.ts'
-import { charged, boxCrash, collarTick, dizzy, duckSwish, finisherSlap, finisherWhiff, finisherWindup, padBap, padDuck, paperCrunch, pawSlap, pulseThump, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
+import { charged, boxCrash, collarTick, dizzy, duckSwish, finisherSlap, finisherWhiff, finisherWindup, jawClick, padBap, padDuck, paperCrunch, pawSlap, pulseThump, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
 import { audio as audioTuning } from '../tuning.ts'
 import { CAT_VOICE, cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
 import type { Who } from './synth/sampled.ts'
-import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
+import { lawu, lawuMango, type LawuParams, type SmackParams } from './synth/lawu.ts'
 import { loseSting, winSting } from './synth/music.ts'
 import { cashPhrase, clack, mangoTaunt, type ClackParams, type PhraseParams, type TauntParams } from './synth/phrase.ts'
 import type { CommonParams, Synth } from './synth/types.ts'
@@ -240,7 +240,9 @@ type Registry = { readonly [C in CueName]: CueDef<CueParamMap[C]> }
 export const CUES: Registry = {
   lawu: { synth: lawu, bus: 'voice', gainDb: 0, cooldownMs: 60, maxVoices: 3, pitchVar: 0.15, held: false, chokeOnTell: true, renderMs: 260, needs: 'bank' },
   lawuMango: { synth: lawuMango, bus: 'voice', gainDb: 1, cooldownMs: 80, maxVoices: 2, pitchVar: 0.2, held: false, chokeOnTell: true, renderMs: 300, needs: 'bank' },
-  smack: { synth: smack, bus: 'voice', gainDb: 0, cooldownMs: 40, maxVoices: 3, pitchVar: 1, held: false, chokeOnTell: true, renderMs: 80 },
+  // V3: a dry jaw click, no longer the wet gum smack ("Do not add wet mouth samples"): the deli bag's bites (ending.ts).
+  // The V1 la-wu chain (?chew=A) plays its own smack inside its synth.
+  smack: { synth: jawClick, bus: 'sfx', gainDb: 0, cooldownMs: 40, maxVoices: 3, pitchVar: 1, held: false, chokeOnTell: true, renderMs: 80 },
   ambience: { synth: ambience, bus: 'world', gainDb: 5, cooldownMs: 0, maxVoices: 1, pitchVar: 0, held: true, renderMs: 8000 },
   trainPass: { synth: trainPass, bus: 'world', gainDb: -1, cooldownMs: 8000, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 6500 },
   growl: { synth: growl, bus: 'voice', gainDb: -2, cooldownMs: 120, maxVoices: 1, pitchVar: 0.3, held: true, maxHoldMs: 8000, chokeOnTell: true, renderMs: 1400, needs: 'bank' },

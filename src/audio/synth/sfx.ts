@@ -149,6 +149,32 @@ export const padBap: Synth<PanParams> = (s, p) => {
   return { end: s.t + d + 0.05 }
 }
 
+/**
+ * V3: a dry jaw click at `at` (context s) into this voice: teeth meeting. A short woody knock (two damped modes, 1.9 and
+ * 3.1 kHz, tau 6 / 3 ms) on a 1 ms dry tap: no saliva, no lip pop, nothing wet (V3 PROMPTS: "Do not add wet mouth
+ * samples"; SOUND.md: the chewing can look like gum without sounding wet). `intensity` 0-1 scales it. Returns its end.
+ */
+export function playJawClick(s: SynthCtx, at: number, intensity: number, pan: number): number {
+  const k = st(s.semis)
+  const out = s.g.gain(Math.max(0.05, Math.min(1, intensity)))
+  toOut(s, out, pan)
+  for (const [hz, tau, amp] of [[1900, 0.006, 0.5], [3100, 0.003, 0.3]] as const) {
+    const o = s.g.osc('sine', hz * k, at, at + 0.04)
+    const g = s.g.gain(0)
+    perc(g.gain, at, amp, 0.0008, tau)
+    o.connect(g)
+    g.connect(out)
+  }
+  band(s, out, 'white', 'bandpass', 1.4, [[0, 2600 * k]], [[0, 0], [0.0008, 0.6], [0.004, 0.1], [0.008, 0]], at)
+  return at + 0.05
+}
+
+/**
+ * The `smack` cue (the deli bag's bites in the loss gag, ending.ts): the dry jaw click, no longer the wet gum smack.
+ * The V1 la-wu chain (`?chew=A`) keeps its own smack inside its synth, for the comparison.
+ */
+export const jawClick: Synth<PanParams & { intensity?: number }> = (s, p) => ({ end: playJawClick(s, s.t, p.intensity ?? 0.6, p.pan ?? 0.3) })
+
 /** Counter slap on Cash's cheek: one dry tap. */
 export const slap: Synth<SlapParams> = (s, p) => {
   const two = p.n === 2

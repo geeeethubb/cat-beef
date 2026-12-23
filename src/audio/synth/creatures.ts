@@ -3,7 +3,7 @@
 // startle). Each plays a real recording from the sample bank (synth/sampled.ts) once it is decoded;
 // the formant voice core and the small graphs below are the fallback until then.
 import { automate, memo, rand, rectifierCurve, st, tanhCurve, type Pts } from '../dsp.ts'
-import { playSmack } from './lawu.ts'
+import { playJawClick } from './sfx.ts'
 import { sampledCat, sampledCrowd, sampledGrowl, sampledHurt, sampledPurrLoop, sampledReact, type CatParams, type Who } from './sampled.ts'
 import type { PanParams } from './sfx.ts'
 import type { CommonParams, Synth, SynthCtx } from './types.ts'
@@ -216,6 +216,9 @@ function reactSpec(v: ReactVariant, k: number): VoiceSpec {
   }
 }
 
+/** The jaw's click after Cash's "mek!" (playJawClick intensity). */
+const JAW_CLICK_MEK = 0.3
+
 /** Cash's short reaction to a slap ("mrrp!", "mek!", "mrr..."); `mrrow` for the finisher. */
 export const cashReact: Synth<ReactParams> = (s, p) => {
   let v = p.variant
@@ -229,13 +232,13 @@ export const cashReact: Synth<ReactParams> = (s, p) => {
   const pan = p.pan ?? 0.25
   const rec = sampledReact(s, v, pan)
   if (rec) {
-    // "mek!" and the jaw snaps on the gum as the squeak ends
-    const end = v === 'mek' ? Math.max(rec.end, playSmack(s, rec.end - 0.02, 'tk', 0.18, pan)) : rec.end
+    // "mek!" and the jaw snaps shut as the squeak ends: a dry click, not a wet gum smack (V3: no wet mouth sounds)
+    const end = v === 'mek' ? Math.max(rec.end, playJawClick(s, rec.end - 0.02, JAW_CLICK_MEK, pan)) : rec.end
     return { end }
   }
   const spec = reactSpec(v, st(s.semis))
   let end = voice(s.g, s.out, s.t, { ...spec, pan }, s.rng)
-  if (v === 'mek') end = Math.max(end, playSmack(s, s.t + 0.085, 'tk', 0.18, pan))
+  if (v === 'mek') end = Math.max(end, playJawClick(s, s.t + 0.085, JAW_CLICK_MEK, pan))
   return { end }
 }
 
