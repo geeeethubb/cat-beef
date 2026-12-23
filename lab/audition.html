@@ -91,6 +91,18 @@
         </p>
       </div>
     </section>
+    <section id="dry">
+      <h2>Dry take or game voice (V3)</h2>
+      <p class="note">
+        Each of Cash's seven phrases twice: once as the source recording itself (uncut, unprocessed: its own onset and
+        decay into the room tone) and once as the game has it (cut, cleaned, faded, levelled, MP3), matched in EBU R128
+        loudness. The order is shuffled per phrase on every load. Pick the more natural cat in each pair, then reveal.
+        Clips: <code>python -E -P assets-src/audio/dry_pairs.py</code> (needs the source from fetch.py).
+      </p>
+      <p id="dry-err" class="hidden"></p>
+      <table id="dry-pairs"></table>
+      <div class="row"><button id="dry-reveal" type="button">Reveal the dry takes</button></div>
+    </section>
     <script type="module" src="./audition.ts"></script>
   </body>
 </html>

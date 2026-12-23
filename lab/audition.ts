@@ -167,4 +167,95 @@ async function main(): Promise<void> {
   $('#reveal').onclick = () => void reveal()
 }
 
+// ── dry take or game voice (V3 pass 3): assets-src/audio/dry_pairs.py writes the pairs into captures/audition/dry/
+const DRY = '/captures/audition/dry/'
+interface DryPair {
+  take: number
+  note: string
+  clips: [string, string]
+}
+interface DryKey {
+  take: number
+  files: { dry: string; game: string }
+  lufs: { dry: number; game: number }
+  gainDb: { dry: number; game: number }
+}
+const dryPicks: Record<number, string> = {}
+
+async function dryMain(): Promise<void> {
+  let pairs: DryPair[]
+  try {
+    const r = await fetch(DRY + 'pairs.json', { cache: 'no-store' })
+    if (!r.ok) throw new Error(String(r.status))
+    pairs = ((await r.json()) as { pairs: DryPair[] }).pairs
+  } catch {
+    const e = $('#dry-err')
+    e.classList.remove('hidden')
+    e.innerHTML = 'No pairs yet: run <code>python -E -P assets-src/audio/dry_pairs.py</code> and reload.'
+    return
+  }
+  const table = $('#dry-pairs')
+  for (const p of pairs) {
+    const order = Math.random() < 0.5 ? p.clips : ([p.clips[1], p.clips[0]] as [string, string])
+    const tr = document.createElement('tr')
+    tr.innerHTML = `<td>Phrase ${p.take + 1}: ${p.note}</td>`
+    order.forEach((file, i) => {
+      const L = i ? 'Y' : 'X'
+      const td = document.createElement('td')
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'play'
+      b.textContent = `▶ ${L}`
+      b.onclick = () => {
+        stop()
+        const a = new Audio(DRY + file)
+        current = a
+        b.classList.add('on')
+        const end = (): void => {
+          b.classList.remove('on')
+          if (current === a) current = null
+        }
+        a.onended = end
+        a.play().catch(end)
+      }
+      const k = document.createElement('button')
+      k.type = 'button'
+      k.className = 'pick'
+      k.textContent = `${L} is natural`
+      k.dataset.file = file
+      k.onclick = () => {
+        dryPicks[p.take] = file
+        tr.querySelectorAll('button.pick').forEach((x) => x.classList.toggle('on', x === k))
+      }
+      td.append(b, ' ', k)
+      tr.appendChild(td)
+    })
+    const ans = document.createElement('td')
+    ans.className = 'dry-answer'
+    ans.dataset.take = String(p.take)
+    tr.appendChild(ans)
+    table.appendChild(tr)
+  }
+  $('#dry-reveal').onclick = async () => {
+    let key: DryKey[]
+    try {
+      const r = await fetch(DRY + 'key.json', { cache: 'no-store' })
+      if (!r.ok) throw new Error(String(r.status))
+      key = ((await r.json()) as { takes: DryKey[] }).takes
+    } catch {
+      return
+    }
+    document.querySelectorAll<HTMLElement>('td.dry-answer').forEach((td) => {
+      const k = key.find((x) => x.take === Number(td.dataset.take))
+      if (!k) return
+      const pick = dryPicks[k.take]
+      const which = (f: string): string => (f === k.files.dry ? 'dry' : 'game')
+      const btn = td.parentElement?.querySelector<HTMLButtonElement>(`button.pick[data-file="${k.files.dry}"]`)
+      const L = btn?.textContent?.[0] ?? '?'
+      td.textContent = `${L} was dry (${k.lufs.dry.toFixed(1)} LUFS, both matched)${pick ? `; you picked ${which(pick)}` : ''}`
+    })
+  }
+}
+
 void main()
+void dryMain()
