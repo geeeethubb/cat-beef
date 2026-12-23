@@ -11,7 +11,7 @@ import { clamp01, ease, envelope, handOffStart, handOffWeight, noise1, ramp } fr
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
 import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
 import { HEAD_PROXY, boxGap, clearDistance, cloudGap, freeDistance, type Gap, type HeadProxy } from './headProxy.ts'
-import { acting } from '../../tuning.ts'
+import { acting, ending as ENDING } from '../../tuning.ts'
 
 /** A bone's local transform (inertialized hand-offs). */
 interface BoneXf {
@@ -100,6 +100,11 @@ export class CatActor {
   peekPaws: { L: THREE.Vector3; R: THREE.Vector3 } | null = null
   /** World point the eyes track when there is no rival (spectators). */
   lookAt: THREE.Vector3 | null = null
+  /**
+   * Extra pose layer after the clips (the ending's gags, src/game/ending.ts): `now` is this actor's anim time.
+   * Deterministic in time; clearClips() removes it.
+   */
+  layer: ((p: Pose, now: number) => void) | null = null
   chew: ChewPlan | null = null
   /** Tension 0..1 drives progressive head tilts; set by the director. */
   tension = 0
@@ -268,6 +273,7 @@ export class CatActor {
     return this.animTime(simT) - inst.start
   }
   clearClips(): void {
+    this.layer = null
     this.clips.length = 0
     this.freezes.length = 0
     this.blendReq = 0
@@ -351,6 +357,7 @@ export class CatActor {
       }
       def.fn(p, t, this, c.data)
     }
+    if (this.layer) this.layer(p, now)
 
     // stance after clips: rear-up first, then the lunges that depend on it
     applyRear(p)
@@ -701,13 +708,15 @@ export class CatActor {
         break
       }
       case 'curl': {
-        // art 07: asleep in a donut on the warm hood. Belly down and sunk onto the metal, the body bends round
-        // to its left in the ground plane (hips swung one way, shoulders and head the other) so the head comes
-        // back to face the lens, chin down on the forepaws; the tail wraps round the front of the donut. Eyes
-        // shut, a contented little smile, slow breathing (layerBreath).
-        p.root.yaw -= 25
+        // art 07: asleep in a donut on the warm hood. Belly down on the metal, the body bends round to its left in
+        // the ground plane (hips swung one way, shoulders and head the other) so the head comes back to face the
+        // lens, chin down on the forepaws, which fold flat under it; the tail wraps round the front of the donut.
+        // Eyes shut, a contented little smile, slow breathing (layerBreath). The height is not posed here: the
+        // ending's contact solve (src/game/ending.ts) rests the lowest skinned vertex on the hood heightfield.
+        const C = ENDING.curl
+        p.root.yaw += C.rootYaw
         p.root.y -= CURL_DROP
-        p.rot('pelvis', 0, -60, 0).rot('spine', 4, 40, 0).rot('chest', 6, 40, 0).rot('neck', 26, 45, 0).rot('head', 6, 35, -6)
+        p.rot('pelvis', ...C.pelvis).rot('spine', ...C.spine).rot('chest', ...C.chest).rot('neck', ...C.neck).rot('head', ...C.head)
         // the "?" of the rest tail laid flat on the hood, then wrapped round the front of the donut: each joint
         // curls about the world vertical, which in a joint's (pitched) frame mixes yaw and roll
         let pitch = 0
@@ -718,8 +727,8 @@ export class CatActor {
           p.rot(`tail_${i + 1}`, rx, CURL_TAIL_WRAP * Math.cos(psi), -CURL_TAIL_WRAP * Math.sin(psi))
         }
         for (const s of ['L', 'R'] as const) {
-          p.rot(`upperarm_${s}`, -50).rot(`forearm_${s}`, -40).rot(`paw_${s}`, 60)
-          p.rot(`thigh_${s}`, -40).rot(`shin_${s}`, 110).rot(`hock_${s}`, -60)
+          p.rot(`upperarm_${s}`, ...C.upperarm).rot(`forearm_${s}`, ...C.forearm).rot(`paw_${s}`, ...C.paw)
+          p.rot(`thigh_${s}`, ...C.thigh).rot(`shin_${s}`, ...C.shin).rot(`hock_${s}`, ...C.hock)
         }
         Object.assign(p.plant, { pawL: 0, pawR: 0, footL: 0, footR: 0 })
         p.lids(1)
@@ -1134,6 +1143,12 @@ export class CatActor {
       bone.getWorldQuaternion(e.quat)
       this.planted.set(b, e)
     }
+  }
+
+  /** Shift a planted contact vertically (m): the ending's contact solve puts each planted sole on the hood. */
+  nudgePlant(b: string, dy: number): void {
+    const e = this.planted.get(b)
+    if (e) e.pos.y += dy
   }
 
   /** Planted ground position of a paw (for drawing contact shadows, foot dust). */

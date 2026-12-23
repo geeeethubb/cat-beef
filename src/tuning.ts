@@ -547,3 +547,46 @@ export const fx = {
   /** Fixed pools (no allocation while playing) and the paw path history (samples; the quarter-speed capture steps 240 Hz). */
   capacity: { effects: 16, sprites: 64, ribbons: 10, ribbonPoints: 24, history: 160 },
 } as const
+
+/**
+ * The ending (src/game/ending.ts): hood contact and the three result gags (CatBeef-V2/PLAY.md, ART.md "Hood contact
+ * • P0"). Times are ms from each gag's trigger (show time), distances metres.
+ */
+export const ending = {
+  /** Contact solve: a resting body's lowest skinned vertex over the hood sits this far above the hood top. */
+  clearanceM: 0.002,
+  /** Heightfield node spacing (m) baked from the hood_surface triangles at load. */
+  fieldStepM: 0.01,
+  /**
+   * The sleeper's curl (art 07): belly down on the hood, forelegs folded flat under the chin, hind legs tucked
+   * along the flank. Joint angles in degrees (rx pitch, ry yaw, rz roll); the contact solve sets the height.
+   */
+  curl: {
+    rootYaw: -25,
+    pelvis: [0, -60, 0],
+    spine: [0, 40, 0],
+    chest: [-12, 40, 0],
+    neck: [18, 45, 0],
+    head: [6, 35, -6],
+    upperarm: [-70, 0, 0],
+    forearm: [25, 0, 0],
+    paw: [0, 0, 0],
+    thigh: [-40, 0, 0],
+    shin: [110, 0, 0],
+    hock: [-60, 0, 0],
+  },
+  /**
+   * HOOD STOLEN, both rivals seated fully on the hood either side of the sleeper (ART.md step 3's fallback: no real
+   * surface beside the car reaches the hood lip, see docs/V2-ENDING.md). Sit pitch about the forepaws, deg.
+   */
+  sitDeg: 26,
+  /** Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other. */
+  sleeperGag: { turnAtMs: 2050, turnMs: 1100, cashLagMs: 90, blinkAtMs: 3350, blinkMs: 420, earsAtMs: 3150 },
+  /** Victory gag: a spectator lifts a scorecard with a fish on it (insert shot), then back on the winner. */
+  victoryGag: { cutAtMs: 900, liftAtMs: 1080, liftMs: 380, holdMs: 900, backAtMs: 2350 },
+  /**
+   * Loss gag: Mango slides off into a paper deli bag on the sidewalk, his ears pop out, then the bag angrily chews.
+   * Times from the knock-off contact (sim ms).
+   */
+  lossGag: { cutAtMs: 760, landAtMs: 900, earsAtMs: 1450, chewAtMs: 1950, chewBeatMs: 330, chews: 6, gloatAtMs: 4300 },
+} as const

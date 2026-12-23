@@ -1,0 +1,473 @@
+// The ending (V2): hood contact for HOOD STOLEN and the three result gags (CatBeef-V2/PLAY.md, ART.md "Hood contact
+// • P0"). The director calls in at its round-end beats; everything here is anchored to those beats' timestamps and
+// recomputed from the time each frame, so a replay, a catch-up or a seek lands on the same picture.
+//
+//  * HOOD STOLEN: a cut to the sleeper curled on the hood with both rivals seated fully on the hood either side of
+//    it (no real surface beside the car reaches the lip, so the side-edge peek is not staged). Every resting body is
+//    fitted once, at the cut's own timestamp, by the contact solve: its lowest skinned vertex over the hood is put
+//    `ending.clearanceM` above the hood heightfield baked from the real hood_surface mesh, in the car body's frame
+//    (the suspension moves the hood and the cats' ground together, once). Planted soles are put on the metal one by
+//    one. Gag: the double take and the glare, then both rivals slowly turn to look at each other.
+//  * Victory: an insert of a spectator lifting a scorecard with a fish on it, then back on the smug winner.
+//  * Loss: Mango slides off the hood into a paper deli bag on the sidewalk, his ears pop out, the bag angrily chews.
+import * as THREE from 'three'
+import type { Cast } from '../render/cat/cast.ts'
+import type { CatActor } from '../render/cat/actor.ts'
+import type { ClipName } from '../render/cat/actions.ts'
+import type { Pose } from '../render/cat/pose.ts'
+import type { CameraRig } from '../render/camera.ts'
+import { envelope, ramp, curve } from '../render/cat/curves.ts'
+import { bakeHoodField, hoodHeight, type HoodField } from '../render/ending/hood.ts'
+import { GROUP_NAMES, bodySampler, groupGaps, type BodySampler, type ContactGroup } from '../render/ending/contact.ts'
+import { BAG, createDeliBag, createScorecard, type DeliBag, type Scorecard } from '../render/ending/props.ts'
+import { ending as E } from '../tuning.ts'
+import layout from '../render/layout.json'
+
+export interface EndingHost {
+  readonly cast: Cast
+  readonly cam: CameraRig
+  readonly set: { named: Map<string, THREE.Object3D> } | null
+  reducedMotion(): boolean
+  replay(): boolean
+  show(t: number): number
+  at(t: number, fn: () => void): void
+  act(a: CatActor, clip: ClipName, t: number, data?: Record<string, unknown>): void
+  cue(name: string, t: number, params?: Record<string, unknown>): unknown
+}
+
+type Planted = 'paw_L' | 'paw_R' | 'hock_L' | 'hock_R'
+const PLANT_GROUP: Record<Planted, ContactGroup> = { paw_L: 'pawL', paw_R: 'pawR', hock_L: 'footL', hock_R: 'footR' }
+const DEG = Math.PI / 180
+/** The victory sit's pivot (model frame): the body pitches back about the front paws, which stay where they stand. */
+const SIT_PIVOT = new THREE.Vector3(0, 0.03, 0.13)
+const _sitQ = new THREE.Quaternion()
+const _sitOff = new THREE.Vector3()
+const _rx = new THREE.Vector3(1, 0, 0)
+
+/**
+ * Seated on the hood (art 08's sit, without the fist): haunches down about the planted forepaws, chest up, hind legs
+ * folded flat under the haunch (FK: the contact solve rests them), tail round the front paws.
+ */
+export function hoodSit(p: Pose, deg: number): void {
+  _sitQ.setFromAxisAngle(_rx, -deg * DEG)
+  _sitOff.copy(SIT_PIVOT).sub(SIT_PIVOT.clone().applyQuaternion(_sitQ))
+  p.root.pitch += -deg
+  p.root.y += _sitOff.y
+  p.root.z += _sitOff.z + 0.05
+  p.rot('spine', -6).rot('chest', -12).rot('neck', 6).rot('head', 4)
+  p.scl('chest', 1.02)
+  p.plant.footL = 0
+  p.plant.footR = 0
+  for (const s of ['L', 'R'] as const) {
+    const o = s === 'L' ? 1 : -1
+    p.rot(`thigh_${s}`, -23, 0, 6 * o).rot(`shin_${s}`, 62).rot(`hock_${s}`, -70)
+  }
+  p.rot('tail_1', 34, -14, 0)
+  for (let i = 2; i <= 6; i++) p.rot(`tail_${i}`, 4, -17, 0)
+}
+
+/** What the contact solve did to one resting body (diagnostics: the probe and the e2e read it). */
+export interface FitReport {
+  name: string
+  t: number
+  /** Lift added to the body (m, + up) and the per-sole nudges. */
+  liftM: number
+  nudges: Partial<Record<Planted, number>>
+  /** Lowest gap per group before the fit (m). */
+  before: Partial<Record<ContactGroup, number>>
+}
+
+export class Ending {
+  private readonly host: EndingHost
+  private field: HoodField | null = null
+  private car: THREE.Object3D | null = null
+  private readonly toCar = new THREE.Matrix4()
+  private readonly samplers = new Map<CatActor, BodySampler | null>()
+  /** Lift per resting actor, added to its ground every frame (the suspension stays the director's). */
+  private readonly lift = new Map<CatActor, number>()
+  private pendingFits: Array<{ a: CatActor; t: number; planted: Planted[] }> = []
+  readonly fits: FitReport[] = []
+  /** Show times of the gags' triggers (NaN: not this round). */
+  sleeperAt = Number.NaN
+  victoryAt = Number.NaN
+  lossAt = Number.NaN
+  private bag: DeliBag | null = null
+  private card: Scorecard | null = null
+  private judge: CatActor | null = null
+  private readonly v = new THREE.Vector3()
+  private readonly v2 = new THREE.Vector3()
+
+  constructor(host: EndingHost) {
+    this.host = host
+    const id = layout.ending.judge
+    const i = layout.spectators.findIndex((s) => s.id === id)
+    this.judge = host.cast.spectators[i] ?? host.cast.spectators[0] ?? null
+  }
+
+  private get scene(): THREE.Object3D | null {
+    return this.host.cast.mango.holder.parent
+  }
+
+  // ── hood ───────────────────────────────────────────────────────────────
+  /** The hood heightfield (baked once from the loaded hood_surface mesh; null without the sedan). */
+  hood(): HoodField | null {
+    if (this.field) return this.field
+    const named = this.host.set?.named
+    const mesh = named?.get('hood_surface') as THREE.Mesh | undefined
+    const car = named?.get('car_body') ?? mesh?.parent ?? null
+    if (!mesh?.isMesh || !car) return null
+    car.updateWorldMatrix(true, false)
+    mesh.updateWorldMatrix(true, false)
+    const toLocal = new THREE.Matrix4().copy(car.matrixWorld).invert().multiply(mesh.matrixWorld)
+    const g = mesh.geometry
+    this.field = bakeHoodField(g.getAttribute('position').array, g.index ? g.index.array : null, toLocal.elements, E.fieldStepM)
+    this.car = car
+    return this.field
+  }
+
+  /** World height of the hood top at world (x, z) as the car sits now; the layout's analytic hood without the GLB. */
+  hoodY(x: number, z: number): number {
+    const f = this.hood()
+    if (!f || !this.car) {
+      const H = layout.car.hood
+      const k = Math.min(1, Math.max(0, (z - H.rearZ) / (H.frontZ - H.rearZ)))
+      return H.rearY + (H.frontY - H.rearY) * k + H.crown * (1 - Math.min(1, (x / 0.8) ** 2))
+    }
+    this.car.updateWorldMatrix(true, false)
+    const p = this.v.set(x, 0, z).applyMatrix4(this.toCar.copy(this.car.matrixWorld).invert())
+    const h = hoodHeight(f, p.x, p.z)
+    return Number.isNaN(h) ? Number.NaN : p.set(p.x, h, p.z).applyMatrix4(this.car.matrixWorld).y
+  }
+
+  private sampler(a: CatActor): BodySampler | null {
+    if (!this.samplers.has(a)) this.samplers.set(a, bodySampler(a.rig.root))
+    return this.samplers.get(a) ?? null
+  }
+
+  /** Lowest gap per contact group of a cat as posed now (m; absent: nothing of it over the hood). */
+  gaps(a: CatActor): Partial<Record<ContactGroup, number>> {
+    const f = this.hood()
+    const s = this.sampler(a)
+    const out: Partial<Record<ContactGroup, number>> = {}
+    if (!f || !s || !this.car || !a.holder.visible) return out
+    this.car.updateWorldMatrix(true, false)
+    a.holder.updateWorldMatrix(true, true)
+    const g = groupGaps(s, f, this.toCar.copy(this.car.matrixWorld).invert())
+    GROUP_NAMES.forEach((n, i) => {
+      if (!Number.isNaN(g[i]!)) out[n] = g[i]!
+    })
+    return out
+  }
+
+  /**
+   * The contact solve for a body resting on the hood, posed at sim time `t`: put its lowest non-planted vertex at
+   * the clearance (lift), then each planted sole on the metal (nudge). Runs once per placement at the placement's own
+   * timestamp, so live play, a catch-up and a replay fit the same pose.
+   */
+  private fit(a: CatActor, t: number, planted: Planted[]): void {
+    const st = this.host.show(t)
+    a.update(st)
+    a.solveContacts()
+    const before = this.gaps(a)
+    const plantedGroups = new Set(planted.map((b) => PLANT_GROUP[b]))
+    let bodyMin = Number.NaN
+    for (const [g, v] of Object.entries(before) as Array<[ContactGroup, number]>) if (!plantedGroups.has(g) && !(bodyMin <= v)) bodyMin = v
+    const liftM = Number.isNaN(bodyMin) ? 0 : E.clearanceM - bodyMin
+    const nudges: Partial<Record<Planted, number>> = {}
+    for (const b of planted) {
+      const g = before[PLANT_GROUP[b]]
+      if (g === undefined) continue
+      const dy = E.clearanceM - g - liftM
+      a.nudgePlant(b, dy)
+      nudges[b] = dy
+    }
+    this.lift.set(a, liftM)
+    a.ground.y += liftM
+    this.fits.push({ name: a.name, t, liftM, nudges, before })
+  }
+
+  // ── round ──────────────────────────────────────────────────────────────
+  reset(): void {
+    this.lift.clear()
+    this.pendingFits = []
+    this.fits.length = 0
+    this.sleeperAt = Number.NaN
+    this.victoryAt = Number.NaN
+    this.lossAt = Number.NaN
+    if (this.bag) this.bag.root.visible = false
+    if (this.card) this.card.root.visible = false
+  }
+
+  /** Per frame, after the director set every grounded cat's suspension offset and before the cats pose. */
+  update(simNow: number, now: number): void {
+    for (const [a, dy] of this.lift) if (a.stance !== 'free') a.ground.y += dy
+    if (this.pendingFits.length) {
+      const due = this.pendingFits.filter((p) => p.t <= simNow)
+      this.pendingFits = this.pendingFits.filter((p) => p.t > simNow)
+      for (const p of due) this.fit(p.a, p.t, p.planted)
+    }
+    if (!Number.isNaN(this.sleeperAt)) this.updateSleeperGag(now - this.sleeperAt)
+    if (!Number.isNaN(this.victoryAt)) this.updateVictoryGag(now - this.victoryAt)
+    if (!Number.isNaN(this.lossAt)) this.updateLossGag(now - this.lossAt)
+  }
+
+  // ── HOOD STOLEN ────────────────────────────────────────────────────────
+  /** Cut to the sleeper on the hood, both rivals seated either side of it, glaring (sim time t). */
+  sleeper(t: number): void {
+    const { mango, cash, sleeper } = this.host.cast
+    const st = this.host.show(t)
+    this.sleeperAt = st
+    this.victoryAt = Number.NaN
+    if (this.card) this.card.root.visible = false
+    const sl = layout.sleeper
+    sleeper.clearClips()
+    sleeper.holder.visible = true
+    sleeper.stance = 'curl'
+    this.lift.delete(sleeper)
+    sleeper.holder.position.set(sl.pos[0]!, this.hoodY(sl.pos[0]!, sl.pos[2]!), sl.pos[2]!)
+    sleeper.holder.rotation.y = sl.yawDeg * DEG
+    sleeper.plant()
+    this.pendingFits.push({ a: sleeper, t, planted: [] })
+    const seat = (a: CatActor, s: { pos: number[]; yawDeg: number }, delay: number): void => {
+      a.clearClips()
+      a.chew = null
+      a.stance = 'fight'
+      a.focus = sleeper
+      a.gaze = null
+      a.peekPaws = null
+      a.holder.visible = true
+      this.lift.delete(a)
+      const x = s.pos[0]!
+      const z = s.pos[1]!
+      a.holder.position.set(x, this.hoodY(x, z), z)
+      a.holder.rotation.y = s.yawDeg * DEG
+      a.plant()
+      a.setFaceOff(0, st, 1)
+      // a double take at the sleeper, then the glare (their eyes stay open on the thief)
+      this.host.act(a, 'outraged', t, { delay })
+      a.layer = (p, n) => this.rivalLayer(a, p, n - st)
+      this.pendingFits.push({ a, t, planted: ['paw_L', 'paw_R'] })
+    }
+    seat(mango, layout.ending.seats.mango, 0)
+    seat(cash, layout.ending.seats.cash, 370)
+    this.host.cam.cut('sleeper', st)
+    this.host.cue('sleeperSnore', t + 200)
+  }
+
+  /** The turn (0..1) of a rival toward the other, ms after the cut. */
+  private turnK(a: CatActor, ms: number): number {
+    const G = E.sleeperGag
+    const lag = a === this.host.cast.cash ? G.cashLagMs : 0
+    return ramp(ms, G.turnAtMs + lag, G.turnAtMs + lag + G.turnMs, 'inOut')
+  }
+
+  private rivalLayer(a: CatActor, p: Pose, ms: number): void {
+    const G = E.sleeperGag
+    hoodSit(p, E.sitDeg)
+    const k = this.turnK(a, ms)
+    // the head follows the gaze further as it turns; the eyes lead
+    p.headAim = 0.6 + 0.4 * k
+    p.eyeLimit = Math.max(p.eyeLimit, 40)
+    // deadpan: a slow shared blink once they lock eyes, ears easing back
+    const bt = ms - G.blinkAtMs
+    p.lids(bt >= 0 ? 0.85 * envelope(bt, G.blinkMs * 0.45, 80, G.blinkMs * 0.55, 'inOut', 'inOut') : 0)
+    const ears = ramp(ms, G.earsAtMs, G.earsAtMs + 400, 'inOut')
+    p.ears(0.25 * ears, 0.2 * ears, 0)
+  }
+
+  private updateSleeperGag(ms: number): void {
+    const { mango, cash, sleeper } = this.host.cast
+    for (const [a, other] of [
+      [mango, cash],
+      [cash, mango],
+    ] as const) {
+      const k = this.turnK(a, ms)
+      if (k <= 0) {
+        a.gaze = null
+        continue
+      }
+      // from the sleeper's face to the other rival's: one point sliding between them (a slow head turn, no snap)
+      const from = sleeper.headPos(this.v)
+      const to = other.headPos(this.v2)
+      a.gaze = (a.gaze ?? new THREE.Vector3()).copy(from).lerp(to, k)
+    }
+  }
+
+  // ── victory ────────────────────────────────────────────────────────────
+  /** The winner's sit (sim time t): a spectator lifts a scorecard with a fish on it, in an insert. */
+  victory(t: number, sleeperNext: boolean): void {
+    if (this.host.replay() || !this.judge) return
+    const G = E.victoryGag
+    const st = this.host.show(t)
+    this.victoryAt = st
+    if (!this.card) {
+      this.card = createScorecard()
+      this.scene?.add(this.card.root)
+    }
+    const judge = this.judge
+    this.host.at(t + G.cutAtMs, () => {
+      if (!Number.isNaN(this.sleeperAt)) return
+      this.host.cam.cut('scorecard', this.host.show(t + G.cutAtMs))
+      judge.lookAt = new THREE.Vector3(...(layout.cameras.scorecard.pos as [number, number, number]))
+      judge.layer = (p, n) => this.judgeLayer(p, n - st)
+    })
+    this.host.at(t + G.liftAtMs, () => {
+      this.host.cue('duckSwish', t + G.liftAtMs, { pan: -0.3 })
+    })
+    this.host.at(t + G.liftAtMs + G.liftMs, () => this.host.cue('spectatorOoh', t + G.liftAtMs + G.liftMs + 40))
+    if (!sleeperNext)
+      this.host.at(t + G.backAtMs, () => {
+        if (Number.isNaN(this.sleeperAt)) this.host.cam.cut('victory', this.host.show(t + G.backAtMs))
+      })
+  }
+
+  /** The judge's lift, ms after the victory: a glance down for the card, then the paw comes up high with it. */
+  private judgeLayer(p: Pose, ms: number): void {
+    const G = E.victoryGag
+    const lift = curve(ms, [
+      [G.liftAtMs - 160, 0],
+      [G.liftAtMs, -0.12, 'inOut'],
+      [G.liftAtMs + G.liftMs, 1.08, 'out'],
+      [G.liftAtMs + G.liftMs + 220, 1, 'inOut'],
+    ])
+    const k = Math.max(0, lift)
+    const dip = Math.max(0, -lift) / 0.12
+    // the forearm comes up off the sidewalk: shoulder forward and up, elbow bent, the paw tipped back to hold the card
+    p.plant.pawR = 1 - Math.min(1, k * 1.6 + dip)
+    p.rot('upperarm_R', -95 * k, 0, 8 * k).rot('forearm_R', -35 * k + 20 * dip).rot('paw_R', 40 * k)
+    p.rot('chest', -6 * k).rot('head', 14 * dip - 6 * k, 0, 8 * k)
+    p.lids(0.35 * k)
+    p.morph('smug', 0.5 * k)
+    p.headAim = 0.5
+  }
+
+  private updateVictoryGag(ms: number): void {
+    const card = this.card
+    const judge = this.judge
+    if (!card || !judge) return
+    const G = E.victoryGag
+    const show = ms >= G.liftAtMs && Number.isNaN(this.sleeperAt) && judge.holder.visible
+    card.root.visible = show
+    if (!show) return
+    // in the paw: the card's bottom edge on the paw socket, its face turned to the insert lens
+    judge.rig.worldPos('socket_paw_R', this.v)
+    card.root.position.copy(this.v)
+    const cam = layout.cameras.scorecard.pos
+    this.v2.set(cam[0]!, this.v.y, cam[2]!)
+    card.root.lookAt(this.v2)
+    card.root.rotateZ(0.08 * Math.sin(ms / 260))
+  }
+
+  // ── loss ───────────────────────────────────────────────────────────────
+  /**
+   * The knock-off lands at sim time `hitT`: Mango slides off the hood (the director's knockedOff clip), the lens cuts
+   * to the deli bag on the sidewalk as he lands in it, his ears pop out, then the bag angrily chews.
+   */
+  loss(hitT: number): void {
+    const G = E.lossGag
+    const st = this.host.show(hitT)
+    this.lossAt = st
+    if (!this.bag) {
+      this.bag = createDeliBag()
+      this.scene?.add(this.bag.root)
+    }
+    const B = layout.ending.bag
+    this.bag.root.position.set(B.pos[0]!, B.pos[1]!, B.pos[2]!)
+    this.bag.root.rotation.y = B.yawDeg * DEG
+    this.bag.pose(0, 0, 0)
+    this.bag.root.visible = true
+    const { mango } = this.host.cast
+    // the slide goes on past the hood's edge before the drop (the clip alone dropped him through the fender)
+    this.host.at(hitT + 240, () => {
+      mango.layer = (p, n) => {
+        const t = n - this.host.show(hitT + 240)
+        const slide = ramp(t, 60, 520, 'in')
+        p.root.z += -0.5 * slide
+      }
+    })
+    this.host.at(hitT + G.cutAtMs, () => {
+      // Mango is in the bag: sitting low inside it, only the ear tips will clear the rim
+      mango.clearClips()
+      mango.chew = null
+      mango.stance = 'sit'
+      mango.focus = null
+      mango.gaze = null
+      mango.lookAt = new THREE.Vector3(...(layout.cameras.lossBag.pos as [number, number, number]))
+      this.lift.delete(mango)
+      const bagQ = this.bag!.root.quaternion
+      const inBag = this.v.set(0, 0, -0.02).applyQuaternion(bagQ).add(this.bag!.root.position)
+      mango.holder.position.set(inBag.x, B.pos[1]! - 0.26, inBag.z)
+      mango.holder.rotation.y = (B.yawDeg + 8) * DEG
+      mango.plant()
+      mango.layer = (p, n) => this.bagLayer(p, n - st)
+      if (!this.host.replay()) this.host.cam.cut('lossBag', this.host.show(hitT + G.cutAtMs))
+      this.host.cue('duckSwish', hitT + G.cutAtMs, { pan: -0.4 })
+    })
+    this.host.at(hitT + G.landAtMs, () => {
+      this.host.cue('struck', hitT + G.landAtMs, { pan: -0.4 })
+    })
+    this.host.at(hitT + G.earsAtMs, () => this.host.cue('collarTick', hitT + G.earsAtMs + 40))
+    for (let i = 0; i < G.chews; i++) {
+      const ct = hitT + G.chewAtMs + i * G.chewBeatMs
+      this.host.at(ct, () => this.host.cue('smack', ct + 60, { intensity: 0.9, pan: -0.4 }))
+    }
+    this.host.at(hitT + G.chewAtMs - 80, () => this.host.cue('catGrumble', hitT + G.chewAtMs - 80, { who: 'mango' }))
+  }
+
+  /** Chew closure (0 open .. 1 shut) of the bag, ms after the knock-off. */
+  private chewK(ms: number): number {
+    const G = E.lossGag
+    const i = Math.floor((ms - G.chewAtMs) / G.chewBeatMs)
+    if (ms < G.chewAtMs || i >= G.chews) return 0
+    const u = (ms - G.chewAtMs - i * G.chewBeatMs) / G.chewBeatMs
+    // snap shut (35%), grind, open slower; every other chew a little harder (angry)
+    const shut = u < 0.35 ? ramp(u, 0, 0.35, 'out') : 1 - ramp(u, 0.5, 1, 'inOut')
+    return shut * (i % 2 === 0 ? 0.95 : 0.75)
+  }
+
+  private bagLayer(p: Pose, ms: number): void {
+    const G = E.lossGag
+    // inside the bag: ears pop up over the rim (overshoot), then duck under each chew
+    const pop = curve(ms, [
+      [G.earsAtMs, 0],
+      [G.earsAtMs + 110, 1.15, 'out'],
+      [G.earsAtMs + 260, 1, 'inOut'],
+    ])
+    const chew = this.chewK(ms)
+    p.root.y += 0.075 * pop - 0.05 * chew
+    // angry: ears flatten as the chewing starts, brows down
+    const mad = ramp(ms, G.chewAtMs - 200, G.chewAtMs + 200, 'inOut')
+    p.ears(0.1 + 0.5 * mad, 0.15 + 0.5 * mad, 0)
+    p.morph('brow_angry', 0.8 * mad)
+    p.lids(0.3)
+    // a sitting cat's tail stays inside the bag: tucked round the feet
+    for (let i = 1; i <= 6; i++) p.rot(`tail_${i}`, 10, 18, 0)
+  }
+
+  private updateLossGag(ms: number): void {
+    const bag = this.bag
+    if (!bag) return
+    const G = E.lossGag
+    const rm = this.host.reducedMotion()
+    // the landing: a squash and a rebound wobble
+    const land = ms >= G.landAtMs ? Math.exp(-(ms - G.landAtMs) / 220) * Math.cos((ms - G.landAtMs) / 55) : 0
+    const chew = this.chewK(ms)
+    const squash = (rm ? 0.4 : 1) * (0.6 * land + 0.35 * chew)
+    const i = Math.floor((ms - G.chewAtMs) / G.chewBeatMs)
+    const lean = rm ? 0 : chew * 0.06 * (i % 2 === 0 ? 1 : -1) + land * 0.03
+    bag.pose(chew, squash, lean)
+  }
+
+  /** Diagnostics for the probe and the e2e: the gags on this round and the fits. */
+  info(): { sleeperAt: number; victoryAt: number; lossAt: number; bagVisible: boolean; cardVisible: boolean; fits: FitReport[]; bag: { w: number; d: number; h: number } } {
+    return {
+      sleeperAt: this.sleeperAt,
+      victoryAt: this.victoryAt,
+      lossAt: this.lossAt,
+      bagVisible: Boolean(this.bag?.root.visible),
+      cardVisible: Boolean(this.card?.root.visible),
+      fits: this.fits.slice(),
+      bag: { ...BAG },
+    }
+  }
+}

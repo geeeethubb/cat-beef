@@ -19,6 +19,7 @@ import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
 import { rules, round as R, feel, acting, bap as BAP, flow } from '../tuning.ts'
 import layout from '../render/layout.json'
+import { Ending } from './ending.ts'
 
 export interface AudioPort {
   play(cue: string, atSimMs: number, params?: Record<string, unknown>): unknown
@@ -193,6 +194,8 @@ export class Director {
   outcome: 'win' | 'loss' | 'tie' | null = null
   /** Show time the result appeared (HUD sync). */
   resultAt = NaN
+  /** The ending's hood contact and result gags (src/game/ending.ts). */
+  readonly ending: Ending
 
   constructor(cast: Cast, cam: CameraRig, opts: DirectorOptions = {}) {
     this.cast = cast
@@ -203,6 +206,17 @@ export class Director {
     this.reducedMotion = opts.reducedMotion ?? false
     this.replay = opts.replay ?? false
     this.collectBoxes()
+    this.ending = new Ending({
+      cast,
+      cam,
+      set: this.set,
+      reducedMotion: () => this.reducedMotion,
+      replay: () => this.replay,
+      show: (t) => this.show(t),
+      at: (t, fn) => this.at(t, fn),
+      act: (a, clip, t, data) => this.act(a, clip, t, data),
+      cue: (name, t, params) => this.cue(name, t, params),
+    })
   }
 
   /** The shot the camera rests on between beats. */
@@ -854,10 +868,10 @@ export class Director {
         })
       }
       this.act(mango, 'knockedOff', hitT + 240)
-      // frame the knock-off whole (Cash's follow-through, Mango sliding off backwards), then the gloat
+      // frame the knock-off whole (Cash's follow-through, Mango sliding off backwards), then the deli bag gag
       if (!this.replay) this.cam.move('lossKnock', this.show(hitT + 20), SHOW.lossKnockMs, 'out')
+      this.ending.loss(hitT)
       this.at(hitT + 900, () => {
-        mango.holder.visible = false
         this.cue('loseSting', hitT + 900)
         this.showResult(hitT + 900)
         // Cash goes straight back to chewing, smug
@@ -868,11 +882,7 @@ export class Director {
         cash.chew = { start, end: start + 2600, beats, ex: 0 }
         this.beats = beats
         this.beatIx = 0
-        // the result: Cash's smug face three-quarter to the lens, then a slow push in on the chewing
-        if (!this.replay) {
-          this.cam.cut('lossGloat', this.show(hitT + 900))
-          if (!this.reducedMotion) this.cam.move('lossClose', this.show(hitT + 1000), SHOW.lossGloatPushMs, 'inOut')
-        }
+        // the result plays on the bag (src/game/ending.ts); Cash's smug la-wu goes on off screen
       })
     } else {
       // tie: the car alarm goes off under them
@@ -976,6 +986,8 @@ export class Director {
       this.cue('winSting', land + SHOW.victoryDelayMs)
       this.showResult(land + SHOW.victoryDelayMs)
     })
+    // the victory gag: a spectator's scorecard with a fish on it
+    this.at(land + SHOW.victoryDelayMs, () => this.ending.victory(land + SHOW.victoryDelayMs, sleeper))
     if (sleeper) this.at(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs, () => this.revealSleeper(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs))
     // the El train runs through the sleeper shot (that lens looks up the street at the El)
     if (sleeper) this.trainInto(land + SHOW.victoryDelayMs + SHOW.sleeperDelayMs)
@@ -987,38 +999,11 @@ export class Director {
   }
 
   private revealSleeper(t: number): void {
-    // art 07: a sleeper curled on the warm hood; both rivals peek over the edges, outraged
-    const { mango, cash, sleeper } = this.cast
+    // art 07, HOOD STOLEN: a sleeper curled on the warm hood, both rivals seated either side of it, outraged; every
+    // resting body is fitted to the hood heightfield (src/game/ending.ts)
     this.sleeperRevealed = true
-    sleeper.holder.visible = true
-    sleeper.stance = 'curl'
-    sleeper.clearClips()
-    sleeper.plant()
-    // behind the hood's rear edge: body hidden below it, head just over it, paws up on the hood
-    const H = layout.car.hood
-    const edgeY = (x: number) => H.rearY + H.crown * (1 - Math.min(1, (x / 0.8) ** 2))
-    const peek = (a: CatActor, x: number, yaw: number, delay: number) => {
-      a.clearClips()
-      a.chew = null
-      a.stance = 'peek'
-      a.focus = sleeper
-      a.holder.visible = true
-      a.holder.position.set(x, edgeY(x) - 0.265, H.rearZ - 0.27)
-      a.holder.rotation.y = (yaw * Math.PI) / 180
-      a.plant()
-      const pz = H.rearZ - 0.035
-      a.peekPaws = {
-        L: new THREE.Vector3(x + 0.055, edgeY(x + 0.055) + 0.012, pz),
-        R: new THREE.Vector3(x - 0.055, edgeY(x - 0.055) + 0.012, pz),
-      }
-      // a double take at the sleeper, then the glare (not smug: their eyes stay open on the thief)
-      this.act(a, 'outraged', t, { delay })
-    }
-    peek(mango, -0.47, 28, 0)
-    peek(cash, 0.47, -28, acting.rivalOffsetMs)
-    this.act(cash, 'earTwitch', t + 900, { side: 'L' })
-    this.cam.cut('sleeper', this.show(t))
-    this.cue('sleeperSnore', t + 200)
+    this.ending.sleeper(t)
+    this.act(this.cast.cash, 'earTwitch', t + 900, { side: 'L' })
   }
 
   private showResult(t: number): void {
@@ -1130,6 +1115,7 @@ export class Director {
     this.nerveShown.cash = R.nerve
     this.resultAt = NaN
     this.lastShow = t
+    this.ending.reset()
     const F = layout.fighters
     const place = (a: CatActor, pos: number[], yaw: number) => {
       a.clearClips()
@@ -1211,6 +1197,8 @@ export class Director {
       car.position.y = rest + by
     }
     for (const a of [this.cast.mango, this.cast.cash, this.cast.sleeper]) if (a.stance !== 'free') a.ground.y = by
+    // resting bodies ride the same spring plus their contact fit; the gags pose from the time
+    this.ending.update(simNow, now)
     // train pass (once per round)
     if (this.train) {
       if (simNow >= this.trainAt && this.train.start === Infinity) {
