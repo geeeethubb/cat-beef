@@ -9,11 +9,13 @@
 //             t + windowMs - 110 and lands at t + windowMs (struck), unless Mango ducks first
 //   duck      dodge t: Mango flat in 50, the swipe leaves at t and sails over by t + 110; Cash stuck in the air for the
 //             reply (950 / 1250 ms; held in the lesson), teetering
-//   BAP       quick slap t: shoulder draws 40, cheek contact t + 90, 35 ms pose pause on both, Cash's ears at +80/+120,
-//             collar tick at +90 after the contact; clack: contact t + 90 on the shield, bounce 130, stagger; whiff:
-//             reach 95, hold holdMs (130) in the air, drop
-//   counters  double slap: contacts t + 110 and t + 260; big slap: windup 130, haymaker 85, contact t + 215 with the
-//             heavy pause, then (no KO) a punch-in on Cash's face for 560 ms
+//   BAP       quick slap t: shoulder draws up 40, the swat comes down onto the cheek at t + 90 (the front rising into
+//             it), 35 ms pose pause on both, Cash's ears at +80/+125 and the collar tick at +90 after the contact;
+//             clack: contact t + 90 on the shield (the blocked puff), bounce 130, stagger; whiff: reach 95, hold
+//             holdMs (130) in the air, drop
+//   counters  double slap: part way up on the hind legs, contacts t + 110 and t + 260; big slap: up on the hind legs,
+//             windup 130, haymaker 85, contact t + 215 with the heavy pause, then (no KO) a punch-in on Cash's face
+//             from 180 ms after the contact for 620 ms
 // Camera: one still duel framing for the whole decision (both faces, the paws, the front feet); the only move inside a
 // round is the big slap's punch-in, after the score.
 import type { GameEvent } from '../sim/types.ts'
@@ -346,11 +348,8 @@ export class V2Director {
     const { mango, cash } = d.cast
     const c = t + AV.bap.contactMs
     // the shield must be up to be hit (its raise after a slap may still be pending)
-    let sh = cash.instance('shieldV2')
-    if (!sh || sh.data.until !== undefined) {
-      d.act(cash, 'shieldV2', t, { chewing: true })
-      sh = cash.instance('shieldV2')
-    }
+    const sh = cash.instance('shieldV2')
+    if (!sh || sh.data.until !== undefined) d.act(cash, 'shieldV2', t, { chewing: true })
     d.act(mango, 'paw', t, { mode: 'clack' })
     d.cue('bapSwing', t)
     d.at(c, () => {
