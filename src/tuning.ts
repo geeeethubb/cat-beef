@@ -128,8 +128,10 @@ export const beginner = {
    * First-minute lesson (lesson: true). bap: Cash licks his paw on Mango's warm spot; the first BAP's playful beat
    * runs bapBeatMs, or the step moves on after idleMs without one. duck: the warning holds until DUCK. reply: Cash
    * stuck with the paw up until one BAP; its two automatic swats play for replyBeatMs, then the real round starts.
+   * A later playful bap in the last quietMs of the bap beat is ignored, so the warning step opens on a still Mango
+   * (C2R1-08).
    */
-  lesson: { bapBeatMs: 1100, idleMs: 2500, replyBeatMs: 1300 },
+  lesson: { bapBeatMs: 1100, idleMs: 2500, replyBeatMs: 1300, quietMs: 400 },
   /**
    * After the lesson (a device's first fight, or Help > Practice) the DUCK pad glows softly through each warning until
    * this many real perfect ducks, rematches included: the lesson's lit pad, weaned off. Cash's paw stays the tell.

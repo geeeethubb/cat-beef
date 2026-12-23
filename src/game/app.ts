@@ -10,6 +10,7 @@ import { addPlaceholderSet } from '../render/placeholder.ts'
 import { Director, SHOW, type AudioPort } from './director.ts'
 import { Round } from '../sim/round.ts'
 import { BeginnerRound } from '../sim/beginner.ts'
+import { PadPrompts } from '../sim/prompts.ts'
 import type { BeginnerPlayer } from '../sim/beginner-sim.ts'
 import { isV2Plan, v2PlanOptions, v2Player } from '../sim/bot-v2.ts'
 import { GestureRecognizer } from '../sim/gestures.ts'
@@ -502,14 +503,11 @@ export async function startApp(): Promise<void> {
   const rematchOpen = (t: number): boolean => mode === 'fight' && rematchGate(flowView(t))
 
   /**
-   * R1-02: the lesson teaches DUCK on a lit pad; the real round's warnings then nudge the DUCK pad softly until
-   * B2.duckPromptDucks real perfect ducks (across rematches). A lesson round arms it; replays never touch it.
+   * The pads' prompts (src/sim/prompts.ts): the lesson's lit pad (off once its bap step took the free bap) and R1-02's
+   * soft DUCK nudge in real warnings until B2.duckPromptDucks real perfect ducks (across rematches). Live fight events
+   * only: replays and title demos never touch it.
    */
-  let duckNudge = 0
-  function duckNudgeEvent(e: GameEvent): void {
-    if (e.type === 'roundStart' && e.lesson) duckNudge = B2.duckPromptDucks
-    else if (e.type === 'dodge' && !e.lesson && duckNudge > 0) duckNudge -= 1
-  }
+  const prompts = new PadPrompts()
 
   /** A tap on the game area after the round: a rematch request, never game input. */
   function tapAfterRound(t: number): void {
@@ -640,7 +638,7 @@ export async function startApp(): Promise<void> {
       if (v2) {
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
         if (mode === 'fight') challengeEvent(e)
-        if (mode === 'fight') duckNudgeEvent(e)
+        if (mode === 'fight') prompts.event(e)
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
         // the instant replay shows its callouts too, but not in bursts while a skip runs silently to the end
         if (mode !== 'replay' || job === null) hud.event(e)
@@ -1085,8 +1083,8 @@ export async function startApp(): Promise<void> {
     })
     x.pads = live && !helpOpen
     x.lesson = s.lesson
-    x.lit = waiting ? (s.lesson === 'duck' ? 'duck' : 'bap') : null
-    x.nudge = live && ph === 'warning' && !s.lesson && duckNudge > 0 ? 'duck' : null
+    x.lit = waiting ? prompts.lit(s.lesson) : null
+    x.nudge = live ? prompts.nudge(ph, s.lesson) : null
     x.waitMs = waiting ? Math.max(0, now - lessonWaitFrom) : 0
     x.reply = live && ph === 'reply'
     x.clockOut = !(s.timeLeftMs > 0)

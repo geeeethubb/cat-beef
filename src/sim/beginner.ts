@@ -581,6 +581,8 @@ export class BeginnerRound {
         return this.askRematch(t)
       case 'lessonBap': {
         const first = Number.isNaN(this.lessonBapT)
+        // a second playful bap just before the warning step would still be mid-swing over Cash's paw-back: ignored
+        if (!first && t >= this.lessonBapT + T.lesson.bapBeatMs - T.lesson.quietMs) return
         if (first) this.lessonBapT = t
         this.emit({ type: 'playBap', t, first })
         return
