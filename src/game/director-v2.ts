@@ -78,7 +78,7 @@ const SLAP_CONTACT = acting.slap.contactMs
  */
 const REACT_MS = 330
 
-/** A forgiven pulse duck's swish (dB against a duck's): the same zip, lighter. */
+/** A forgiven pulse duck's press sound (dB against a duck's): the same fur whoosh, lighter. */
 const PULSE_DUCK_SWISH_DB = -4
 
 export class V2Director {
@@ -160,7 +160,7 @@ export class V2Director {
       case 'whiff': {
         // a BAP at nothing: the paw reaches, holds out in the air (holdMs) and drops; off balance to untilT
         d.act(mango, 'paw', e.t, { mode: e.at === 'short' ? 'short' : 'whiff', holdMs: e.holdMs })
-        d.cue('bapSwing', e.t)
+        d.cue('padBap', e.t)
         this.offBalance(e.t + AV.bap.reachMs + e.holdMs, e.untilT, 0.55)
         if (e.at === 'warning') d.act(cash, 'earTwitch', e.t + 120, { side: 'L' })
         return true
@@ -171,11 +171,11 @@ export class V2Director {
         if (e.pulse) {
           // a duck on the double's pulse is forgiven (beginner.ts pulseDuck: up again in pulseDuckMs, no wobble): only a
           // quick, lighter swish. No dizzy whistle and no look from Cash, so it never sounds like a mistake.
-          d.cue('duckSwish', e.t, { gainDb: PULSE_DUCK_SWISH_DB })
+          d.cue('duckSwish', e.t, { pad: true, gainDb: PULSE_DUCK_SWISH_DB })
           d.chainKick(1)
           return true
         }
-        d.cue('duckSwish', e.t)
+        d.cue('duckSwish', e.t, { pad: true })
         d.chainKick(1)
         this.offBalance(e.t + 260, e.untilT, 1)
         d.cue('dizzy', e.t + 260)
@@ -316,7 +316,7 @@ export class V2Director {
     // flat until the reply's counter pops him out (a double's first swipe: up again for the second warning); a fresh
     // duck while he is still down renews the press instead of restarting the clip from standing
     this.duckDown(t, reply ? AV.pancake.holdMs : 200, false)
-    d.cue('duckSwish', t)
+    d.cue('duckSwish', t, { pad: true })
     d.chainKick(1.5)
     const stuck = reply ? { stuck: true, hangMs: 1000 } : {}
     if (Number.isNaN(this.strikeT)) this.startStrike(t, true, stuck)
@@ -409,7 +409,7 @@ export class V2Director {
     const { mango, cash } = d.cast
     const c = t + AV.bap.contactMs
     d.act(mango, 'paw', t, { mode: 'slap' })
-    d.cue('bapSwing', t)
+    d.cue('padBap', t)
     d.lastContact = c
     d.at(c, () => {
       if (d.koPending) return
@@ -474,7 +474,7 @@ export class V2Director {
     const sh = cash.instance('shieldV2')
     if (!sh || sh.data.until !== undefined) d.act(cash, 'shieldV2', t, { chewing: true })
     d.act(mango, 'paw', t, { mode: 'clack' })
-    d.cue('bapSwing', t)
+    d.cue('padBap', t)
     d.at(c, () => {
       const g = cash.instance('shieldV2')
       if (g) g.data.block = Math.max(0, cash.localTime(g, d.show(c)))
@@ -526,7 +526,7 @@ export class V2Director {
     // up on the hind legs for the pair (art 05), down again after the second; the chest turns into each swat
     d.act(mango, 'rear', t, { until: hitGap + SLAP_CONTACT + 160, k: AV.double.rearK, stepM: AV.double.stepInM })
     d.act(mango, 'slap', t, { side: 'R', n: 1, face: true })
-    d.cue('bapSwing', t)
+    d.cue('padBap', t)
     const c1 = t + SLAP_CONTACT
     const c2 = c1 + hitGap
     d.lastContact = c2
@@ -580,6 +580,7 @@ export class V2Director {
     d.act(mango, 'rear', t, { until: G.rearMs, k: G.rearK, stepM: G.stepInM })
     d.act(mango, 'finisherWindup', t)
     d.chainKick(0.7)
+    d.cue('padBap', t)
     const h = d.cue('finisherWindup', t)
     // he sees it coming (cycle 2, R1-08 / C2R1-10: no reaction during the rear-up): the dread from the press, held
     // through the windup and the swing, so his wide eyes and pinned ears are on screen until the paw lands
@@ -658,7 +659,7 @@ export class V2Director {
     const { mango, cash } = d.cast
     const c = t + AV.lesson.contactMs
     d.act(mango, 'paw', t, { mode: 'play' })
-    d.cue('bapSwing', t)
+    d.cue('padBap', t)
     d.at(c, () => {
       d.act(cash, 'boop', c)
       d.cue('bapHit', c, { n: 1 })

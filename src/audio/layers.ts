@@ -86,8 +86,20 @@ export interface Resolved {
 
 const isCue = (name: string): name is CueName => Object.prototype.hasOwnProperty.call(CUES, name)
 
+/**
+ * V3: a press keeps the cue name the impact effects key on and sounds its pad's own sound. `duckSwish` with
+ * `{ pad: true }` (director-v2.ts: every DUCK press; src/render/fx/schedule.ts CUE_FX spawns the duck's dust from
+ * that name) plays `padDuck` alone, with no layers. Without `pad` the name plays as before (classic, the ending).
+ */
+export const PRESS_AS: Readonly<Record<string, CueName>> = { duckSwish: 'padDuck' }
+
 /** What `name` plays; null if nothing (an unknown name). */
 export function resolveCue(name: string, params?: Readonly<Record<string, unknown>>): Resolved | null {
+  const as = params?.pad === true && Object.prototype.hasOwnProperty.call(PRESS_AS, name) ? PRESS_AS[name] : undefined
+  if (as) {
+    const { pad: _pad, ...rest } = params!
+    return { cue: as, params: rest, layers: [] }
+  }
   const layers = Object.prototype.hasOwnProperty.call(LAYERS, name) ? LAYERS[name]! : []
   if (isCue(name)) return { cue: name, params: params ? { ...params } : undefined, layers }
   const a = Object.prototype.hasOwnProperty.call(ALIASES, name) ? ALIASES[name] : undefined

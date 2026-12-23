@@ -1,7 +1,8 @@
 // Cue registry: every game sound, its synth, bus, level, cooldown, voice limit and pitch variation.
 // This is the audio tuning table (docs/CUES.md is the human-readable cue sheet built from it).
 import type { Bus } from './mix.ts'
-import { charged, boxCrash, collarTick, dizzy, duckSwish, finisherSlap, finisherWhiff, finisherWindup, paperCrunch, pawSlap, pulseThump, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
+import { charged, boxCrash, collarTick, dizzy, duckSwish, finisherSlap, finisherWhiff, finisherWindup, padBap, padDuck, paperCrunch, pawSlap, pulseThump, rematchWhoosh, ringOpen, slap, struck, swipeWhoosh, uiTap, type PanParams, type SlapParams } from './synth/sfx.ts'
+import { audio as audioTuning } from '../tuning.ts'
 import { CAT_VOICE, cashReact, catGrumble, catHiss, catPurr, catSpit, catStartle, growl, mangoHurt, sleeperSnore, spectatorOoh, type CatParams, type GrowlParams, type ReactParams } from './synth/creatures.ts'
 import type { Who } from './synth/sampled.ts'
 import { lawu, lawuMango, smack, type LawuParams, type SmackParams } from './synth/lawu.ts'
@@ -19,7 +20,8 @@ export interface CueParamMap {
   growl: GrowlParams
   charged: PanParams
   swipeWhoosh: PanParams
-  duckSwish: PanParams
+  /** `pad`: a V2 DUCK press, played as `padDuck` (layers.ts PRESS_AS). */
+  duckSwish: PanParams & { pad?: boolean }
   slap: SlapParams
   collarTick: PanParams
   cashReact: ReactParams
@@ -59,6 +61,9 @@ export interface CueParamMap {
   dizzy: PanParams
   // the loss gag's deli bag: Mango lands in it, then each bite
   paperCrunch: PanParams & { soft?: boolean }
+  // V3: the pads' own sounds, one on every press at the press (director-v2.ts), under the ruling's sound
+  padDuck: PanParams
+  padBap: PanParams
 }
 
 export type CueName = keyof CueParamMap
@@ -113,6 +118,34 @@ export interface CueDef<P> {
    * under it (a pause, an interruption) off by 15 ms or more, the engine replays the rest of it from where the jaw is.
    */
   readonly relock?: boolean
+  /**
+   * A flurry gets lighter, never silent (the pads' own sounds): each play is `stepDb` quieter for every play of the
+   * same `key` (cues sharing it count together) that started within the last `windowMs`, down to `floorDb`.
+   */
+  readonly crowd?: Crowd
+}
+
+/** A flurry's count (`CueDef.crowd`). */
+export interface Crowd {
+  readonly key: string
+  readonly windowMs: number
+  readonly stepDb: number
+  readonly floorDb: number
+}
+
+/** The pads' shared flurry count (tuning.ts `audio.pad`). */
+export const PAD_CROWD: Crowd = { key: 'pad', windowMs: audioTuning.pad.crowdMs, stepDb: audioTuning.pad.crowdStepDb, floorDb: audioTuning.pad.crowdFloorDb }
+
+/**
+ * A play's flurry trim (dB, <= 0) at `when` (s): `stepDb` per play of its crowd key that started within the last
+ * `windowMs` (`recent`, s), down to `floorDb`. Returns the starts to keep for the next play, this one included.
+ */
+export function crowdTrim(recent: readonly number[], when: number, c: Crowd): { db: number; starts: number[] } {
+  const w = c.windowMs / 1000
+  const starts = recent.filter((x) => x <= when + 1e-6 && when - x < w - 1e-6)
+  const db = starts.length ? Math.max(c.floorDb, -c.stepDb * starts.length) : 0
+  starts.push(when)
+  return { db, starts }
 }
 
 /**
@@ -280,6 +313,12 @@ export const CUES: Registry = {
   pulseThump: { synth: pulseThump, bus: 'sfx', gainDb: 5, cooldownMs: 120, maxVoices: 2, pitchVar: 0.3, held: false, chokeOnTell: true, renderMs: 240, duck: PULSE_DUCK },
   dizzy: { synth: dizzy, bus: 'sfx', gainDb: -11, cooldownMs: 500, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 500 },
   paperCrunch: { synth: paperCrunch, bus: 'sfx', gainDb: 2, cooldownMs: 80, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 300 },
+  // V3: every V2 press sounds at once, under what the press then does (the dodge's paw over him, the clack, the hit):
+  // a fur whoosh for DUCK, a paw swish for BAP. Never choked by the tell (the duck is the first sound after it), no
+  // duck on the mix (a flurry must not pump the street), lenient when late (a press is always heard), a flurry lighter
+  // but never silent (`crowd`), and the cooldown only stops a repeat faster than any thumb (tuning.ts audio.pad)
+  padDuck: { synth: padDuck, bus: 'sfx', gainDb: 0, cooldownMs: audioTuning.pad.minGapMs, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 180, crowd: PAD_CROWD },
+  padBap: { synth: padBap, bus: 'sfx', gainDb: -1, cooldownMs: audioTuning.pad.minGapMs, maxVoices: 3, pitchVar: 0.8, held: false, renderMs: 150, crowd: PAD_CROWD },
 }
 
 export const CUE_NAMES = Object.keys(CUES) as CueName[]

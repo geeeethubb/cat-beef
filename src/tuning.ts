@@ -643,6 +643,15 @@ export const audio = {
     lowAt: 0.06,
   },
   /**
+   * V3: the pads' own sounds (src/audio/synth/sfx.ts padDuck and padBap; docs/CUES.md "Every press sounds"). Each V2
+   * press plays one at the press, under the ruling's sound. Per press it varies ± `varyDb` of level and ± `varyBand`
+   * of its band (seeded, so a replay sounds the same). A flurry gets lighter, never silent (cues.ts `crowd`): each
+   * press of either pad within `crowdMs` of the last ones is `crowdStepDb` quieter per press in that window, down to
+   * `crowdFloorDb`, and the two pads share the count. `minGapMs` is the hard cap: a second press of one pad closer than
+   * this (faster than any thumb) is not sounded again.
+   */
+  pad: { varyDb: 1, varyBand: 0.08, crowdMs: 400, crowdStepDb: 1.2, crowdFloorDb: -6, minGapMs: 40 },
+  /**
    * The first press's one-shots, asked for before the context runs (a phone resumes it at touchend): those at most this
    * old (ms) when it starts still sound, moved up to it (engine.ts replayPending). Older ones are dropped.
    */

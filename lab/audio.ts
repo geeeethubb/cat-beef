@@ -66,6 +66,8 @@ const JOBS: Job[] = [
   { file: 'charged', cue: 'charged' },
   { file: 'swipeWhoosh', cue: 'swipeWhoosh' },
   { file: 'duckSwish', cue: 'duckSwish' },
+  { file: 'padDuck', cue: 'padDuck' },
+  { file: 'padBap', cue: 'padBap' },
   { file: 'slap', cue: 'slap', params: { n: 1 } },
   { file: 'slap-n2', cue: 'slap', params: { n: 2 } },
   { file: 'collarTick', cue: 'collarTick' },

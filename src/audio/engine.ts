@@ -8,7 +8,7 @@
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
-import { CUES, LATE_MS, MOUTH_FADE_MS, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { CUES, LATE_MS, MOUTH_FADE_MS, crowdTrim, lateAllowanceMs, voiceKey, type ContactDuck, type Crowd, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { resolveCue, type Layer } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
@@ -211,6 +211,14 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   const voices: Voice[] = []
   const ducks: DuckEvent[] = []
   const lastStart = new Map<string, number>()
+  /** Recent starts (context s) per `CueDef.crowd` key: a flurry of presses gets lighter (cues.ts). */
+  const crowdStarts = new Map<string, number[]>()
+  /** This play's flurry trim (dB, <= 0), counting it in (`CueDef.crowd`). */
+  function crowdDb(c: Crowd, when: number): number {
+    const r = crowdTrim(crowdStarts.get(c.key) ?? [], when, c)
+    crowdStarts.set(c.key, r.starts)
+    return r.db
+  }
   let amb: Voice | null = null
   let ambWanted = false
   /**
@@ -515,7 +523,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     const common = p as CommonParams
     const rng = mulberry32(common.seed ?? hash32(cue, Math.round(atSimMs * 4)))
     const semis = def.pitchVar > 0 ? (rng() * 2 - 1) * def.pitchVar : 0
-    const level = dbToGain(def.gainDb + (common.gainDb ?? 0))
+    const level = dbToGain(def.gainDb + (common.gainDb ?? 0) + (def.crowd ? crowdDb(def.crowd, when) : 0))
     const out = c.createGain()
     out.gain.value = level
     const duck = c.createGain()
@@ -800,6 +808,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       const at = atSimMs === undefined ? t : Math.max(t, toCtx(atSimMs))
       for (const v of voices) if (v !== amb) stopVoice(v, at, 0.03)
       lastStart.clear()
+      crowdStarts.clear()
       ducks.length = 0
       if (amb) {
         amb.duck.gain.cancelScheduledValues(at)

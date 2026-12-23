@@ -91,6 +91,64 @@ export const duckSwish: Synth<PanParams> = (s, p) => {
   return { end: s.t + d + 0.06 }
 }
 
+/** A press's own small variation: ± `tuning.pad.varyDb` of level and ± `varyBand` of its band (seeded per play). */
+function pressVary(s: SynthCtx): { level: number; band: number } {
+  const P = tuning.pad
+  return { level: Math.pow(10, ((s.rng() * 2 - 1) * P.varyDb) / 20), band: 1 + (s.rng() * 2 - 1) * P.varyBand }
+}
+
+/**
+ * V3: the DUCK pad's own sound, on every press at the press (`padDuck`), under whatever the duck then does (the paw
+ * sailing over him, the dizzy whistle): Mango's coat brushing down as he flattens. A pink "ffff" whose band falls
+ * 2.3 → 0.75 kHz in 90 ms (the body going down) with an airy top, five dry fur flicks in its first 50 ms and a soft
+ * "thup" as his chest meets the hood. 8 ms in, so it starts at once without a click; 0.12 s.
+ */
+export const padDuck: Synth<PanParams> = (s, p) => {
+  const k = st(s.semis)
+  const v = pressVary(s)
+  const f = k * v.band
+  const d = 0.12
+  const out = s.g.gain(v.level)
+  toOut(s, out, p.pan ?? -0.3)
+  band(s, out, 'pink', 'bandpass', 0.8, [[0, 2300 * f], [0.09, 750 * f]], [[0, 0], [0.008, 1], [0.04, 0.45], [d, 0]])
+  band(s, out, 'white', 'bandpass', 1.2, [[0, 4800 * f], [0.06, 2600 * f]], [[0, 0], [0.006, 0.3], [0.03, 0.1], [0.07, 0]])
+  for (let i = 0; i < 5; i++) {
+    const at = s.t + 0.004 + 0.045 * s.rng()
+    const a = 0.2 + 0.2 * s.rng()
+    band(s, out, 'white', 'bandpass', 1.5, [[0, (3000 + 3000 * s.rng()) * f]], [[0, 0], [0.0008, a], [0.003, a * 0.2], [0.006, 0]], at)
+  }
+  const th = s.g.osc('sine', 190 * k, s.t + 0.02, s.t + d)
+  automate(th.frequency, s.t + 0.02, [[0, 190 * k], [0.05, 120 * k]], 'exp')
+  const tg = s.g.gain(0)
+  perc(tg.gain, s.t + 0.02, 0.16, 0.004, 0.03)
+  th.connect(tg)
+  tg.connect(out)
+  return { end: s.t + d + 0.05 }
+}
+
+/**
+ * V3: the BAP pad's own sound, on every press at the press (`padBap`), under the hit, the clack or the whiff that
+ * follows: the paw whipping out toward Cash. A bright swish whose band rises 1.7 → 4.4 kHz in 55 ms, a pink body
+ * under it, and a tiny dry tick as the pad leaves (the press itself, felt), panned from Mango toward Cash; 0.09 s.
+ */
+export const padBap: Synth<PanParams> = (s, p) => {
+  const k = st(s.semis)
+  const v = pressVary(s)
+  const f = k * v.band
+  const d = 0.09
+  const from = p.pan ?? -0.2
+  const out = s.g.gain(v.level)
+  out.connect(panSweep(s, [[0, from], [d, from + 0.45]]))
+  band(s, out, 'white', 'bandpass', 1.3, [[0, 1700 * f], [0.055, 4400 * f]], [[0, 0], [0.005, 1], [0.03, 0.5], [d, 0]])
+  band(s, out, 'pink', 'bandpass', 1.0, [[0, 900 * f], [0.05, 1600 * f]], [[0, 0], [0.006, 0.5], [0.025, 0.2], [0.06, 0]])
+  const tk = s.g.osc('sine', 1350 * k, s.t, s.t + 0.03)
+  const tg = s.g.gain(0)
+  perc(tg.gain, s.t, 0.1, 0.0006, 0.005)
+  tk.connect(tg)
+  tg.connect(out)
+  return { end: s.t + d + 0.05 }
+}
+
 /** Counter slap on Cash's cheek: one dry tap. */
 export const slap: Synth<SlapParams> = (s, p) => {
   const two = p.n === 2
