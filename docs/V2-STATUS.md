@@ -43,6 +43,43 @@ Once V2 lands, the classic rules will also stay inside V2 behind `?controls=clas
     - `node --test`: 503 of 503 pass.
     - The typecheck is clean.
     - e2e on phone-390 (boot, flows, readability, captures, bap): 29 of 29 pass.
+- **8633dda: V2 sound.**
+  - **What changed:**
+    - Cash's chew is one whole recorded yowl per breath (CC0, bsb-0903), with his jaw on that take's annotations and a gum chomp between yowls.
+    - Mango taunts with a short low grumble.
+    - The blocked bap has a new clack sound.
+    - The BIG SLAP leads every other hit by about 3 dB.
+    - One cat voice sounds at a time.
+    - A phrase dropped by a late frame or a pause joins where the jaw is.
+    - `?chew=A` brings back the V1 voice and `?chew=C` a two-take variant.
+    - A blind A/B/C page is at `/lab/audition.html` (dev server only).
+  - **Review:** partial pass, then all seven required fixes were made. Of 135 phrases, 132 now play whole. Nobody has listened to any of it yet; every number is an automated measure.
+  - **Checks:**
+    - `node --test`: 836 of 836 pass.
+    - The typecheck is clean.
+    - e2e on phone-390 (boot, flows, readability, captures, bap, audio): 36 of 36 pass.
+- **23dd959: cats4.**
+  - **What changed:**
+    - Plusher fighters: 5 to 9% more silhouette area and a deeper chest.
+    - Cash's eyes are now bright yellow almonds with 2.5 to 3 times the iris area.
+    - Mango's half-open mouth has a pink slit instead of a black bar.
+    - Cash's loss gape is narrower and lit.
+    - Softer hackle tufts, so far seen only in the lab.
+  - **Verifier verdict: merge with notes.** Its summary: "at game framing these are cats, not boxes", but the surfaces are still hard flat facets, the torsos still read long, and the slit pupils are hidden by Cash's lids and gaze. It named three next gains:
+    - a crouched default stance;
+    - lids at 0.40 or less;
+    - softer planes with fur breakup on the edges.
+  - **Checks:**
+    - `node --test`: 836 of 836 pass.
+    - The typecheck is clean.
+    - e2e on phone-390 (boot, flows, readability, captures): 12 of 12 pass.
+- **In progress: the V2 ending on top of these.** It is on the local branch `int-v2`.
+  - The ending's 13 commits apply with one trivial import conflict.
+  - `node --test` passes 842 of 842.
+  - Two cross-track e2e checks fail:
+    - The ending now delays Cash's gloat until the cut back to him, which breaks an assumption in the sound track's replay test.
+    - With the cats4 meshes, Mango's seated forepaw floats 10.9 mm, against a 10.5 mm limit, in HOOD STOLEN.
+  - A fix agent is working on both.
 
 ## V2 work in progress
 
