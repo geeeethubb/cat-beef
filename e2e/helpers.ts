@@ -613,6 +613,17 @@ export async function untilRematchOpen(page: Page, clock: FakeClock, end: { t: n
 // ------------------------------------------------------------------------------------------------ flows
 
 /**
+ * These specs test the classic (V1) rules: a path that does not choose its controls opens with ?controls=classic (the
+ * game's default is the V2 beginner duel; classic capture plan names pick classic on their own).
+ */
+export function classicPath(path: string): string {
+  if (/[?&]controls=/.test(path)) return path
+  const hash = path.indexOf('#')
+  const [base, tail] = hash < 0 ? [path, ''] : [path.slice(0, hash), path.slice(hash)]
+  return `${base}${base.includes('?') ? '&' : '?'}controls=classic${tail}`
+}
+
+/**
  * goto + wait for window.__catbeef.ready. With a fake clock the clock is installed first and stepped.
  *
  * Other agents edit src/ while the suite runs, and Vite serves whatever is on disk: a page that loads a
@@ -623,9 +634,10 @@ export async function untilRematchOpen(page: Page, clock: FakeClock, end: { t: n
 export async function boot(page: Page, clock: FakeClock | null, path = '/', opts: { hz?: number } = {}): Promise<void> {
   if (clock && !clock.installed) await clock.install(opts)
   const diag = DIAGNOSTICS.get(page)
+  const url = classicPath(path)
   for (let attempt = 1; ; attempt++) {
     const mark = diag?.mark() ?? { errors: 0, pageErrors: 0 }
-    await page.goto(path, { waitUntil: 'load' })
+    await page.goto(url, { waitUntil: 'load' })
     const deadline = Date.now() + 60_000
     let failedAt = Number.NaN
     let ready = false

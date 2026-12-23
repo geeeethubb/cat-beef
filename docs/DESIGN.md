@@ -115,6 +115,9 @@ src/sim/              pure, deterministic, no DOM, no three.js — runs under `n
   gestures.ts         pointer/keyboard → Input
   round.ts            round controller (state machine)
   bot.ts              deterministic scripted player for attract mode, captures and tests
+  beginner.ts         V2 beginner round controller (§6), the same driver surface as round.ts
+  beginner-sim.ts     V2 simulate/replay, test harness and event audit
+  bot-v2.ts           V2 capture plans and title demos; players-v2.ts: V2 balance models (tools/balance-v2.ts)
 src/game/             browser driver: clock, DOM input, settings, director (events → actions), replay
 src/render/           three.js: stage, set loader, cat runtime (skeleton, morphs, IK, springs), camera shots, fx
 src/hud/              lightweight HTML HUD
@@ -135,3 +138,70 @@ Presentation is a pure function of the event log and sim time wherever possible,
 * Characters and set are authored by our own Blender Python scripts (`assets-src/`) or CC0 sources recorded in a provenance table. Concept art is reference only, never a texture or a flattened scene.
 * Audio is original WebAudio synthesis. No samples without a licence record.
 * Large raw recordings, renders and captures stay out of git (`captures/`, scratch folders).
+
+## 6. Beginner duel (V2 default)
+
+GAME.md "Beginner rules (V2 default)" states the rules and CatBeef-V2/PLAY.md the intent. The pieces:
+
+* `combat.mjs` `beginner`: the rule numbers. `beginnerMove(t, action, ctx)` decides what one press is. It is tested against the lab's `resolveMove()` (CatBeef-V2/lab/rules.js) at every millisecond of one exchange.
+* `src/tuning.ts` `beginner`: the beats (chew ranges per round index, Cash's opening and bags, pulse leads, the double's gap, recoveries, the lesson's beats, the sleeper chance). `beginnerRules` re-exports the rule numbers.
+* `src/sim/beginner.ts` `BeginnerRound`: `start(t)`, `input(i)`, `advanceTo(t)`, `peekDeadline()`, `peekClose()`, `drain()` and `state` (`BeginnerState`). Options: `seed`, `introMs`, `forceSleeper`, `lesson`, `rematches` (round index) and `attacks` (a fixed schedule for tests and plans).
+* `src/sim/beginner-sim.ts`: `simulate({ controls: 'beginner', ... })` and `replay()` dispatch here, plus `BeginnerHarness` for tests and `auditBeginner(events)`, which checks every invariant below.
+* `src/sim/bot-v2.ts`: capture plans. `src/sim/players-v2.ts` and `src/sim/tools/balance-v2.ts`: the balance models and their measurement.
+
+**Decision (controls switch):** src/game/app.ts picks the rules once per load. A classic capture plan name (clean, loss, tie, spam, flinch, whiff, bapko, attract) means classic. A V2 plan name means V2. Otherwise `?controls=classic|beginner` decides, then `?capture=1` with no plan (classic, as before), then localStorage `catbeef.controls` (`classic`), then V2. The e2e `boot()` helper opens classic unless the path names its controls.
+
+### Input
+
+`{ kind: 'bap' | 'duck'; t; g }` (`BeginnerInput`): t is sim ms, pause excluded. g is the press id, and a second input with the same g is ignored. Classic kinds are ignored, and classic rounds ignore these. A press is judged at its own t: `input()` first runs every deadline before t. An input stamped before the current phase started is handled at the phase's start.
+
+### Event contract
+
+Times are the sim ms of the inputs. Events at the same t come in the order written. Reused types keep their classic meaning and gain optional fields the classic Round never sets. The new types are V2 only. NaN fields serialise as null.
+
+Round start, at `start(t)`: `roundStart { seed, introMs, controls: 'beginner', lesson, rematches }`.
+
+* Without the lesson, the intro lasts introMs (1400 ms, or 520 ms for a rematch), then the first `chewStart`.
+* The lesson (ex -1, no damage, no clock):
+  * t: `lessonStep { step: 'bap', pad: 'bap' }`. Each BAP: `playBap { first }`.
+  * The first BAP + 1100 ms (or t + introMs + 2500 ms without one): `lessonStep { step: 'duck', pad: 'duck' }`, `tellStart { ex: -1, windowMs: NaN, swipe: 1, double: false, held: true }`. The warning holds, and no swat comes. A BAP here is `playBap { first: false }`.
+  * The DUCK: `dodge { dodgeMs, swipe: 1, reply: true, lesson: true }`, `swat { ex: -1, swipe: 1, ducked: true, lesson: true }`, `lessonStep { step: 'reply', pad: 'bap' }`, `reply { ex: -1, ms: NaN, big: false, held: true }`.
+  * Its BAP: `doubleSlap { ex: -1, hitGapMs: 150, nerve (unchanged), lesson: true }`.
+  * That BAP + 1300 ms: `lessonStep { step: 'done', pad: null }`, then `chewStart { ex: 0 }`, which starts the clock.
+
+Each exchange (ex counts from 0):
+
+* `chewStart { ex, durationMs, attack }`: the chew ends at t + durationMs. `attack` is `'swat' | 'guard' | 'double'` and is for presentation only. A HUD must not show it before Cash does.
+* In the chew, at the press:
+  * `quickSlap { ex, nerve }` + `shield { cause: 'slap', ms }` (the rest of the chew), once per exchange.
+  * A BAP into a raised shield: `clack { untilT }` (+350 ms), and `hint { id: 'shield' }` on the first clack of the exchange.
+  * An early DUCK: `earlyDuck { untilT }` (+600 ms), then `shield { cause: 'flinch', ms }` if no shield was up.
+  * A DUCK while off balance: `wobble { untilT }`.
+  * A BAP while off balance: `whiff { at: 'short', untilT, holdMs: 130 }`.
+  * Any press while off balance sets untilT to at least t + 1000.
+* A double only: `pulse { n: 1 }` at chew end - 700 ms, `pulse { n: 2 }` at chew end - 350 ms, each clamped to the chew's start.
+* A guard only, at the chew end: `shield { cause: 'guard', ms: 1100 }`. 1100 ms later: `shieldDown` (only if no quick slap landed), then `chewResume { durationMs }` (500-900 ms). The warning follows at its end.
+* The warning: `shieldDown` (if a shield is up), then `tellStart { ex, windowMs: 850, swipe, double }`.
+  * A BAP in it: `whiff { at: 'warning', untilT: t + 300, holdMs: 130 }`.
+  * A DUCK at d in [tellStart.t, tellStart.t + 850): `dodge { dodgeMs: d - tellStart.t, swipe, reply }` + `swat { swipe, ducked: true }`. With reply false (a double's first swipe), a gap runs until d + 450 ms. A BAP in the gap is `whiff { at: 'gap' }`. The gap ends in `tellStart { swipe: 2 }`. With reply true: `reply { ms, big }`, where ms is 950, or 1250 after a double, and big is true after two perfect ducks since the last big slap.
+  * No duck: at tellStart.t + 850, `swat { swipe, ducked: false }` + `struck { late: false, nerve, swipe }` (Mango -2) + `hint { id }`. The id is 'duck-back', or 'twice' on swipe 2, or the reason: 'too-early' (still wobbling from an early duck), 'not-now' (a press in the warning), 'shield' (bounced off the shield). After a double's first swipe the gap and swipe 2 still follow.
+* The reply is [reply.t, reply.t + ms], close included. One BAP gives `doubleSlap { hitGapMs: 150, nerve }` (Cash -2) or `bigSlap { nerve }` (Cash -3). A DUCK gives `replyMiss { by: 'duck' }` at the press. Neither by the close gives `replyMiss { by: 'time' }` at the close.
+* The exchange ends: `exchangeOver { ex, attack, dealt, taken, nerve }`. The next `chewStart` follows the recovery: 800 ms after a swat lands, 900 ms after a double slap, 1200 ms after a big slap, 600 ms after a missed reply.
+* A BAP with no target (the intro, the recovery) is `whiff { at: 'air' }`.
+
+Round end:
+
+* `timeUp` comes at the first chew + 25000 ms. In a chew, the guard's shield, the recovery or the intro, `roundEnd` follows at once. In a warning, a gap or a reply, it follows the exchange's `exchangeOver`.
+* A KO gives `exchangeOver`, then `roundEnd` at the same t.
+* `roundEnd { outcome, reason: 'ko' | 'timeout', sleeper, nerve }`. sleeper is set on wins only.
+* `rematch` comes once, at the first press at least 700 ms after `roundEnd`. The app's own result flow still gates the rematch.
+
+Every event that changes nerve carries `nerve` after the change: quickSlap, struck, doubleSlap, bigSlap, exchangeOver and roundEnd.
+
+### Capture plans and hooks
+
+* `?capture=1&plan=<name>&seed=<n>` with a V2 plan: lesson, v2win, v2loss, v2tie, v2guard, v2double, v2big, v2early and v2spam (src/sim/bot-v2.ts). tests/bot-v2.test.ts checks each plan's outcome on 20 seeds at 30, 60 and 120 Hz.
+* `window.__catbeef` adds `controls()`, `setControls('classic' | 'beginner')` (stored, applied on reload), `practice()` (a fight that opens with the lesson) and `lessonReset()`. `events()`, `seek()`, `state()` and `render_game_to_text()` work for both rules.
+* localStorage: `catbeef.controls` ('classic' for V1) and `catbeef.lessonDone` ('1' after the lesson's 'done' step in a real fight).
+
+**Decision (minimal presentation):** until the V2 HUD and director land, the classic HUD shows nerve out of six, the clock and the shield. The app copies the nerve of V2 events into the director's nerve bars. The director still reads only the reused events (chewStart, tellStart, dodge, struck, roundEnd) with its classic timing. Its strike lands 420 ms + grace after tellStart rather than at windowMs, and the new V2 events are not acted yet.
