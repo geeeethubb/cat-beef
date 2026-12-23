@@ -5,6 +5,8 @@ import { bap, exchange } from '../../combat.mjs'
 import { bap as bapTuning, round as tuning } from '../tuning.ts'
 import { Round } from './round.ts'
 import type { RoundOptions } from './round.ts'
+import { replayBeginner, simulateBeginner } from './beginner-sim.ts'
+import type { BeginnerReplayOptions, BeginnerSimulateOptions, BeginnerSimulateResult } from './beginner-sim.ts'
 import type { GameEvent, Input, RoundState } from './types.ts'
 
 /** Anything that plays: the Bot, or a custom scripted player in a test. */
@@ -17,6 +19,8 @@ export type EventType = GameEvent['type']
 export type EventOf<K extends EventType> = Extract<GameEvent, { type: K }>
 
 export interface SimulateOptions {
+  /** Which round runs: the classic Round (default) or, with 'beginner', the BeginnerRound (src/sim/beginner-sim.ts). */
+  controls?: 'classic'
   seed: number
   /** Scripted inputs in any order (stably sorted by t). */
   inputs?: readonly Input[]
@@ -63,7 +67,10 @@ const NO_INPUTS: readonly Input[] = Object.freeze([])
  * Runs one round: start at startT, then per frame feed every input stamped at or before the frame
  * time (each processed at its own timestamp) and advanceTo(frame time).
  */
-export function simulate(o: SimulateOptions): SimulateResult {
+export function simulate(o: SimulateOptions): SimulateResult
+export function simulate(o: BeginnerSimulateOptions): BeginnerSimulateResult
+export function simulate(o: SimulateOptions | BeginnerSimulateOptions): SimulateResult | BeginnerSimulateResult {
+  if (o.controls === 'beginner') return simulateBeginner(o)
   const round = new Round({ seed: o.seed, introMs: o.introMs, forceSleeper: o.forceSleeper, rush: o.rush })
   const startT = o.startT ?? 0
   const steps = typeof o.stepMs === 'number' ? [o.stepMs] : [...o.stepMs]
@@ -96,6 +103,7 @@ export function simulate(o: SimulateOptions): SimulateResult {
 }
 
 export interface ReplayOptions {
+  controls?: 'classic'
   seed: number
   startT?: number
   introMs?: number
@@ -108,7 +116,10 @@ export interface ReplayOptions {
  * Re-runs a delivery log: start(startT), then per frame its inputs in order and advanceTo(frame.t).
  * This is the instant-replay path for a live driver that records what it fed each frame.
  */
-export function replay(o: ReplayOptions): SimulateResult {
+export function replay(o: ReplayOptions): SimulateResult
+export function replay(o: BeginnerReplayOptions): BeginnerSimulateResult
+export function replay(o: ReplayOptions | BeginnerReplayOptions): SimulateResult | BeginnerSimulateResult {
+  if (o.controls === 'beginner') return replayBeginner(o)
   const round = new Round({ seed: o.seed, introMs: o.introMs, forceSleeper: o.forceSleeper, rush: o.rush })
   round.start(o.startT ?? 0)
   const events = round.drain()

@@ -86,3 +86,76 @@ export interface BapResult {
 }
 
 export function bap(input?: BapInput): BapResult
+
+/** Beginner duel rule numbers (V2 default; GAME.md "Beginner rules (V2 default)"). Times in ms. */
+export interface BeginnerRules {
+  /** Nerve each cat starts with. */
+  readonly nerve: number
+  /** Round clock (ms), from the first real chew (after the lesson). */
+  readonly roundMs: number
+  /** The warning: DUCK anywhere in [chew, chew + warning) is a perfect duck; at its end the swat lands. */
+  readonly warning: number
+  /** Reply window after a perfect duck on a single swat: one BAP in [duck, duck + reply] is the double slap. */
+  readonly reply: number
+  /** Reply window after the second perfect duck of a double swat. */
+  readonly replyDouble: number
+  /** Nerve Cash loses to a quick slap (once per exchange), the double slap and the big slap. */
+  readonly quick: number
+  readonly double: number
+  readonly big: number
+  /** Perfect ducks since the last big slap that make the next counter the big slap. */
+  readonly bigAfter: number
+  /** Nerve Mango loses to a swat that lands (two of his six: Cash's swat is the heavy hit). */
+  readonly swat: number
+  /** Cash's guard choice: the forward shield's length. */
+  readonly shield: number
+  /** Off balance after an early duck (DUCK not accepted, a bap falls short). */
+  readonly early: number
+  /** Any press while off balance keeps Mango off balance at least this long after it (fumbling never steadies). */
+  readonly extend: number
+  /** Off balance after a whiff. */
+  readonly whiffLock: number
+  /** Off balance after a bap bounces off the shield (the stagger). */
+  readonly stagger: number
+}
+
+export const beginner: BeginnerRules
+
+export type BeginnerAction = 'bap' | 'duck'
+
+export type BeginnerOutcome =
+  | 'quick slap'
+  | 'blocked'
+  | 'whiff'
+  | 'early'
+  | 'wobble'
+  | 'perfect duck'
+  | 'hit'
+  | 'double slap'
+  | 'big slap'
+  | 'down'
+  | 'reset'
+
+export interface BeginnerMoveContext {
+  /** Planned chew length: the warning starts here (ms after the chew started). */
+  chew?: number
+  /** Warning length (default beginner.warning). */
+  warning?: number
+  /** A quick slap already landed this exchange (his shield is up for the rest of the chew). */
+  jabbed?: boolean
+  /** Cash's forward shield is up (his guard choice). */
+  guard?: boolean
+  /** Cash can be quick-slapped (false between the swipes of a double and while he recovers). */
+  exposed?: boolean
+  /** Mango is off balance. */
+  off?: boolean
+  /** A perfect duck at `open` opened the reply. */
+  dodged?: boolean
+  open?: number
+  /** Reply length (default beginner.reply). */
+  reply?: number
+  /** The counter is the big slap. */
+  big?: boolean
+}
+
+export function beginnerMove(t: number, action: BeginnerAction, context?: BeginnerMoveContext): BeginnerOutcome

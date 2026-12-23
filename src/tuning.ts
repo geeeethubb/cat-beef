@@ -1,8 +1,8 @@
 // Every tunable value lives here. Combat windows come from the shared resolver (combat.mjs)
 // and are re-exported, never duplicated. Presentation values are illustrative and safe to tune.
-import { bapRules, rules } from '../combat.mjs'
+import { bapRules, beginner as beginnerRules, rules } from '../combat.mjs'
 
-export { bapRules, rules }
+export { bapRules, beginnerRules, rules }
 
 /** Round controller timing (sim). */
 export const round = {
@@ -53,6 +53,63 @@ export const bap = {
    * 32 px just after Cash starts chewing again is not a dodge attempt at this chew.
    */
   flinchGraceMs: 120,
+} as const
+
+/** The two exchange kinds Cash can pick besides the single swat (GAME.md "Beginner rules (V2 default)"). */
+export type BeginnerAttack = 'swat' | 'guard' | 'double'
+
+/**
+ * Beginner duel (V2 default, src/sim/beginner.ts; GAME.md "Beginner rules (V2 default)"). The windows, damage,
+ * nerve and off-balance lengths are rule numbers in combat.mjs `beginner` (re-exported here as beginnerRules,
+ * never duplicated); these are the sequencing beats and acting values around them (sim ms).
+ */
+export const beginner = {
+  introMs: 1400,
+  rematchIntroMs: 520,
+  /** Chew length range (integer ms, seeded per chew) by round index (rematch count); the last entry repeats. */
+  chewMs: [
+    [1200, 1900],
+    [1100, 2100],
+    [1000, 2300],
+  ] as readonly (readonly [number, number])[],
+  /**
+   * What Cash does after each chew, by round index (the last entry repeats): the taught opening, one exchange per
+   * entry, then shuffled bags (seeded per seed and round index), one bag after another. A guard is the shield, a
+   * short re-chew and then a single swat (the exchange always ends in an attack); a double is two swipes.
+   */
+  opening: [
+    ['swat', 'swat', 'guard', 'swat', 'double'],
+    ['swat', 'guard', 'double'],
+    ['swat'],
+  ] as readonly (readonly BeginnerAttack[])[],
+  bag: [
+    ['swat', 'swat', 'guard', 'double'],
+    ['swat', 'swat', 'guard', 'double'],
+    ['swat', 'guard', 'double', 'double'],
+  ] as readonly (readonly BeginnerAttack[])[],
+  /** Double swat: Cash's two shoulder pulses, this long before the chew ends (both inside the chew). */
+  pulseLeadMs: [700, 350] as readonly [number, number],
+  /** Double swat: the second warning starts this long after the first swipe went (ducked or landed). */
+  doubleGapMs: 450,
+  /** Guard: after the shield drops he chews again this long (seeded, its own stream) before the warning. */
+  rechewMs: [500, 900] as readonly [number, number],
+  /** Beats before the next chew: after a swat lands, after a double or big slap, after a reply ran out. */
+  recoverStruckMs: 800,
+  recoverCounterMs: 900,
+  recoverBigMs: 1200,
+  recoverMissMs: 600,
+  /** Presses this soon after the round ends are ignored (ms). */
+  resultLockMs: 700,
+  sleeperChance: 0.34,
+  /** Acting: the double slap's second hit lands this long after the first; a whiff's paw holds this long. */
+  doubleHitGapMs: 150,
+  whiffHoldMs: 130,
+  /**
+   * First-minute lesson (lesson: true). bap: Cash licks his paw on Mango's warm spot; the first BAP's playful beat
+   * runs bapBeatMs, or the step moves on after idleMs without one. duck: the warning holds until DUCK. reply: Cash
+   * stuck with the paw up until one BAP; its two automatic swats play for replyBeatMs, then the real round starts.
+   */
+  lesson: { bapBeatMs: 1100, idleMs: 2500, replyBeatMs: 1300 },
 } as const
 
 /** Game flow in the browser driver (src/game/app.ts): result gating, instant replay. */
