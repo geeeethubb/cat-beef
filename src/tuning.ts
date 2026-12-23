@@ -290,14 +290,23 @@ export const render = {
   /**
    * Main-thread budget (ms) of one slice of a silent catch-up (replay start, replay skip, a title demo's skip-in).
    * Slices run back to back as separate tasks, so input is handled between them; the last frame stays up meanwhile.
+   * Under a long task (50 ms) with a pose's overshoot. At a 4x CPU throttle (tie round, seed 7, n = 2 each),
+   * Replay tap to the first replay frame took 940-1176 ms in 8 ms slices, 442-620 in 16, 362-389 in 33, against
+   * 421-426 ms in one 378-396 ms task at 93c66a3; the skip 348-369, 172-225, 128-131 against 133-210 ms.
    */
-  catchUpSliceMs: 8,
+  catchUpSliceMs: 33,
   /**
    * Late input at window closes (src/game/pacing.ts InputHold): a closing window (the tell's, the counter's, the
    * finisher's, the RELEASE TO BAP bar's end) waits past deadline + graceMs for the given percentile of the last
    * `samples` input deliveries (event timeStamp to handler, one per event), minus the grace, plus safetyMs, at
    * most maxMs; nothing until minSamples were seen. A delivery later than the most any hold covers is a hitch and
    * is not kept. Zero while input arrives within the grace, so the nominal timeline is unchanged; human rounds only.
+   * maxMs from real CDP touches in a seed-7 fight (desktop Edge, 128 deliveries per throttle): at 1x delivery took
+   * a median 38 ms (p95 49), 40 % of deliveries later than the grace, and the hold settled at 11-14 ms (2 % left
+   * late); at 4x, a median 63 (p95 154), 84 % late, hold 52-58 ms with this cap (16 % left late; a 40 ms cap left
+   * 33 %, 100 ms 6 %); at 6x most deliveries are beyond any hold. The cost is the hit landing on screen that much
+   * later (4x: 128-175 ms after the close against 112-121 without the hold, about one 4x frame): 80 ms keeps it
+   * within about two frames of a 20-30 fps phone while rescuing most of its late swipes.
    */
   inputHold: { samples: 32, minSamples: 6, percentile: 95, safetyMs: 4, maxMs: 80 },
   /**
