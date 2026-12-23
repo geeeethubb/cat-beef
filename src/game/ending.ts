@@ -133,7 +133,14 @@ export interface EndingInfo {
   gaps: Partial<Record<Who, Partial<Record<ContactGroup, number>>>>
   /** With gaps: every visible cat against every car mesh (the windshield and fenders too, not only the hood). */
   shell: Partial<Record<Who, ShellReport>>
+  /**
+   * Framing (probes): normalised screen points (0..1 from the top left) of each visible cat's head, its ears and eyes,
+   * and the scorecard's centre while it shows, through the lens now.
+   */
+  screen: Partial<Record<Who | 'card', Record<string, [number, number]>>>
 }
+const _box = new THREE.Box3()
+const _aimQ = new THREE.Quaternion()
 
 export class Ending {
   private readonly host: EndingHost
@@ -393,34 +400,69 @@ export class Ending {
       a.setFaceOff(0, st, 0)
       // a double take at the sleeper, then the glare (their eyes stay open on the thief)
       this.host.act(a, 'outraged', t, { delay })
-      a.layer = (p, n) => this.rivalLayer(p, n - st)
+      const other = a === mango ? cash : mango
+      a.layer = (p, n) => this.rivalLayer(p, n - st, a, other)
       this.pendingFits.push({ a, t, planted: ['paw_L', 'paw_R'] })
     }
     seat(mango, layout.ending.seats.mango, 0)
     seat(cash, layout.ending.seats.cash, 370)
+    // art 07: the low lens at the hood's front edge, the sleeper in the middle of the metal, a rival either side; then
+    // it pushes in to the two of them (heads about twice the size) for the side-eye and the turn
     this.host.cam.cut('sleeper', st)
+    const G = E.sleeperGag
+    this.host.at(t + G.pushAtMs, () => this.host.cam.move('sleeperTwo', this.host.show(t + G.pushAtMs), G.pushMs, 'inOut'))
     this.host.cue('sleeperSnore', t + 200)
   }
 
-  /** The turn (0..1) of a rival toward the other, ms after the cut. */
+  /** The head's turn (0..1) of a rival toward the other, ms after the cut (Cash answers a beat later). */
   private turnK(a: CatActor, ms: number): number {
     const G = E.sleeperGag
     const lag = a === this.host.cast.cash ? G.cashLagMs : 0
     return ramp(ms, G.turnAtMs + lag, G.turnAtMs + lag + G.turnMs, 'inOut')
   }
 
-  private rivalLayer(p: Pose, ms: number): void {
+  /** The eyes' shift (0..1) to the other rival: they go first, a side-eye, before the head follows. */
+  private eyesK(a: CatActor, ms: number): number {
+    const G = E.sleeperGag
+    const lag = a === this.host.cast.cash ? G.cashLagMs : 0
+    return ramp(ms, G.eyesAtMs + lag, G.eyesAtMs + lag + G.eyesMs, 'out')
+  }
+
+  /** Yaw and pitch (deg, model frame, clamped like the actor's head aim) from a's head toward a world point. */
+  private aimTo(a: CatActor, target: THREE.Vector3): { yaw: number; pitch: number } {
+    a.rig.worldPos('head', this.v)
+    const d = this.v.subVectors(target, this.v).applyQuaternion(a.holder.getWorldQuaternion(_aimQ).invert())
+    return {
+      yaw: Math.max(-55, Math.min(55, Math.atan2(d.x, d.z) / DEG)),
+      pitch: Math.max(-28, Math.min(28, Math.atan2(-d.y, Math.hypot(d.x, d.z)) / DEG)),
+    }
+  }
+
+  private rivalLayer(p: Pose, ms: number, a: CatActor, other: CatActor): void {
     const G = E.sleeperGag
     hoodSit(p, E.sitDeg)
-    // the whole head goes with the gaze: toward the sleeper (the focus) through the double take and the glare, then round
-    // to the other rival (at 0.6 both yowled up past the thief, toward the sky); the eyes lead
-    p.headAim = 1
+    // the head is posed here, not by the actor's aim (that would follow the eyes): on the sleeper through the double
+    // take and the glare; the eyes slide to the other rival first (a side-eye), then the whole head turns after them,
+    // further than the aim alone would (G.extraYawDeg, a profile at phone size), the chest a little with it
+    p.headAim = 0
     p.eyeLimit = Math.max(p.eyeLimit, 40)
-    // deadpan: a slow shared blink once they lock eyes, ears easing back
+    const s = this.aimTo(a, this.host.cast.sleeper.headPos(this.v2))
+    const o = this.aimTo(a, other.headPos(this.v2))
+    const k = this.turnK(a, ms)
+    const side = o.yaw >= 0 ? 1 : -1
+    const yaw = s.yaw + (o.yaw + side * G.extraYawDeg - s.yaw) * k
+    const pitch = s.pitch + (o.pitch - s.pitch) * k
+    p.rot('chest', 0, side * G.chestYawDeg * k, 0)
+    p.rot('neck', pitch * 0.35, yaw * 0.4, 0).rot('head', pitch * 0.55, yaw * 0.6, 0)
+    // eyes wide on the side-eye, then the ear flick as they lock, a slow shared blink, ears easing back (deadpan)
+    const wide = this.eyesK(a, ms) * (1 - ramp(ms, G.blinkAtMs - 200, G.blinkAtMs, 'inOut'))
     const bt = ms - G.blinkAtMs
-    p.lids(bt >= 0 ? 0.85 * envelope(bt, G.blinkMs * 0.45, 80, G.blinkMs * 0.55, 'inOut', 'inOut') : 0)
+    p.lids(bt >= 0 ? 0.85 * envelope(bt, G.blinkMs * 0.45, 80, G.blinkMs * 0.55, 'inOut', 'inOut') : -0.25 * wide)
+    p.morph('brow_up', 0.5 * wide)
+    const lockAt = G.turnAtMs + G.turnMs + (a === this.host.cast.cash ? G.cashLagMs : 0)
+    const flick = envelope(ms - lockAt, 50, 60, 140)
     const ears = ramp(ms, G.earsAtMs, G.earsAtMs + 400, 'inOut')
-    p.ears(0.25 * ears, 0.2 * ears, 0)
+    p.ears(0.25 * ears - 0.35 * flick, 0.2 * ears, 18 * flick)
   }
 
   private updateSleeperGag(ms: number): void {
@@ -429,12 +471,13 @@ export class Ending {
       [mango, cash],
       [cash, mango],
     ] as const) {
-      const k = this.turnK(a, ms)
+      // the eyes: from the sleeper's face to the other rival's, one point sliding between them (the head follows in
+      // rivalLayer, slower and later)
+      const k = this.eyesK(a, ms)
       if (k <= 0) {
         a.gaze = null
         continue
       }
-      // from the sleeper's face to the other rival's: one point sliding between them (a slow head turn, no snap)
       const from = sleeper.headPos(this.v)
       const to = other.headPos(this.v2)
       a.gaze = (a.gaze ?? new THREE.Vector3()).copy(from).lerp(to, k)
@@ -696,7 +739,24 @@ export class Ending {
         if (r) shell[k] = r
       }
     }
+    const screen: EndingInfo['screen'] = {}
+    const cam = this.host.cam.camera
+    cam.updateMatrixWorld()
+    const at = (p: THREE.Vector3): [number, number] => {
+      p.project(cam)
+      return [Math.round(((p.x + 1) / 2) * 1000) / 1000, Math.round(((1 - p.y) / 2) * 1000) / 1000]
+    }
+    const { mango, cash, sleeper } = this.host.cast
+    for (const [k, a] of [['mango', mango], ['cash', cash], ['sleeper', sleeper]] as const) {
+      if (!a.holder.visible) continue
+      a.holder.updateWorldMatrix(true, true)
+      const o: Record<string, [number, number]> = {}
+      for (const b of ['head', 'ear_L', 'ear_R', 'eye_L', 'eye_R']) o[b] = at(a.rig.worldPos(b, this.v))
+      screen[k] = o
+    }
+    if (this.card.root.visible) screen.card = { centre: at(_box.setFromObject(this.card.root).getCenter(this.v)) }
     return {
+      screen,
       sleeperAt: this.sleeperAt,
       victoryAt: this.victoryAt,
       lossAt: this.lossAt,

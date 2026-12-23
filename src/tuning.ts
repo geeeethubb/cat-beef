@@ -166,13 +166,13 @@ export const attract = {
   /**
    * After the payoff, hold this long (show ms) before the next demo: win = the victory pose, loss =
    * CHEWED OUT with Cash back to chewing, tie = the car alarm, sleeper = HOOD STOLEN. The win holds through the
-   * judge's scorecard insert (cut 1350, card up by 1800, back on the winner at 2300); HOOD STOLEN through the rivals'
-   * look (locked at about 2390) and their slow blink (2650 to 3070); the loss through the deli bag's chews, the cut
+   * judge's scorecard insert (cut 1350, card up by 1800, back on the winner at 2300); HOOD STOLEN through the push-in,
+   * the side-eye, the turn (locked at about 2890) and their slow blink (3150 to 3570); the loss through the deli bag's chews, the cut
    * back to Cash and his whole smug chew (the result is up 900 ms after the knock-off, the cut back 3850 after it and
    * his gloat la-wu runs from 3650 to 6250: 5350 after the result; at 3600 the reel cut it at 4500, R2-08), so no gag
    * is cut off in the title reel.
    */
-  holdMs: { win: 2600, loss: 5450, tie: 2300, sleeper: 3200 },
+  holdMs: { win: 2600, loss: 5450, tie: 2300, sleeper: 3750 },
   /** The draw and the loss skip ahead silently to the first chew after this (sim ms from the round start). */
   tieSkipMs: 14600,
   lossSkipMs: 5400,
@@ -784,14 +784,14 @@ export const ending = {
    * of the head. Not yet art 07's tight donut: tucking the forearms under the chest lifted the whole body 20-35 mm.
    */
   curl: {
-    rootYaw: -25,
+    rootYaw: -24,
     rootPitch: -5,
     rootRoll: -8,
-    pelvis: [0, -60, 0],
-    spine: [0, 40, 0],
-    chest: [-12, 40, 0],
-    neck: [40, 45, 0],
-    head: [20, 35, -6],
+    pelvis: [0, -68, 0],
+    spine: [0, 54, 0],
+    chest: [-12, 52, 0],
+    neck: [40, 50, 0],
+    head: [20, 38, -6],
     upperarm: [-70, 0, 0],
     upperarmR: [6, 0, 0],
     forearm: [25, 0, 0],
@@ -815,11 +815,14 @@ export const ending = {
    */
   sitShoulderDropM: 0.045,
   /**
-   * Sleeper gag: after the double take and the glare, both rivals slowly turn to look at each other, then share one
-   * slow blink (ms after the cut). They have locked eyes 2.4 s after the cut; the title reel holds HOOD STOLEN 3.2 s,
-   * through the blink.
+   * Sleeper gag (art 07, PLAY.md): after the double take and the glare, the lens pushes in from the low wide to the
+   * two rivals (pushAtMs, over pushMs: their heads about twice the size); their eyes slide to each other first (a
+   * side-eye, eyesAtMs over eyesMs), then their heads turn slowly after them (turnAtMs over turnMs, Cash cashLagMs
+   * later) past where the aim alone would stop (extraYawDeg; the chest chestYawDeg), an ear flick as they lock, and
+   * one slow shared blink (ms after the cut). They have locked eyes about 2.9 s after the cut; the title reel holds
+   * HOOD STOLEN through the blink (attract.holdMs.sleeper).
    */
-  sleeperGag: { turnAtMs: 1500, turnMs: 800, cashLagMs: 90, blinkAtMs: 2650, blinkMs: 420, earsAtMs: 2450 },
+  sleeperGag: { pushAtMs: 1050, pushMs: 850, eyesAtMs: 1550, eyesMs: 180, turnAtMs: 1950, turnMs: 850, cashLagMs: 90, extraYawDeg: 0, chestYawDeg: 6, blinkAtMs: 3150, blinkMs: 420, earsAtMs: 2950 },
   /**
    * R1-09: on a win with HOOD STOLEN planned, a tap this long (sim ms) after the KO skips straight to the reveal (the
    * KO flight, the victory sit and the judge's insert run on silently); skipHorizonMs: the skip's safety stop if the
