@@ -162,14 +162,21 @@ export const acting = {
     /** Eye look-at limit while the head is turned away from the rival (side-eye). */
     sideEyeDeg: 44,
     /**
-     * V2, the jaw on a recorded phrase (actor.ts chewVoice): it closes over voiceShutMs after the phrase ends. Between
-     * phrases the mouth stays shut and the lips work the gum sideways at gumHz (a little jaw drop, gumOpenDeg, twice a
-     * cycle; the head tilts gumTiltDeg with it). An ear flicks earFlickDelayMs after each widest opening.
+     * V2, the jaw on a recorded phrase (actor.ts chewVoice): it closes over voiceShutMs after the phrase ends. Under it
+     * Cash chews his gum the whole chew: gumHz chomps a second, the jaw dropping gumOpenDeg over gumOpenPart of a chomp
+     * and grinding shut over gumClosePart, sideways (gumSideM, alternate sides), then holding the bite; the head tilts
+     * gumTiltDeg toward the grinding side and nods gumBobDeg into the bite. Where the yowl opens wider, it shows. An ear
+     * flicks earFlickDelayMs after each widest opening. (Before the V2 review: a 3 degree drop with the lips sealed,
+     * which the jaw samples showed opening past 12 degrees once a chew against V1's 8 to 10.)
      */
     voiceShutMs: 60,
-    gumHz: 2.3,
-    gumOpenDeg: 3,
-    gumTiltDeg: 3,
+    gumHz: 2.4,
+    gumOpenDeg: 13,
+    gumOpenPart: 0.25,
+    gumClosePart: 0.33,
+    gumSideM: 0.01,
+    gumTiltDeg: 7,
+    gumBobDeg: 3,
     earFlickDelayMs: 140,
   },
   /**

@@ -7,7 +7,7 @@ import { CatRig, MORPHS } from './rig.ts'
 import { Pose, type Side } from './pose.ts'
 import { Spring, Spring2 } from './springs.ts'
 import { solveTwoBone, setWorldQuaternion } from './ik.ts'
-import { envelope, handOffStart, handOffWeight, noise1, ramp } from './curves.ts'
+import { clamp01, ease, envelope, handOffStart, handOffWeight, noise1, ramp } from './curves.ts'
 import { createGoldChain, defaultChainLoop, type GoldChain } from './chain.ts'
 import { CLIPS, applyRear, resolveReach, type ClipDef, type ClipName } from './actions.ts'
 import { HEAD_PROXY, boxGap, clearDistance, cloudGap, freeDistance, type Gap, type HeadProxy } from './headProxy.ts'
@@ -848,9 +848,12 @@ export class CatActor {
 
   /**
    * V2 chew: the jaw follows the recorded phrase (its annotated opening and lip rounding, 10 ms frames), one phrase
-   * per breath, never restarting on a beat. While no phrase sounds the mouth stays shut and the lips work the gum
-   * sideways (the chewing gag), the head tilting with them; an ear flicks a moment after each widest opening. After
-   * the tell (c.end) the jaw shuts from wherever it was.
+   * per breath, never restarting on a beat. Under it Cash chews his gum all chew long (the chewing is the visual joke,
+   * SOUND.md): a chomp every 1/gumHz s, the jaw dropping gumOpenDeg and grinding shut sideways, alternate sides, the
+   * cheek bulging and the head tilting and bobbing with each bite. Where the yowl opens wider than a chomp the yowl
+   * shows; in its quiet tail and between phrases the chomps do (V2 review: with the mouth sealed between yowls the jaw
+   * passed 12 degrees once a chew, against 8 to 10 times in V1). An ear flicks a moment after each widest opening.
+   * After the tell (c.end) the jaw shuts from wherever it was.
    */
   private chewVoice(p: Pose, now: number, c: ChewPlan, voice: readonly JawTrack[], att: number): void {
     const C = acting.chew
@@ -873,32 +876,41 @@ export class CatActor {
     const shut = live ? 1 : 1 - ramp(now, c.end, c.end + C.tellShutMs, 'out')
     open *= shut
     round *= shut
-    // the gum: the mouth shut, the lower lip and jaw working it side to side, fading in as the mouth closes
-    const gum = Math.max(0, 1 - open * 3) * att * shut
-    const ph = ((now - c.start) / 1000) * 2 * Math.PI * C.gumHz
-    const sway = Math.sin(ph)
+    // the gum chomp: open fast, grind shut sideways, hold the bite; every other chomp to the other side
+    const beat = ((tq - c.start) / 1000) * C.gumHz
+    const n = Math.floor(beat)
+    const u = beat - n
+    const side = n % 2 === 0 ? 1 : -1
+    const chomp = u < C.gumOpenPart ? ease('out', u / C.gumOpenPart) : 1 - ease('in', clamp01((u - C.gumOpenPart) / C.gumClosePart))
+    const grind = u < C.gumOpenPart ? 0 : Math.sin(Math.PI * clamp01((u - C.gumOpenPart) / C.gumClosePart))
+    const bite = u >= C.gumOpenPart + C.gumClosePart ? Math.sin((Math.PI * (u - C.gumOpenPart - C.gumClosePart)) / (1 - C.gumOpenPart - C.gumClosePart)) : 0
+    const gum = att * shut
+    // the side work (grind, cheek, tilt) gives way while the yowl opens wide
+    const free = gum * clamp01(1 - open * 1.6)
     const prog = Math.min(1, (now - c.start) / Math.max(1, c.end - c.start))
     const amp = Math.min(C.maxDeg, C.laDeg * (1 + 0.12 * prog + 0.05 * Math.min(3, c.ex)))
-    p.jawOpen += open * amp - C.shutDeg * Math.max(0, 1 - open * 2) * att + gum * C.gumOpenDeg * (0.5 + 0.5 * Math.sin(ph * 2))
-    p.jawSide += sway * C.grindM * gum
-    p.rot('jaw', 0, sway * C.grindYawDeg * 0.6 * gum, sway * 2 * gum)
+    const jaw = Math.max(open * amp, chomp * C.gumOpenDeg * gum)
+    // shut, the lips seal (shutDeg past rest: no mouth interior shows)
+    p.jawOpen += jaw - C.shutDeg * Math.max(0, 1 - jaw / 7) * att
+    p.jawSide += side * grind * C.gumSideM * free
+    p.rot('jaw', 0, side * grind * C.grindYawDeg * 0.6 * free, side * grind * 2 * free)
     // the vowel: an open "AA" lifts the lip off the fangs, the closing "-oww" rounds the lips
     p.morph('snarl', 0.75 * open * (1 - round))
     p.morph('mouth_wu', 0.9 * round * Math.min(1, open * 2.5))
-    // the gum bulges the cheek on the side the lips push it to
-    p.morph(sway > 0 ? 'cheek_puff_L' : 'cheek_puff_R', (0.3 + 0.5 * Math.abs(sway)) * gum + 0.2 * att * shut)
-    // the head tips back as the mouth opens and tilts with the chewing; an ear flicks after each widest opening
-    p.rot('head', -3.5 * open, sway * 1.5 * gum, sway * C.gumTiltDeg * gum)
+    // the gum bulges the cheek on the side the jaw grinds it to, most as the bite closes
+    p.morph(side > 0 ? 'cheek_puff_L' : 'cheek_puff_R', (0.25 + 0.6 * Math.max(grind, bite)) * free + 0.15 * att * shut)
+    // the head tips back as the mouth opens, tilts toward the grinding side and nods into each bite
+    p.rot('head', -3.5 * open + C.gumBobDeg * bite * free, side * grind * 1.5 * free, side * C.gumTiltDeg * Math.max(grind, 0.6 * bite) * free)
     p.rot('neck', -1 * open, 0, 0)
     p.ears(0.15 * open, 0, -4 * open)
-    let n = 0
-    for (const k of voice)
-      for (const pk of k.peaks) {
+    let k = 0
+    for (const tr of voice)
+      for (const pk of tr.peaks) {
         const e = now - (pk + C.earFlickDelayMs)
-        n++
-        if (e > 0 && e < 280) p.ears(0.45, 0.1, -12, envelope(e, 45, 50, 170), n % 2 ? 'R' : 'L')
+        k++
+        if (e > 0 && e < 280) p.ears(0.45, 0.1, -12, envelope(e, 45, 50, 170), k % 2 ? 'R' : 'L')
       }
-    p.lids(0.05 * open)
+    p.lids(0.05 * open + 0.06 * bite * free)
   }
 
   private layerBlink(p: Pose, now: number): void {
