@@ -45,7 +45,7 @@ type Planted = 'paw_L' | 'paw_R' | 'hock_L' | 'hock_R'
 /** The car shell the checks measure against (every mesh the suspension carries, the hood's shadow decal aside). */
 export const SHELL_PARTS = ['hood_surface', 'sedan_glass', 'sedan_body', 'sedan_fender', 'sedan_front', 'headlight_L', 'headlight_R'] as const
 type Who = 'mango' | 'cash' | 'sleeper'
-/** One HOOD STOLEN timeline (E.sleeperGag): ms after the cut, and degrees. */
+/** One HOOD STOLEN timeline (E.sleeperGag, or E.sleeperGagQuick after a skip): ms after the cut, and degrees. */
 type SleeperGag = { readonly [K in keyof typeof E.sleeperGag]: number }
 /** One cat against the whole shell (Ending.info(true)): mm, rounded to 0.1. */
 export interface ShellReport {
@@ -182,6 +182,12 @@ export class Ending {
   readonly fits: FitReport[] = []
   /** R1-09: how soon after the KO a tap skips to HOOD STOLEN, and the skip's safety stop (sim ms; the app's skip). */
   readonly skip = { afterMs: E.skipToSleeperMs, horizonMs: E.skipHorizonMs } as const
+  /**
+   * The reveal was skipped to (app.ts tapAfterRound, R1-09): HOOD STOLEN plays the short E.sleeperGagQuick (the glare
+   * and the look at each other still play) and a rematch waits for its look to lock (quickGateAt). reset() clears it
+   * at every round start, replays included.
+   */
+  quick = false
   /** Show times of the gags' triggers (NaN: not this round). */
   sleeperAt = Number.NaN
   victoryAt = Number.NaN
@@ -194,7 +200,7 @@ export class Ending {
   /** The judge's own yaw (deg) on the sidewalk, restored after the insert turned it to the lens. */
   private judgeYawDeg = 0
   private judgeTurned = false
-  /** HOOD STOLEN's timeline this reveal (tuning.ending.sleeperGag). */
+  /** HOOD STOLEN's timeline this reveal (tuning.ending.sleeperGag, or sleeperGagQuick after a skip). */
   private gag: SleeperGag = E.sleeperGag
   private readonly v = new THREE.Vector3()
   private readonly v2 = new THREE.Vector3()
@@ -375,6 +381,7 @@ export class Ending {
     this.sleeperAt = Number.NaN
     this.victoryAt = Number.NaN
     this.lossAt = Number.NaN
+    this.quick = false
     this.bag.root.visible = false
     this.card.root.visible = false
     for (const b of this.blobs) b.mesh.visible = false
@@ -418,7 +425,7 @@ export class Ending {
     this.sleeperAt = st
     this.victoryAt = Number.NaN
     this.card.root.visible = false
-    this.gag = E.sleeperGag
+    this.gag = this.quick ? E.sleeperGagQuick : E.sleeperGag
     const sl = layout.sleeper
     sleeper.clearClips()
     sleeper.holder.visible = true
@@ -462,6 +469,16 @@ export class Ending {
     const G = this.gag
     this.host.at(t + G.pushAtMs, () => this.host.cam.move('sleeperTwo', this.host.show(t + G.pushAtMs), G.pushMs, 'inOut'))
     this.host.cue('sleeperSnore', t + 200)
+  }
+
+  /**
+   * Show time from which a tap may rematch after a skipped reveal: the short gag's lock (Cash's head turned to Mango)
+   * plus E.sleeperQuickHoldMs. -Infinity when no skipped reveal is up (the flow gate alone decides).
+   */
+  quickGateAt(): number {
+    if (!this.quick || Number.isNaN(this.sleeperAt)) return -Infinity
+    const G = E.sleeperGagQuick
+    return this.sleeperAt + G.turnAtMs + G.cashLagMs + G.turnMs + E.sleeperQuickHoldMs
   }
 
   /** The head's turn (0..1) of a rival toward the other, ms after the cut (Cash answers a beat later). */
@@ -525,7 +542,7 @@ export class Ending {
     // the double take, mouth shut (art 03): a first glance, then the head snaps back with the eyes popping, brows up and
     // ears pricked (Cash a beat later); it settles into the glare that stays: head low, lids down and tilted angry,
     // brows down, ears turned back, whiskers forward, the tail tip lashing
-    const tt = ms - G.takeAtMs - (cash ? G.cashTakeLagMs : 0)
+    const tt = (ms - G.takeAtMs - (cash ? G.cashTakeLagMs : 0)) / G.takeScale
     const take = curve(tt, [
       [0, 0],
       [70, 1, 'snap'],

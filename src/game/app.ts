@@ -502,8 +502,12 @@ export async function startApp(): Promise<void> {
       sleeperSeenAt,
     }
   }
-  /** A tap rematches only in a fight, once the result card (and a planned HOOD STOLEN) has shown. */
-  const rematchOpen = (t: number): boolean => mode === 'fight' && rematchGate(flowView(t))
+  /**
+   * A tap rematches only in a fight, once the result card (and a planned HOOD STOLEN) has shown; after a skipped reveal,
+   * not before its short glare and look at each other have locked (the ending's quickGateAt), so the fast taps that
+   * skipped to it still see the payoff.
+   */
+  const rematchOpen = (t: number): boolean => mode === 'fight' && rematchGate(flowView(t)) && showNow >= director.ending.quickGateAt()
 
   /**
    * The pads' prompts (src/sim/prompts.ts): the lesson's lit pad (off once its bap step took the free bap) and R1-02's
@@ -516,15 +520,17 @@ export async function startApp(): Promise<void> {
    * A tap on the game area after the round: a rematch request, never game input. R1-09: on a win with HOOD STOLEN
    * planned (a session's first), a tap from tuning.ending.skipToSleeperMs after the KO skips the rest of the KO flight and the
    * judge's insert: the round runs on silently (a catch-up, like the replay skip) up to the moment HOOD STOLEN is
-   * revealed and the clock jumps there, so the reveal plays from its cut (the double take lands) and the rematch
-   * opens flow.sleeperSeenMs later, as without the skip. V2 rules and the live clock only (classic rounds keep V1's
-   * flow; a capture's seek owns its time).
+   * revealed and the clock jumps there, so the reveal plays from its cut. The skipped reveal plays the short gag
+   * (tuning.ending.sleeperGagQuick: the double take, the glare down at the kitten, the side-eye and the turn to each
+   * other inside about 1.2 s) and the rematch opens once their look has locked (rematchOpen). V2 rules and the live
+   * clock only (classic rounds keep V1's flow; a capture's seek owns its time).
    */
   function tapAfterRound(t: number): void {
     if (rematchOpen(t)) return rematch(t)
     if (!v2 || manual || job || mode !== 'fight' || outcome !== 'win' || !director.sleeperPlanned || director.sleeperRevealed) return
     const skip = director.ending.skip
     if (!(t >= endT + skip.afterMs)) return
+    director.ending.quick = true
     let last = roundAt
     const horizon = roundAt + skip.horizonMs
     catchUp(

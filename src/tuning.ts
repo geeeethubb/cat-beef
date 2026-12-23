@@ -879,7 +879,17 @@ export const ending = {
    * one slow shared blink (ms after the cut). They have locked eyes about 2.9 s after the cut; the title reel holds
    * HOOD STOLEN through the blink (attract.holdMs.sleeper).
    */
-  sleeperGag: { takeAtMs: 260, cashTakeLagMs: 300, pushAtMs: 1050, pushMs: 850, eyesAtMs: 1550, eyesMs: 180, turnAtMs: 1950, turnMs: 850, cashLagMs: 90, extraYawDeg: 0, chestYawDeg: 6, blinkAtMs: 3150, blinkMs: 420, earsAtMs: 2950, stirAtMs: 2300, downDeg: 22 },
+  sleeperGag: { takeAtMs: 260, cashTakeLagMs: 300, takeScale: 1, pushAtMs: 1050, pushMs: 850, eyesAtMs: 1550, eyesMs: 180, turnAtMs: 1950, turnMs: 850, cashLagMs: 90, extraYawDeg: 0, chestYawDeg: 6, blinkAtMs: 3150, blinkMs: 420, earsAtMs: 2950, stirAtMs: 2300, downDeg: 22 },
+  /**
+   * The same gag, short, for a skipped reveal (R1-09's tap after the KO): the player is already tapping, so the take
+   * comes at once (its curve takeScale times as long), the glare goes down on the kitten, the eyes slide and the heads
+   * turn to each other, all inside about 1.2 s. The catch-up lands up to flow.catchUp.skipStrideMs into the gag, so
+   * nothing starts before 200 ms; Cash's look locks at turnAtMs + cashLagMs + turnMs = 1200 ms after the cut, and a tap
+   * rematches only sleeperQuickHoldMs after that (app.ts rematchOpen): a fast second tap still sees the glare and the
+   * look.
+   */
+  sleeperGagQuick: { takeAtMs: 200, cashTakeLagMs: 90, takeScale: 0.6, pushAtMs: 200, pushMs: 600, eyesAtMs: 640, eyesMs: 110, turnAtMs: 760, turnMs: 380, cashLagMs: 60, extraYawDeg: 0, chestYawDeg: 6, blinkAtMs: 1500, blinkMs: 380, earsAtMs: 1200, stirAtMs: 900, downDeg: 22 },
+  sleeperQuickHoldMs: 120,
   /**
    * V3 (art 03): the sleeper is a kitten built at runtime from cat_base (the 'sleeper' grey tabby coat), so it follows
    * any rebuild of the base mesh: the whole body at `scale`, then by bone scale a bigger head (head, ears and eyes with
