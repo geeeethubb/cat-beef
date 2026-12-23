@@ -170,17 +170,25 @@ export const PROFILES = {
 }
 
 // ------------------------------------------------------------------------------------------------ page probe
-/** Init script: press-to-visible-answer latency of the pads, measured in the page on the real clock. */
+/**
+ * Init script: press-to-visible-answer latency of the pads, measured in the page on the real clock. A press counts as
+ * answered only by an animation of its own: the HUD restarts the pad's squash (or, with reduced motion, the face's dip)
+ * for every press it accepts, so the probe notes the pad's animations before the game's handler runs (capture phase)
+ * and waits for a new one. A squash still running from an earlier press does not answer a later one.
+ */
 function latencyProbe() {
   if (window.top !== window || window.__botLat) return
   const lat = { pending: [], samples: [], misses: [] }
   window.__botLat = lat
+  const parts = (pad) => ({ body: pad.querySelector('.cbh-pad__body'), face: pad.querySelector('.cbh-pad__face') })
+  const animsOf = (q) => [...(q.body ? q.body.getAnimations() : []), ...(q.face ? q.face.getAnimations() : [])]
   window.addEventListener(
     'pointerdown',
     (e) => {
       const pad = e.target instanceof Element ? e.target.closest('.cbh-pad') : null
       if (!pad) return
-      lat.pending.push({ kind: pad.classList.contains('cbh-pad--duck') ? 'duck' : 'bap', ts: e.timeStamp, el: pad, frames: 0 })
+      const q = parts(pad)
+      lat.pending.push({ kind: pad.classList.contains('cbh-pad--duck') ? 'duck' : 'bap', ts: e.timeStamp, el: pad, q, before: new Set(animsOf(q)), frames: 0 })
     },
     { capture: true, passive: true },
   )
@@ -189,17 +197,18 @@ function latencyProbe() {
     for (let i = lat.pending.length - 1; i >= 0; i--) {
       const p = lat.pending[i]
       p.frames++
-      const body = p.el.querySelector('.cbh-pad__body')
-      const face = p.el.querySelector('.cbh-pad__face')
+      const { body, face } = p.q
       const cb = body ? getComputedStyle(body) : null
       const visible = !!cb && cb.visibility === 'visible' && Number(getComputedStyle(p.el).opacity) > 0.5
+      // this press's own answer: an animation on the body or face that was not there before the press
+      const own = animsOf(p.q).some((a) => !p.before.has(a))
       // the pressed look: the squash (a transform on the body) or, with reduced motion, the face's dip
-      const pressed = !!cb && (cb.transform !== 'none' || (face && Number(getComputedStyle(face).opacity) < 0.99))
+      const pressed = own && !!cb && (cb.transform !== 'none' || (face && Number(getComputedStyle(face).opacity) < 0.99))
       if (visible && pressed) {
         lat.samples.push({ kind: p.kind, rafMs: t - p.ts, cbMs: now - p.ts, frames: p.frames })
         lat.pending.splice(i, 1)
       } else if (p.frames > 30) {
-        lat.misses.push({ kind: p.kind, ts: p.ts, why: !visible ? 'pad body not visible' : 'no pressed look in 30 frames' })
+        lat.misses.push({ kind: p.kind, ts: p.ts, why: !own ? 'no answer of its own (no new squash) in 30 frames' : !visible ? 'pad body not visible' : 'no pressed look in 30 frames' })
         lat.pending.splice(i, 1)
       }
     }
@@ -288,6 +297,7 @@ async function runProfile(browser, name, o) {
     const simFrom = await page.evaluate(() => window.__catbeef.now())
     tap.t = simFrom
     const sentFrom = finger.sent
+    const sent = []
     const tapped = await tapText(page, finger, startText, BOTS.startTimeoutMs)
     const wall0 = Date.now()
     const rec = { match: m + 1, start: startText, outcome: 'abandoned', reason: null, koMs: null, nerve: null, presses: 0, touches: 0, reactions: [], latency: null, misses: [] }
@@ -336,6 +346,7 @@ async function runProfile(browser, name, o) {
           x = at.x
           y = at.y
         }
+        sent.push([p.pad, Math.round(s.now), Math.round(p.hold ?? 50)])
         await finger.press(x, y, p.hold ?? 50)
       }
       await sleep(BOTS.pollMs)
@@ -358,6 +369,10 @@ async function runProfile(browser, name, o) {
     const t1 = end ? end.t + 1 : Infinity
     const mine = tap.pressList().filter((p) => p.t >= t0 && p.t <= t1)
     rec.presses = mine.length
+    // the press logs, ms from the round start: what the bot sent ([pad, decided at, hold]) and what the game took
+    const zero = Number.isFinite(t0) ? t0 : 0
+    rec.sentLog = sent.map(([pad, t, h]) => [pad, Math.round(t - zero), h])
+    rec.pressLog = mine.map((p) => [p.kind, Math.round(p.t - zero)])
     rec.touches = finger.sent - sentFrom - 1 // minus the start tap
     // achieved reaction to each warning: its first DUCK within 1 s
     for (const e of evs.filter((x) => x.type === 'tellStart' && !x.held)) {
@@ -398,9 +413,8 @@ async function runProfile(browser, name, o) {
 }
 
 // ------------------------------------------------------------------------------------------------ report
-/** The game keeps its last 200 presses (app.ts pressLog): a spam match logs more than it keeps. */
-const LOG_CAP = 200
-const pressCell = (touches, logged) => `${touches} (${logged >= LOG_CAP ? `${LOG_CAP}+ kept` : logged})`
+/** Touches sent and presses the game logged (EventTap pulls the game's 200-press log every 250 ms, so none are lost). */
+const pressCell = (touches, logged) => `${touches} (${logged})`
 function tableRow(m) {
   const n = m.nerve ? `${m.nerve.mango} / ${m.nerve.cash}` : 'n/a'
   const reac = m.reactions.filter((x) => x !== null)
@@ -409,7 +423,7 @@ function tableRow(m) {
   return `| ${m.match} | ${m.start} | ${m.outcome} | ${m.reason ?? ''} | ${m.koMs === null ? '' : (m.koMs / 1000).toFixed(1) + ' s'} | ${pressCell(m.touches, m.presses)} | ${n} | ${c.dodge ?? 0} / ${c.struck ?? 0} | ${hits} | ${reac.length ? median(reac) : ''} | ${m.latency?.medianMs ?? ''} / ${m.latency?.p95Ms ?? ''} (n ${m.latency?.n ?? 0}) | ${m.misses.length} |`
 }
 function profileMd(r) {
-  const head = `### ${r.profile}${r.privileged ? ' (scripted, privileged warning timing)' : ' (scripted)'}\n\n${r.label}. Seed ${r.seed}, real time, headless Edge on a shared desktop (not a phone).\n\n| Match | Start | Outcome | End | KO time | Touches (game-logged presses) | Nerve Mango / Cash | Dodges / struck | Quick / double / big slaps | Median DUCK reaction (ms) | Press-to-pad latency p50 / p95 (ms) | Pads not shown |\n|---|---|---|---|---|---|---|---|---|---|---|---|`
+  const head = `### ${r.profile}${r.privileged ? ' (scripted, privileged warning timing)' : ' (scripted)'}\n\n${r.label}. Seed ${r.seed}, real time, headless Edge on a shared desktop (not a phone).\n\n| Match | Start | Outcome | End | KO time | Touches (game-logged presses) | Nerve Mango / Cash | Dodges / struck | Quick / double / big slaps | Median DUCK reaction (ms) | Press-to-pad latency p50 / p95 (ms) | Presses with no pad answer |\n|---|---|---|---|---|---|---|---|---|---|---|---|`
   return `${head}\n${r.matches.map(tableRow).join('\n')}\n`
 }
 function totals(r) {
@@ -438,9 +452,9 @@ function writeReport(out, results, o) {
   const md = [
     '# Cat Beef scripted players (bots.mjs)',
     '',
-    `Scripted players, not people. Real time through CDP touch events, headless Edge${o.browser ? ` ${o.browser}` : ''} on a shared desktop (other agents load the same CPU and GPU), viewport ${o.vp.width}x${o.vp.height} @${o.dpr}x, seed ${o.seed}${o.lesson ? '' : ', lesson already done'}. careful and beginner read the warning from game state (privileged timing). Latency: pointerdown to the first animation frame whose pad shows its pressed look, measured in the page (rAF callback time minus event timeStamp). Pads not shown: presses whose pad never showed a visible pressed look within 30 frames.`,
+    `Scripted players, not people. Real time through CDP touch events, headless Edge${o.browser ? ` ${o.browser}` : ''} on a shared desktop (other agents load the same CPU and GPU), viewport ${o.vp.width}x${o.vp.height} @${o.dpr}x, seed ${o.seed}${o.lesson ? '' : ', lesson already done'}. careful and beginner read the warning from game state (privileged timing). Latency: pointerdown to the first animation frame whose pad is visible and shows a pressed look of its own (a squash the press started; one still running from an earlier press does not count), measured in the page (rAF callback time minus event timeStamp); not event-to-next-paint, not touch-to-photon. Presses with no pad answer: pad presses with no visible squash of their own within 30 frames (the press was refused, or the pad was not drawn).`,
     '',
-    '| Profile | Matches | Wins | Losses | Ties | Timeouts | KOs | Median KO (s) | Nerve at the end (Mango-Cash) | Touches | Latency p50 / p95 ms (n) | Pads not shown |',
+    '| Profile | Matches | Wins | Losses | Ties | Timeouts | KOs | Median KO (s) | Nerve at the end (Mango-Cash) | Touches | Latency p50 / p95 ms (n) | Presses with no pad answer |',
     '|---|---|---|---|---|---|---|---|---|---|---|---|',
     ...tot.map((t) => `| ${t.profile} | ${t.matches} | ${t.wins} | ${t.losses} | ${t.ties} | ${t.timeouts} | ${t.kos} | ${t.medianKoS === null ? '' : t.medianKoS.toFixed(1)} | ${t.endNerve} | ${t.touches} | ${t.latencyMedianMs ?? ''} / ${t.latencyP95Ms ?? ''} (${t.latencyN}) | ${t.padNotShown} |`),
     '',

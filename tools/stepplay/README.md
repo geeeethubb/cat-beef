@@ -138,7 +138,7 @@ and why it pressed, so a reviewer can check its reading against `match.mp4` afte
 process and port; each session needs its own `--out` folder.
 
 On the build this was made on (headless Edge 159), a pad sometimes vanishes from the picture after a press in a
-rematch fight while its button still takes touches (see the bots' "pads not shown"). It happens without this
+rematch fight while its button still takes touches (see the bots' "presses with no pad answer"). It happens without this
 harness too (plain real-time Playwright, no init scripts, no fake clock): the pad body's computed `visibility`
 reads `hidden` under a visible button, and writing any inline style on the body brings it back at once, so the
 engine is holding a stale style; a bare page with the same CSS and animations did not reproduce it. A person
@@ -176,10 +176,15 @@ presses, both cats' nerve at the end, the achieved DUCK reaction per warning, th
 real time; it loads the machine, so do not read latency from a video run) to `<profile>/match.mp4`.
 
 **Latency** is press-to-visible-answer, measured in the page on the real clock: from the pointerdown's
-`timeStamp` to the first requestAnimationFrame callback in which the pressed pad's body is visible and shows its
-pressed look (the squash transform, or the face's dip with reduced motion). It is reported as the callback time
-minus the stamp (`medianMs`, `p95Ms`) and as the frame timestamp minus the stamp (`rafMedianMs`, `rafP95Ms`). A
-press whose pad never shows its pressed look within 30 frames counts under "pads not shown". It is not
+`timeStamp` to the first requestAnimationFrame callback in which the pressed pad's body is visible and shows a
+pressed look of its own (the squash transform, or the face's dip with reduced motion, from an animation the press
+started: the probe notes the pad's animations in the capture phase, before the game's handler, and waits for a new
+one, so a squash still running from an earlier press cannot answer a later press of a spamming profile). It is
+reported as the callback time minus the stamp (`medianMs`, `p95Ms`) and as the frame timestamp minus the stamp
+(`rafMedianMs`, `rafP95Ms`). A pad press with no visible squash of its own within 30 frames counts under "presses
+with no pad answer" (`misses`, with the reason: refused, or the pad body not drawn). Each match also keeps its
+press logs, ms from the round start: `sentLog` (what the bot sent: pad, decided at, hold) and `pressLog` (what the
+game took: kind, time), so a profile can be checked against its label. It is not
 event-to-next-paint and not touch-to-photon (that needs a camera filming a phone). Measured here (two runs of
 all seven profiles, 3 matches each, production build, a desktop shared with other agents): about 1,030 samples
 per run, p50 40-41 ms and p95 about 50 ms, nearly all in the first frame after the press; it is the event's
