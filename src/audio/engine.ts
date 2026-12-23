@@ -8,7 +8,7 @@
 // `ctxTime = simMs / 1000 + offset` (smoothed, re-snapped after a jump). Suspend the context while the
 // game is paused so both clocks freeze together; resume inside the tap that resumes the game.
 import { audio as tuning } from '../tuning.ts'
-import { CUES, MOUTH_FADE_MS, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
+import { CUES, LATE_MS, MOUTH_FADE_MS, lateAllowanceMs, voiceKey, type ContactDuck, type CueDef, type CueName, type CueParamMap } from './cues.ts'
 import { Graph, dbToGain, hash32, memoAdopt, mulberry32 } from './dsp.ts'
 import { resolveCue, type Layer } from './layers.ts'
 import { createMix, type Mix } from './mix.ts'
@@ -73,7 +73,8 @@ export function recordingReady(needs: 'bank' | 'phrases' | undefined): boolean {
 export interface AudioEngine {
   /**
    * Call inside a user gesture: resumes the AudioContext (creating it, webkit fallback, if prewarm did not). One-shots
-   * asked for until it runs are played on its first running frame, within their late allowance. Safe to repeat.
+   * asked for until it runs are played on its first running frame: within their late allowance as usual, and those
+   * asked for at most `tuning.unlockKeepMs` before it moved up to it (a phone resumes at touchend). Safe to repeat.
    */
   unlock(): void
   /**
@@ -580,6 +581,25 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     p.setTargetAtTime(1, at, 0.05)
   }
 
+  /**
+   * The one-shots the first press asked for before the context ran (`pending`), on its first running frame. A phone
+   * resumes it at touchend, not at the touch's pointerdown, so after a press held longer than a cue's late allowance
+   * (400 ms) the swing and the hit it started were dropped as stale. When one of them would be, every one asked for
+   * within `tuning.unlockKeepMs` moves up by the same amount: the oldest sounds now and the rest keep their spacing
+   * (the hit 110 ms after the swing, the collar tick after the hit). A quick resume changes nothing. The strict cues
+   * (the chew, what the tell chokes) and the phrases (the director joins them where the jaw is) keep their own window.
+   */
+  function replayPending(list: readonly { cue: string; at: number; params: unknown }[], simNow: number): void {
+    const def = (q: { cue: string }): CueDef<never> | undefined => CUES[q.cue as CueName] as CueDef<never> | undefined
+    const kept = list.filter((q) => {
+      const d = def(q)
+      return !!d && !d.relock && lateAllowanceMs(d) >= LATE_MS.lenient && simNow - q.at <= tuning.unlockKeepMs
+    })
+    const stale = kept.some((q) => simNow - q.at > lateAllowanceMs(def(q)!))
+    const shift = stale ? simNow - Math.min(...kept.map((q) => q.at)) : 0
+    for (const q of list) engine.play(q.cue as never, kept.includes(q) ? q.at + shift : q.at, q.params as never)
+  }
+
   const unknown = new Set<string>()
 
   /** Make the live context (suspended unless inside a gesture) and its mix; unlock() warms it. False: unsupported. */
@@ -721,7 +741,7 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       amb?.res.tick?.(t + 3)
       if (resuming) {
         resuming = false
-        for (const q of pending.splice(0)) engine.play(q.cue as never, q.at, q.params as never)
+        replayPending(pending.splice(0), simNowMs)
       }
     },
 

@@ -591,6 +591,11 @@ export const audio = {
     room: 0.18,
     lowAt: 0.06,
   },
+  /**
+   * The first press's one-shots, asked for before the context runs (a phone resumes it at touchend): those at most this
+   * old (ms) when it starts still sound, moved up to it (engine.ts replayPending). Older ones are dropped.
+   */
+  unlockKeepMs: 1000,
   /** Rate the title screen pre-builds the procedural buffers at (phones run 48 kHz); another live rate builds its own. */
   prewarmRate: 48000,
   /**

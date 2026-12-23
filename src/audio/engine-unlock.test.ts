@@ -4,6 +4,7 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createAudio } from './engine.ts'
+import { audio as audioTuning } from '../tuning.ts'
 
 type Rec = Record<string | symbol, unknown>
 
@@ -113,5 +114,62 @@ describe('the live context at load, the first press resumes it', () => {
       delete g.AudioContext
       g.fetch = fetch0
     }
+  })
+
+  /**
+   * A phone: a touch's pointerdown does not resume the context, its touchend does. The press starts the fight on the
+   * pointerdown (the free bap's swing at once, the hit 110 ms later), so after a long press both are older than their
+   * 400 ms late allowance when the context starts. Kept within audio.unlockKeepMs, they sound, the oldest at once.
+   */
+  async function longPress(holdMs: number): Promise<{ sources: number; voices: number }> {
+    const g = globalThis as Record<string, unknown>
+    const w = fakeWorld()
+    const fetch0 = g.fetch
+    g.AudioContext = w.FakeCtx
+    g.fetch = () => Promise.reject(new Error('offline unit test'))
+    try {
+      const audio = createAudio({ storageKey: null })
+      audio.prewarm()
+      const ctx = w.made[0]!
+      let touchend: () => void = () => undefined
+      ctx.resume = () => {
+        ctx.resumes++
+        return new Promise<void>((res) => {
+          touchend = () => {
+            ctx.state = 'running'
+            ctx.currentTime = 5
+            ctx.onstatechange?.()
+            res()
+          }
+        })
+      }
+      // pointerdown at sim 1000: the unlock asks, the fight starts, the bap's swing and its hit are asked for
+      audio.unlock()
+      assert.equal(audio.play('bapSwing', 1000), null)
+      assert.equal(audio.play('bapHit', 1110, { n: 2 }), null)
+      // frames while the finger is down: still suspended, nothing sounds
+      for (let t = 1016; t < 1000 + holdMs; t += 16) audio.syncClock(t)
+      const s0 = w.starts.length
+      touchend()
+      await Promise.resolve()
+      const t1 = 1000 + holdMs
+      audio.syncClock(t1)
+      // the sources started on this frame and the voices sounding: the swing's and the hit's
+      return { sources: w.starts.length - s0, voices: audio.info().voices }
+    } finally {
+      delete g.AudioContext
+      g.fetch = fetch0
+    }
+  }
+
+  test('a 700 ms press on a phone: the swing and the hit still sound when the context starts at touchend', async () => {
+    const r = await longPress(700)
+    assert.ok(r.sources > 0, 'sources started on the first running frame')
+    assert.equal(r.voices, 2, 'two voices: the swing and the hit (they were 700 and 590 ms old, past their 400 ms allowance)')
+  })
+
+  test('a press held past audio.unlockKeepMs: its stale one-shots are dropped, not played late', async () => {
+    const r = await longPress(audioTuning.unlockKeepMs + 300)
+    assert.equal(r.voices, 0, 'nothing from the press sounds 1.3 s after it')
   })
 })
