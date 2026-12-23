@@ -4,7 +4,7 @@
 // take at native speed with no smack, and the chew is silent (never synthesized) without the recordings.
 import { afterEach, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PHRASE_LENGTHS, jawTrack } from '../src/audio/chew.ts'
+import { PHRASE_LENGTHS, PHRASE_QUEUE, PhraseQueue, jawTrack, type PhrasePort } from '../src/audio/chew.ts'
 import { CUES } from '../src/audio/cues.ts'
 import { audioDebugLog, clearAudioDebug, setAudioDebug } from '../src/audio/debug.ts'
 import { createAudio } from '../src/audio/engine.ts'
@@ -42,6 +42,7 @@ describe('phrasePlan', () => {
                 assert.equal(ph.durMs, take.durMs, 'a phrase that ends on its own plays whole')
               } else {
                 assert.ok(ph.durMs < take.durMs, 'a fade only when the take is longer than the room')
+                assert.ok((take.durMs - ph.durMs) / take.durMs <= T.maxCut + 1e-9, `a faded take loses at most ${T.maxCut * 100} % (${take.durMs - ph.durMs} of ${take.durMs} ms)`)
                 assert.ok(ph.fadeMs >= 20 && ph.fadeMs <= ph.durMs)
               }
               prevEnd = end
@@ -66,7 +67,48 @@ describe('phrasePlan', () => {
         const ph = p.phrases[p.phrases.length - 1]!
         worst = Math.max(worst, d - (ph.t + ph.durMs))
       }
-    assert.ok(worst <= T.snugMs + T.tailMs + 1e-9, `worst silence before the tell ${worst} ms`)
+    assert.ok(worst <= T.silenceMs + 1e-9, `worst silence before the tell ${worst} ms`)
+  })
+
+  test('a whole take whenever one fits (V2 review: 40 of 117 phrases were faded, by up to 26 %)', () => {
+    // every room a chew of the classic mode can leave Cash: chews of 1.2-1.9 s with and without Mango's taunt (at
+    // 80 ms, or 180-440 ms into a later chew), resumes from 600 ms, each with every take of the last chew avoided
+    const lengths = PHRASE_LENGTHS.map((k) => k.durMs)
+    const reach = T.silenceMs - T.endMs + T.maxDelayMs
+    let n = 0
+    let faded = 0
+    let worstCut = 0
+    for (let d = BAP.resumeMinMs; d <= R.chewMaxMs; d += 10)
+      for (const tauntAt of [null, 80, 180, 310, 440])
+        for (let avoid = -1; avoid < lengths.length; avoid++) {
+          const p = phrasePlan(0, d, d * 7 + avoid, PHRASE_LENGTHS, { tauntAt, avoid })
+          assert.ok(p.phrases.length === 1, `${d} ms, taunt ${tauntAt}, avoid ${avoid}: one phrase`)
+          const ph = p.phrases[0]!
+          const from = p.mango ? p.mango.t + p.mango.durMs + T.answerMs : T.leadMs
+          const room = d - T.endMs - from
+          n++
+          if (ph.fadeMs > 0) {
+            faded++
+            assert.ok(!lengths.some((l) => l <= room && room - l <= reach), `${d} ms: faded although a whole take fits ${room} ms`)
+            assert.ok(room < Math.min(...lengths), `${d} ms: faded only when the room (${room} ms) is shorter than every take`)
+            worstCut = Math.max(worstCut, 1 - ph.durMs / lengths[ph.take]!)
+          } else assert.equal(ph.durMs, lengths[ph.take], 'whole')
+        }
+    assert.ok(worstCut <= T.maxCut + 1e-9, `worst cut ${worstCut}`)
+    // only the shortest resumes (600-670 ms: room for less than take 3's 622 ms) leave no whole take
+    assert.equal(faded, 8 * 5 * 8, `${faded} of ${n} faded`)
+  })
+
+  test('C: the second phrase is whole too, and fills the rest after a short breath (it once played 48 % of a take)', () => {
+    for (let d = R.chewMinMs; d <= R.chewMaxMs; d += 25)
+      for (const seed of [1, 2, 3, 7, 11]) {
+        const p = phrasePlan(0, d, seed, PHRASE_LENGTHS, { mode: 'C' })
+        for (const ph of p.phrases) assert.ok(ph.fadeMs === 0 || 1 - ph.durMs / PHRASE_LENGTHS[ph.take]!.durMs <= T.maxCut + 1e-9, `${d} ms, seed ${seed}: take ${ph.take} plays ${ph.durMs} ms`)
+        if (p.phrases.length === 2) {
+          const gap = p.phrases[1]!.t - (p.phrases[0]!.t + p.phrases[0]!.durMs)
+          assert.ok(gap >= T.breathMs[0] - 1e-9 && gap <= T.breathMs[1] + 1e-9, `${d} ms: a breath of ${gap} ms`)
+        }
+      }
   })
 
   test('a chew longer than any take (a slower mode): B takes a second breath rather than open the silence early', () => {
@@ -76,7 +118,7 @@ describe('phrasePlan', () => {
         for (const mode of ['B', 'C'] as const) {
           const p = phrasePlan(0, d, seed, PHRASE_LENGTHS, { mode })
           assert.deepEqual(phrasePlan(0, d, seed, PHRASE_LENGTHS, { mode }), p, 'deterministic')
-          assert.ok(d - T.leadMs - T.tailMs > longest + T.snugMs + T.maxDelayMs, 'longer than one take can fill')
+          assert.ok(d - T.leadMs - T.endMs > longest + T.silenceMs - T.endMs + T.maxDelayMs, 'longer than one take can fill')
           assert.ok(p.phrases.length >= 2 && p.phrases.length <= 4, `${d} ms, seed ${seed}: ${p.phrases.length} breaths`)
           const ph = p.phrases as ChewPhrase[]
           for (let k = 1; k < ph.length; k++) {
@@ -86,7 +128,7 @@ describe('phrasePlan', () => {
           for (const x of ph.slice(0, -1)) assert.equal(x.fadeMs, 0, 'whole takes, all but the last')
           const last = ph[ph.length - 1]!
           const gap = d - (last.t + last.durMs)
-          assert.ok(gap >= 10 - 1e-9 && gap <= T.snugMs + T.tailMs + 1e-9, `${d} ms, seed ${seed}: ${gap} ms of silence before the tell`)
+          assert.ok(gap >= T.endMs - 1e-9 && gap <= T.silenceMs + 1e-9, `${d} ms, seed ${seed}: ${gap} ms of silence before the tell`)
         }
       }
     // a classic chew never needs it, nor the loss gloat (2.6 s: one long yowl)
@@ -94,12 +136,19 @@ describe('phrasePlan', () => {
     for (const seed of [7, 3, 11, 23, 42]) assert.equal(phrasePlan(0, 2600, seed * 7 + 5, PHRASE_LENGTHS).phrases.length, 1)
   })
 
-  test('the next chew opens with another take when one fits', () => {
-    for (const seed of [1, 2, 3, 7, 11]) {
-      const a = phrasePlan(0, 1600, seed, PHRASE_LENGTHS)
-      const b = phrasePlan(5000, 1600, seed + 1, PHRASE_LENGTHS, { avoid: a.phrases[0]!.take })
-      assert.notEqual(b.phrases[0]!.take, a.phrases[0]!.take)
-    }
+  test('the next chew opens with another take when one fits whole; a whole take repeated beats a faded one', () => {
+    for (const d of [1250, 1350, 1800])
+      for (const seed of [1, 2, 3, 7, 11]) {
+        const a = phrasePlan(0, d, seed, PHRASE_LENGTHS)
+        const b = phrasePlan(5000, d, seed + 1, PHRASE_LENGTHS, { avoid: a.phrases[0]!.take })
+        assert.notEqual(b.phrases[0]!.take, a.phrases[0]!.take, `${d} ms`)
+        assert.equal(b.phrases[0]!.fadeMs, 0)
+      }
+    // 1600 ms: only take 0 (1.44 s) fits whole; it plays again rather than take 5 (1.74 s) losing 10 %
+    const a = phrasePlan(0, 1600, 1, PHRASE_LENGTHS)
+    assert.equal(a.phrases[0]!.take, 0)
+    const b = phrasePlan(5000, 1600, 2, PHRASE_LENGTHS, { avoid: 0 })
+    assert.deepEqual([b.phrases[0]!.take, b.phrases[0]!.fadeMs], [0, 0])
   })
 })
 
@@ -247,5 +296,123 @@ describe('cashPhrase through the engine', () => {
     assert.equal(log[0]?.skipped, 'phrases')
     assert.equal(CUES.cashPhrase.needs, 'phrases')
     assert.equal(CUES.cashPhrase.pitchVar, 0, 'no pitch variation: native')
+  })
+})
+
+describe('PhraseQueue: a phrase owed a voice is joined where its take has got to', () => {
+  /** A port that logs every play and drops it (returns null) while `drop` says so. */
+  const port = (drop: (at: number) => boolean = () => false) => {
+    const plays: { at: number; params: Record<string, unknown> }[] = []
+    let id = 1
+    const p: PhrasePort = {
+      play(cue, at, params) {
+        assert.equal(cue, 'cashPhrase')
+        if (drop(at)) return null
+        plays.push({ at, params: { ...params } })
+        return { id: id++ }
+      },
+    }
+    return { p, plays }
+  }
+  const ph: ChewPhrase = { t: 1000, take: 5, durMs: 1737, fadeMs: 0 }
+
+  test('on time: played aheadMs before its own time, from its onset, once', () => {
+    const q = new PhraseQueue()
+    const { p, plays } = port()
+    q.set([ph])
+    for (let t = 0; t < 3000; t += 16) q.update(t, p)
+    assert.equal(plays.length, 1)
+    assert.ok(plays[0]!.at === 1000 && plays[0]!.params.fromMs === undefined)
+    assert.deepEqual([plays[0]!.params.take, plays[0]!.params.durMs, plays[0]!.params.fadeMs], [5, 1737, 0])
+  })
+
+  test('a long frame over its onset: joined from where the jaw is, not dropped (it used to lose the whole yowl)', () => {
+    const q = new PhraseQueue()
+    const { p, plays } = port()
+    q.set([ph])
+    q.update(850, p)
+    q.update(1180, p) // a 330 ms frame
+    assert.equal(plays.length, 1)
+    assert.deepEqual([plays[0]!.at, plays[0]!.params.fromMs], [1180, 180])
+    // a little late (within lateMs): from its onset, and the engine sounds it at once
+    const q2 = new PhraseQueue()
+    const b = port()
+    q2.set([ph])
+    q2.update(1000 + PHRASE_QUEUE.lateMs - 5, b.p)
+    assert.deepEqual([b.plays[0]!.at, b.plays[0]!.params.fromMs], [1000, undefined])
+  })
+
+  test('a dropped play (muted, the context or the recording not ready) is offered again every retryMs and joins', () => {
+    const q = new PhraseQueue()
+    let muted = true
+    const { p, plays } = port(() => muted)
+    q.set([ph])
+    for (let t = 0; t <= 1500; t += 16) q.update(t, p)
+    assert.equal(plays.length, 0, 'nothing while muted')
+    assert.equal(q.pending, ph, 'owed')
+    muted = false
+    let t = 1504
+    for (; plays.length === 0 && t < 3000; t += 16) q.update(t, p)
+    assert.equal(plays.length, 1, 'unmuted: it sounds')
+    const j = plays[0]!
+    assert.ok(t - 16 - 1504 <= PHRASE_QUEUE.retryMs + 16, `within a retry (${t - 16 - 1504} ms)`)
+    assert.equal(j.params.fromMs, j.at - 1000, 'from where the take has got to')
+    assert.equal(q.pending, null)
+    for (; t < 4000; t += 16) q.update(t, p)
+    assert.equal(plays.length, 1, 'once')
+  })
+
+  test('too little of it left, or the chew cut: never rejoined', () => {
+    const q = new PhraseQueue()
+    let drop = true
+    const { p, plays } = port(() => drop)
+    q.set([ph])
+    for (let t = 0; t <= 1000 + 1737 - PHRASE_TIMING.joinMinMs + 30; t += 16) q.update(t, p)
+    drop = false
+    for (let t = 2600; t < 4000; t += 16) q.update(t, p)
+    assert.equal(plays.length, 0, 'under joinMinMs left: silence, the jaw closes on its own')
+    const q2 = new PhraseQueue()
+    drop = true
+    q2.set([ph])
+    for (let t = 0; t <= 1200; t += 16) q2.update(t, p)
+    q2.cancel(1210) // a bap cuts the chew
+    drop = false
+    for (let t = 1216; t < 4000; t += 16) q2.update(t, p)
+    assert.equal(plays.length, 0, 'a cut chew stays cut')
+  })
+
+  test('a silent catch-up (no port) owes the phrase it lands in; the first frame with sound joins it', () => {
+    const q = new PhraseQueue()
+    const { p, plays } = port()
+    q.set([ph, { t: 3200, take: 2, durMs: 729, fadeMs: 0 }])
+    for (let t = 0; t <= 1400; t += 100) q.update(t, null)
+    q.update(1412.5, p, { rate: 0.75 })
+    assert.deepEqual([plays[0]!.at, plays[0]!.params.fromMs, plays[0]!.params.rate], [1412.5, 412.5, 0.75])
+    for (let t = 1420; t < 4000; t += 16) q.update(t, p, { rate: 0.75 })
+    assert.deepEqual(plays.map((x) => [x.at, x.params.take]), [[1412.5, 5], [3200, 2]])
+  })
+
+  test('through the engine: muted, no voice; unmuted mid-yowl, the rest of the take from where it has got to', () => {
+    const buffer = { duration: PHRASES.seconds, sampleRate: 44100, length: Math.round(PHRASES.seconds * 44100), numberOfChannels: 1, getChannelData: () => new Float32Array(1) } as unknown as AudioBuffer
+    setPhraseBankForTest({ buffer, delay: 0 })
+    try {
+      const { ctx, starts } = fakeCtx()
+      const e = createAudio({ context: ctx, storageKey: null })
+      const live: PhrasePort = { play: (cue, at, params) => e.play(cue as 'cashPhrase', at, params as never) }
+      const q = new PhraseQueue()
+      q.set([ph])
+      e.setMuted(true)
+      for (let t = 0; t <= 1300; t += 20) q.update(t, live)
+      assert.equal(starts.length, 0, 'muted: nothing started')
+      e.setMuted(false)
+      for (let t = 1320; t <= 1500; t += 20) q.update(t, live)
+      assert.equal(starts.length, 1)
+      const take = PHRASES.takes[5]!
+      const from = starts[0]!.offset! - take.start
+      assert.ok(from > 0.3 && from < 0.45, `joined ${from} s into the take`)
+      assert.ok(Math.abs(from + starts[0]!.duration! - take.dur) < 1e-9, 'the rest of it, to its planned end')
+    } finally {
+      setPhraseBankForTest(null)
+    }
   })
 })

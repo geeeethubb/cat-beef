@@ -13,8 +13,8 @@ import type { CatActor } from '../render/cat/actor.ts'
 import { comWorld, type ClipName } from '../render/cat/actions.ts'
 import type { CameraRig } from '../render/camera.ts'
 import type { FlashKind, FlashOpts } from '../hud/types.ts'
-import { chewPattern, mangoTaunt, phraseJoin, phrasePlan, type ChewBeat, type ChewPhrase } from '../audio/pattern.ts'
-import { PHRASE_LENGTHS, chewMode, jawTrack } from '../audio/chew.ts'
+import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat } from '../audio/pattern.ts'
+import { PHRASE_LENGTHS, PhraseQueue, chewMode, jawTrack } from '../audio/chew.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
 import { rules, round as R, feel, acting, bap as BAP, flow } from '../tuning.ts'
@@ -149,11 +149,11 @@ export class Director {
   private beats: ChewBeat[] = []
   private beatIx = 0
   private beatHandles: unknown[] = []
-  /** V2: Cash's planned phrases for the chew (whole recorded yowls), scheduled just ahead like the beats were. */
-  private phrases: ChewPhrase[] = []
-  private phraseIx = 0
-  /** The last phrase scheduled while nothing could sound (a silent catch-up): the replay joins it mid-take. */
-  private passed: ChewPhrase | null = null
+  /**
+   * V2: Cash's planned phrases for the chew (whole recorded yowls), scheduled just ahead like the beats were; one
+   * whose play was dropped or fell in a silent catch-up is joined mid-take (audio/chew.ts PhraseQueue).
+   */
+  private voice = new PhraseQueue()
   /** The takes Cash used in his last chew this round (the next chew uses others, if they fit). */
   private lastTakes: number[] = []
   private growlHandle: unknown = null
@@ -766,9 +766,7 @@ export class Director {
     // drop beats and phrases that have not been scheduled yet; stop scheduled ones from t (a phrase fades in 25 ms)
     this.beats = this.beats.filter((b, i) => i < this.beatIx && b.t <= t)
     this.beatIx = this.beats.length
-    this.phrases = this.phrases.filter((p, i) => i < this.phraseIx && p.t <= t)
-    this.phraseIx = this.phrases.length
-    this.passed = null
+    this.voice.cancel(t)
     if (this.audio?.stop) for (const h of this.beatHandles) this.audio.stop(h, t)
     this.beatHandles = []
   }
@@ -782,9 +780,7 @@ export class Director {
     const plan = phrasePlan(t, durationMs, seed, PHRASE_LENGTHS, { mode: chewMode() === 'C' ? 'C' : 'B', tauntAt, avoid: this.lastTakes })
     this.beats = []
     this.beatIx = 0
-    this.phrases = plan.phrases
-    this.phraseIx = 0
-    this.passed = null
+    this.voice.set(plan.phrases)
     if (plan.phrases.length) this.lastTakes = plan.phrases.map((p) => p.take)
     this.cast.cash.chew = { start: t, end: t + durationMs, beats: [], ex, voice: plan.phrases.map(jawTrack) }
     return plan.mango
@@ -803,9 +799,7 @@ export class Director {
     const jaw = cash.chew && cash.chew.beats === b ? cash.chew : null
     const plan = phrasePlan(start, end - start, this.seed * 7 + 5, PHRASE_LENGTHS, { avoid: this.lastTakes })
     this.beats = []
-    this.phrases = plan.phrases
-    this.phraseIx = 0
-    this.passed = null
+    this.voice.set(plan.phrases)
     if (jaw) cash.chew = { ...jaw, beats: [], voice: plan.phrases.map(jawTrack) }
   }
 
@@ -1115,9 +1109,7 @@ export class Director {
     this.beats = []
     this.beatIx = 0
     this.beatHandles = []
-    this.phrases = []
-    this.phraseIx = 0
-    this.passed = null
+    this.voice.set([])
     this.lastTakes = []
     this.slowFrom = Infinity
     this.lastContact = -Infinity
@@ -1193,27 +1185,12 @@ export class Director {
     // run timed actions whose sim time has come (queue holds sim times)
     while (this.queue.length && this.queue[0]!.t <= simNow) this.queue.shift()!.fn()
     // Cash's phrases (V2): schedule just ahead so a cancelled chew never leaves a stray yowl. The instant replay
-    // plays them at its slow motion, slower and lower, so the jaw (which reads the take on sim time) stays on them,
-    // and joins the one its silent fast-forward landed in where the take has got to (phraseJoin).
+    // plays them at its slow motion, slower and lower, so the jaw (which reads the take on sim time) stays on them.
+    // A phrase whose play was dropped (muted, a long frame, the context or the recording not ready) or that fell in a
+    // silent catch-up (the replay's fast-forward) is joined where its take has got to (PhraseQueue, phraseJoin).
     this.adoptBeats()
-    const slow = this.replay ? { rate: flow.replaySpeed } : {}
-    if (this.passed && this.audio) {
-      const p = this.passed
-      this.passed = null
-      const from = this.replay ? phraseJoin(p, simNow) : null
-      if (from !== null) {
-        const h = this.cue('cashPhrase', from > 0 ? simNow : p.t, { take: p.take, durMs: p.durMs, fadeMs: p.fadeMs, ...slow, ...(from > 0 ? { fromMs: from } : {}) })
-        if (h) this.beatHandles.push(h)
-      }
-    }
-    while (this.phraseIx < this.phrases.length && this.phrases[this.phraseIx]!.t <= simNow + 90) {
-      const p = this.phrases[this.phraseIx++]!
-      if (!this.audio) {
-        this.passed = p
-        continue
-      }
-      const h = this.cue('cashPhrase', p.t, { take: p.take, durMs: p.durMs, fadeMs: p.fadeMs, ...slow })
-      if (h) this.beatHandles.push(h)
+    for (const h of this.voice.update(simNow, this.audio, this.replay ? { rate: flow.replaySpeed } : {})) {
+      this.beatHandles.push(h)
       if (this.beatHandles.length > 6) this.beatHandles.shift()
     }
     // la-wu beats (V1, ?chew=A): schedule just ahead so a cancelled chew never leaves a stray syllable

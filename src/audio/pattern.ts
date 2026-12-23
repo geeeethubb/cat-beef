@@ -130,35 +130,39 @@ export interface PhrasePlanOptions {
 export const PHRASE_TIMING = {
   /** Cash's first sound after the chew starts, at the earliest. */
   leadMs: 40,
-  /** Silence kept before the tell: a phrase ends at least this long before it. */
-  tailMs: 40,
+  /** A phrase ends at least this long before the tell: a whole take on its own, a faded one at the end of its fade. */
+  endMs: 10,
+  /**
+   * The most silence a phrase leaves before the tell. The silence is the tell's cue, so it must not open early (an
+   * early duck is a flinch): a take that would leave more starts late (up to maxDelayMs) to end nearer the tell.
+   * 190 ms, the worst case of the earlier planner, so preferring whole takes did not open the silence any earlier.
+   */
+  silenceMs: 190,
   /** Mango's grumble length and the space he leaves before Cash answers. */
   mangoMs: 320,
   answerMs: 70,
-  /**
-   * A phrase that ends on its own may leave at most this much silence before the tell; otherwise a longer take is
-   * faded to end on the tell. The silence is the tell's cue, so it must not open early (an early duck is a flinch).
-   */
-  snugMs: 150,
-  /** A longer take is faded out before the tell (click-free), losing at most this share of its length. */
-  maxCut: 0.45,
-  /** That fade (ms); it ends 10 ms before the tell. */
-  fadeMs: 90,
-  /** A take that leaves more silence than snugMs starts at most this much late, to end nearer the tell. */
+  /** A whole take that would leave more than silenceMs starts at most this much late. */
   maxDelayMs: 300,
-  /** The breath between two phrases (C). */
+  /**
+   * Only when no whole take fits (none of the seven, at any start up to maxDelayMs late): a longer take faded out
+   * (click-free) to end endMs before the tell, losing at most this share of its length. Shorter room: no phrase
+   * (the jaw keeps chewing the gum in silence).
+   */
+  maxCut: 0.15,
+  /** That fade (ms). */
+  fadeMs: 90,
+  /** The breath between two phrases (C, and a chew longer than one take can fill). */
   breathMs: [140, 260],
-  /** Shortest room a phrase is started in (shorter: the jaw chews in silence). */
-  minRoomMs: 260,
-  /** A phrase that went by in a silent catch-up is joined mid-take only if this much of it is left. */
+  /** A phrase that went by without a voice (a silent catch-up, a dropped play) is joined mid-take only if this much of it is left. */
   joinMinMs: 200,
 } as const
 
 /**
  * A phrase scheduled while nothing could sound (the director's silent catch-up: the instant replay's fast-forward,
- * the attract's run-up), seen again at sim time `now` with sound: how far into its take (ms) to join it, so the
- * yowl the jaw is in the middle of is heard from there. 0: it has not begun (play it at its own time); null: too
- * little of it is left (PHRASE_TIMING.joinMinMs), or it is over.
+ * the attract's run-up), or one whose play was dropped (muted, the context not running, a late frame, the recording
+ * not decoded yet), seen again at sim time `now`: how far into its take (ms) to join it, so the yowl the jaw is in
+ * the middle of is heard from there. 0: it has not begun (play it at its own time); null: too little of it is left
+ * (PHRASE_TIMING.joinMinMs), or it is over.
  */
 export function phraseJoin(p: ChewPhrase, now: number): number | null {
   const from = now - p.t
@@ -166,103 +170,131 @@ export function phraseJoin(p: ChewPhrase, now: number): number | null {
   return p.durMs - from >= PHRASE_TIMING.joinMinMs ? from : null
 }
 
+type Take = { readonly i: number; readonly d: number }
+
+/** How much more room than its own length one whole take can fill: up to silenceMs left over, starting up to maxDelayMs late. */
+const REACH = PHRASE_TIMING.silenceMs - PHRASE_TIMING.endMs + PHRASE_TIMING.maxDelayMs
+
+/** Whether a whole take of `d` ms fits `room` (ms from its earliest start to the latest a phrase may end). */
+const wholeFits = (d: number, room: number): boolean => d <= room && room - d <= REACH
+/** Whether a take of `d` ms, faded to end on `room`, loses at most maxCut of itself. */
+const cutFits = (d: number, room: number): boolean => d > room && d - room <= PHRASE_TIMING.maxCut * d
+
 /**
  * Cash's voice for one chew `[startMs, startMs + durationMs)`, the tell at its end: whole recorded phrases at native
  * speed, one per breath, the first from the start of the chew (after Mango's grumble when he taunts), so a bap that
  * cuts the chew early still cuts Cash off mid-yowl. Pure and deterministic (seeded), so the jaw (which follows each
- * phrase's annotations) and the sound share it and a replay chews alike. A phrase ends on its own at most
- * PHRASE_TIMING.snugMs before the tell, or is a longer take faded out (click-free) to end 10 ms before it: either
- * way the tell is silence. B: one phrase. C: two different takes a breath apart (B when two do not fit).
+ * phrase's annotations) and the sound share it and a replay chews alike.
+ *
+ * A phrase is a whole take whenever one fits: one that ends on its own at most PHRASE_TIMING.silenceMs before the
+ * tell, or else the longest that does when started up to maxDelayMs late, the last chew's takes avoided if another
+ * fits (a whole take repeated beats a faded one). Only when none of the seven fits is a longer take faded
+ * (click-free) to end 10 ms before the tell, losing at most maxCut of it; with less room than that Cash stays quiet.
+ * Either way the tell is silence. B: one phrase. C: two different takes a breath apart (B when two do not fit).
  */
 export function phrasePlan(startMs: number, durationMs: number, seed: number, takes: readonly PhraseLength[], o: PhrasePlanOptions = {}): ChewVoicePlan {
   const T = PHRASE_TIMING
   const rng = mulberry32(hash32('phrase', seed))
   const tell = startMs + durationMs
-  const last = tell - T.tailMs
-  const all = takes.map((k, i) => ({ i, d: k.durMs }))
+  /** The latest a phrase may end. */
+  const last = tell - T.endMs
+  const all: Take[] = takes.map((k, i) => ({ i, d: k.durMs }))
   if (!all.length) return { phrases: [], mango: null }
-  const shortest = Math.min(...all.map((k) => k.d))
+  const avoid = (typeof o.avoid === 'number' ? [o.avoid] : (o.avoid ?? [])).filter((i) => i >= 0)
+  /** The takes not in `not`, then every take (a take repeated beats none, or a faded one). */
+  const pools = (not: readonly number[]): Take[][] => {
+    const pool = all.filter((k) => !not.includes(k.i))
+    return pool.length && pool.length < all.length ? [pool, all] : [all]
+  }
+  /** Whether one phrase from `t0` fits, of a take other than `but`: whole (`whole`), or at worst faded within maxCut. */
+  const fits = (t0: number, whole: boolean, but = -1): boolean => all.some((k) => k.i !== but && (wholeFits(k.d, last - t0) || (!whole && cutFits(k.d, last - t0))))
+  const pick = (c: readonly Take[]): Take => {
+    const sum = c.reduce((a, k) => a + k.d, 0)
+    let r = rng() * sum
+    for (const k of c) if ((r -= k.d) <= 0) return k
+    return c[c.length - 1]!
+  }
+  /** One phrase from `t0` to the tell (see above), or null when none fits within maxCut. */
+  const fill = (t0: number, not: readonly number[]): ChewPhrase | null => {
+    const room = last - t0
+    for (const use of pools(not)) {
+      // ends on its own just before the tell (weighted toward the longer takes)
+      const snug = use.filter((k) => k.d <= room && room - k.d <= T.silenceMs - T.endMs)
+      if (snug.length) {
+        const k = pick(snug)
+        return { t: t0, take: k.i, durMs: k.d, fadeMs: 0 }
+      }
+      // the longest that ends on its own if it starts a little late (as little as it must)
+      const late = use.filter((k) => wholeFits(k.d, room))
+      if (late.length) {
+        const k = late.reduce((a, b) => (b.d > a.d ? b : a))
+        return { t: t0 + (room - k.d) - (T.silenceMs - T.endMs), take: k.i, durMs: k.d, fadeMs: 0 }
+      }
+    }
+    // no whole take fits: the one that loses the smallest share of itself, faded out, if that share is at most maxCut
+    for (const use of pools(not)) {
+      const cut = use.filter((k) => cutFits(k.d, room))
+      if (cut.length) {
+        const k = cut.reduce((a, b) => ((b.d - room) / b.d < (a.d - room) / a.d ? b : a))
+        return { t: t0, take: k.i, durMs: room, fadeMs: Math.min(T.fadeMs, room / 2) }
+      }
+    }
+    return null
+  }
   let mango: MangoGrumble | null = null
   let from = startMs + T.leadMs
   if (o.tauntAt != null && Number.isFinite(o.tauntAt)) {
     const m = { t: Math.max(startMs, o.tauntAt), durMs: T.mangoMs }
-    // Mango only grumbles if Cash still has room for a phrase after him
-    if (last - (m.t + m.durMs + T.answerMs) >= shortest * (1 - T.maxCut)) {
+    // Mango only grumbles if a whole phrase of Cash's still fits after him (else Cash keeps the chew to himself)
+    if (fits(m.t + m.durMs + T.answerMs, true)) {
       mango = m
       from = m.t + m.durMs + T.answerMs
     }
   }
-  const fill = (t0: number, avoid: readonly number[]): ChewPhrase | null => {
-    const room = last - t0
-    if (room < T.minRoomMs) return null
-    const pool = all.filter((k) => !avoid.includes(k.i))
-    const use = pool.length ? pool : all
-    const pick = (c: { i: number; d: number }[]): { i: number; d: number } => {
-      const sum = c.reduce((a, k) => a + k.d, 0)
-      let r = rng() * sum
-      for (const k of c) if ((r -= k.d) <= 0) return k
-      return c[c.length - 1]!
-    }
-    const cutTo = (k: { i: number; d: number }): ChewPhrase => {
-      const len = Math.max(T.fadeMs, tell - 10 - t0)
-      // a take that already ends 10 ms before the tell plays whole
-      return len >= k.d ? { t: t0, take: k.i, durMs: k.d, fadeMs: 0 } : { t: t0, take: k.i, durMs: len, fadeMs: T.fadeMs }
-    }
-    // ends on its own just before the tell
-    const snug = use.filter((k) => k.d <= room && room - k.d <= T.snugMs)
-    if (snug.length) {
-      const k = pick(snug)
-      return { t: t0, take: k.i, durMs: k.d, fadeMs: 0 }
-    }
-    // a longer take, its tail faded out before the tell
-    const longer = use.filter((k) => k.d > room && k.d - room <= T.maxCut * k.d)
-    if (longer.length) return cutTo(longer.reduce((a, b) => (b.d - room < a.d - room ? b : a)))
-    // every take is short of the room: the longest, starting a little late to end nearer the tell
-    const shorter = use.filter((k) => k.d <= room)
-    if (shorter.length) {
-      const k = shorter.reduce((a, b) => (b.d > a.d ? b : a))
-      return { t: t0 + Math.min(T.maxDelayMs, room - k.d - T.snugMs), take: k.i, durMs: k.d, fadeMs: 0 }
-    }
-    // the room is short of every take: the shortest, faded
-    return cutTo(use.reduce((a, b) => (b.d < a.d ? b : a)))
-  }
-  const avoid = (typeof o.avoid === 'number' ? [o.avoid] : (o.avoid ?? [])).filter((i) => i >= 0)
-  // a chew longer than one take can fill (the longest is 2.36 s, starting up to 300 ms late; a classic chew is at most
-  // 1.9 s, the loss gloat 2.6 s), B or C: as few breaths as fill it, each a whole take, the last one ending snug or
-  // faded before the tell (rather than open its silence early)
-  const reach = T.snugMs + T.maxDelayMs
   const longest = Math.max(...all.map((k) => k.d))
-  if (last - from > longest + reach) {
+  const breath = (): number => T.breathMs[0] + rng() * (T.breathMs[1] - T.breathMs[0])
+  // a chew longer than one take can fill (the longest is 2.36 s, starting up to 300 ms late; a classic chew is at most
+  // 1.9 s, the loss gloat 2.6 s), B or C: as few breaths as fill it, each a whole take, the last one whole if any
+  // fits there (faded within maxCut if not), rather than open its silence early
+  if (last - from > longest + REACH) {
     const phrases: ChewPhrase[] = []
     let t = from
     // the takes the next breath may use: never the one just before it (nor, first, the last chew's)
     let not: readonly number[] = avoid
-    const longestBut = (i: number): number => Math.max(...all.filter((k) => k.i !== i).map((k) => k.d))
-    while (last - t > Math.max(...all.filter((k) => !not.includes(k.i)).map((k) => k.d), shortest) + reach && phrases.length < 4) {
-      // the room left after this take and a breath, at the longest and the shortest breath
-      const lo = (k: { d: number }): number => last - (t + k.d + T.breathMs[1])
-      const hi = (k: { d: number }): number => last - (t + k.d + T.breathMs[0])
-      const cand = all.filter((k) => !not.includes(k.i) && lo(k) >= T.minRoomMs)
-      if (!cand.length) break
-      // prefer a take after which one more (another take) fills the rest
-      const fits = cand.filter((k) => hi(k) <= longestBut(k.i) + reach)
-      const a = fits.length ? fits[Math.floor(rng() * fits.length)]! : cand.reduce((x, y) => (y.d > x.d ? y : x))
+    while (phrases.length < 3 && last - t > longest + REACH) {
+      const b = breath()
+      const rest = (k: Take): number => t + k.d + b
+      const cand = all.filter((k) => !not.includes(k.i) && rest(k) < last)
+      // a take after which one more fills the rest whole; else within maxCut; else the longest (another breath)
+      const whole = cand.filter((k) => fits(rest(k), true, k.i))
+      const any = cand.filter((k) => fits(rest(k), false, k.i))
+      const more = cand.filter((k) => last - rest(k) > longest + REACH)
+      const c = whole.length ? whole : any.length ? any : more
+      if (!c.length) break
+      const a = c === more ? c.reduce((x, y) => (y.d > x.d ? y : x)) : c[Math.floor(rng() * c.length)]!
       phrases.push({ t, take: a.i, durMs: a.d, fadeMs: 0 })
       not = [a.i]
-      t += a.d + T.breathMs[0] + rng() * (T.breathMs[1] - T.breathMs[0])
+      t = rest(a)
     }
     const end = fill(t, not)
     if (end) phrases.push(end)
     if (phrases.length) return { phrases, mango }
   }
   if (o.mode === 'C') {
-    // two breaths: a first phrase that ends on its own, then a second (another take) that fills the rest
-    const firsts = all.filter((k) => !avoid.includes(k.i) && last - (from + k.d + T.breathMs[1]) >= Math.max(T.minRoomMs, shortest * (1 - T.maxCut)))
-    if (firsts.length) {
-      const a = firsts[Math.floor(rng() * firsts.length)]!
-      const breath = T.breathMs[0] + rng() * (T.breathMs[1] - T.breathMs[0])
-      const second = fill(from + a.d + breath, [a.i, ...avoid])
-      if (second) return { phrases: [{ t: from, take: a.i, durMs: a.d, fadeMs: 0 }, second], mango }
+    // two breaths: a first phrase that ends on its own, a short breath, then a second (another take) that ends on its
+    // own at most silenceMs before the tell; the breath is chosen inside breathMs to make it so
+    const pairs: { a: Take; k: Take; lo: number; hi: number }[] = []
+    for (const a of all.filter((x) => !avoid.includes(x.i)))
+      for (const k of all.filter((x) => x.i !== a.i && !avoid.includes(x.i))) {
+        // the breath b for which the second ends in [tell - silenceMs, last]
+        const lo = Math.max(T.breathMs[0], last - (T.silenceMs - T.endMs) - (from + a.d + k.d))
+        const hi = Math.min(T.breathMs[1], last - (from + a.d + k.d))
+        if (lo <= hi) pairs.push({ a, k, lo, hi })
+      }
+    if (pairs.length) {
+      const q = pairs[Math.floor(rng() * pairs.length)]!
+      const b = q.lo + rng() * (q.hi - q.lo)
+      return { phrases: [{ t: from, take: q.a.i, durMs: q.a.d, fadeMs: 0 }, { t: from + q.a.d + b, take: q.k.i, durMs: q.k.d, fadeMs: 0 }], mango }
     }
   }
   const one = fill(from, avoid)
