@@ -256,6 +256,14 @@ frames or on the shipped meshes; "by eye" marks a judgement from the images.
   (they keep their chipped, notched planes). Positions, weights, morphs and UVs are the export's, so silhouettes,
   contacts, `HEAD_PROXY` and the rig contract do not move; the geometry is shared, so clones are softened once.
   `cbFacet` (0.2) still adds the deformed triangle's own normal on top.
+- **Pupils and catchlights that read** (`src/render/cat/eyes.ts`, `PUPIL`, `CATCHLIGHT`). The eye program now paints
+  a wider pupil over the iris texture's slit: a lens 0.064 UV across at the centre (about 6.4 mm of arc on the
+  15.8 mm eyeball, the texture's slit is 4 mm), pointed 0.088 UV above and below, that takes 96% of the iris colour
+  and all of its glow; the catchlight is 0.020-0.034 UV in radius (0.015-0.028) at strength 2.6 (1.8). Measured at
+  390 x 844 (v2win seed 7, 17000 ms, HOOD STOLEN, Cash facing the lens): 0 dark pupil pixels inside Cash's iris
+  before, 6 after, with a white catchlight. In the duel (1640, 3400 ms) Cash's gaze turns more than 25° (0.07 UV)
+  from the lens, so no painted pupil reaches the part of the eye the camera sees (a 0.14 UV debug pupil changed 3 of
+  86 iris pixels): that half is the acting's eye and head aim, not the paint.
 
 ## Outputs (`public/assets/cats/`)
 
