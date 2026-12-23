@@ -816,12 +816,15 @@
   transform-origin: 0 50%;
 }
 
-/* Exit: bottom left, in REPLAY's row (layout.ts REPLAY_BTN), with the same slop. */
+/*
+ * Exit: top left under Mango's portrait (the usual place for "back"), well away from where the pads were: a thumb
+ * still mashing DUCK when the card comes up lands on the street (tap anywhere: rematch), never on Exit.
+ */
 .cbh-v2exit {
-  left: calc(var(--u) * 50);
-  bottom: calc(var(--sb) + var(--u) * 96);
-  width: calc(var(--u) * 210);
-  height: calc(var(--u) * 54);
+  left: calc(var(--u) * 30);
+  top: calc(var(--st) + var(--u) * 432);
+  width: calc(var(--u) * 232);
+  height: calc(var(--u) * 66);
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.2s ease-out, visibility 0s linear 0.2s;
@@ -834,7 +837,7 @@
 }
 .cbh-v2exit__plate {
   inset: 0;
-  font-size: calc(var(--u) * 34);
+  font-size: calc(var(--u) * 38);
 }
 .cbh-v2exit__plate .cbh-dplate__t {
   padding-left: calc(var(--u) * 30);
@@ -849,8 +852,8 @@
   color: #f6f3ee;
 }
 .cbh-v2exit__slop {
-  left: calc(var(--u) * -40);
-  right: calc(var(--u) * -20);
-  top: calc(var(--u) * -16);
-  bottom: calc(var(--u) * -46);
+  left: calc(var(--u) * -30);
+  right: calc(var(--u) * -24);
+  top: calc(var(--u) * -18);
+  bottom: calc(var(--u) * -30);
 }

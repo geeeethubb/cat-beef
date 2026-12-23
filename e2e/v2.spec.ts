@@ -410,6 +410,14 @@ test.describe('V2 pads and HUD (beginner controls, real touch, paused page clock
       await pads(page)
     }
     test.info().annotations.push({ type: 'v2 rematches', description: ends.join(' ') })
+    // Exit goes back to the title (its reel), far from where the pads were
+    const last = only(await gameEvents(page, { since: rs.t }), 'roundEnd')[0]!
+    await untilRematchOpen(page, clock, last, B.resultLockMs)
+    const exit = await seen(page, '.cbh-v2exit', 'Exit on the result card')
+    const { height: H } = viewport(page)
+    expect(exit.y + exit.h, 'Exit sits in the top half, away from the thumbs').toBeLessThan(H * 0.5)
+    await touch.tap(mid(exit).x, mid(exit).y)
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __catbeef: { mode(): string } }).__catbeef.mode()), { message: 'Exit goes to the title' }).toBe('title')
   })
 })
 

@@ -3,6 +3,13 @@
 //
 //   node tools/review-pack.mjs --label cycle1 [--url http://localhost:5173/] [--seed 7] [--plan attract]
 //                              [--no-video] [--no-audio] [--no-quarter] [--no-perf] [--no-cold]
+//   node tools/review-pack.mjs --v2 --label v2cycle1 [--url ...] [--seed 7] [--no-video] [--no-perf] [--no-cold]
+//
+// --v2: the beginner duel (V2 controls). Stills come from several V2 capture plans (lesson, v2win, v2early, v2guard,
+// v2double, v2big, v2loss, v2tie) with every HUD animation posed at its sim time: the lesson's steps, the quick
+// slap, Cash's warning, the perfect duck, the double slap, an early duck, a swat that lands with its hint, the
+// guard's shield and its clack, the double swat's two pulses and "One more!", the big slap, the win / loss / draw
+// cards and the dodge-twice crown; round.mp4 is plan v2win; perf.json the same real-time runs on plan v2win.
 //
 // Writes captures/review/<label>/ (gitignored):
 //   events.json            round event log (deterministic: seeded bot plan, fixed 60 Hz sim steps)
@@ -78,6 +85,10 @@ async function open(url, dpr = DPR) {
 }
 const raf = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))))
 const capUrl = `${base}?capture=1&plan=${plan}&seed=${seed}`
+if (flag('v2')) {
+  await v2Pack()
+  process.exit(0)
+}
 
 // ── pass 1: event log ─────────────────────────────────────────────────────
 let events
@@ -165,10 +176,10 @@ for (const [art, beat] of pairs) {
 tile(join(out, 'compare'), join(out, 'compare_sheet.png'), 3, Math.ceil(pairs.length / 3), 'scale=-2:900')
 
 // ── recordings ───────────────────────────────────────────────────────────
-async function record(file, from, to, fps, simHzPerFrame, withAudio = false) {
+async function record(file, from, to, fps, simHzPerFrame, withAudio = false, url = capUrl) {
   const dir = join(out, `_frames_${file}`)
   mkdirSync(dir, { recursive: true })
-  const { ctx, page } = await open(capUrl, 1)
+  const { ctx, page } = await open(url, 1)
   const step = 1000 / simHzPerFrame
   let i = 0
   for (let t = from; t <= to; t += step) {
@@ -249,7 +260,7 @@ if (!flag('no-perf')) {
 await browser.close()
 
 /** One cold first round in a fresh browser: frame times from the title tap to 10 s after it. */
-async function coldRound(rate) {
+async function coldRound(rate, runPlan = plan) {
   const b = await chromium.launch({
     channel: 'msedge',
     headless: true,
@@ -258,7 +269,7 @@ async function coldRound(rate) {
   try {
     const ctx = await b.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: Math.min(DPR, 2), hasTouch: true, isMobile: true })
     const page = await ctx.newPage()
-    await page.goto(`${base}?plan=${plan}&seed=${seed}`, { waitUntil: 'load', timeout: 120000 })
+    await page.goto(`${base}?plan=${runPlan}&seed=${seed}`, { waitUntil: 'load', timeout: 120000 })
     await page.waitForFunction('window.__catbeef && window.__catbeef.ready && window.__catbeef.info().loaded', null, { timeout: 120000 })
     await page.waitForTimeout(1000) // a second on the title, as a player would
     if (rate > 1) await (await ctx.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate })
@@ -317,3 +328,185 @@ const readme = [
 ]
 writeFileSync(join(out, 'README.md'), readme.join('\n'))
 console.log(JSON.stringify({ out, beats: beatDefs.length, recordings: rec, perf, errors: errors.length }, null, 1))
+
+// ── V2 (beginner controls) pack ──────────────────────────────────────────
+async function v2Pack() {
+  const pick = (ev, type, pred = () => true) => ev.find((e) => e.type === type && pred(e))
+  const after = (e, dt) => (e ? e.t + dt : Number.NaN)
+  /** The result card is up and its buttons are on: `res`, sought live (it waits on the director's acting). */
+  const RESULT = 'result'
+  const CROWN = 'crown'
+  // [beat, plan, time from the plan's events | RESULT | CROWN]
+  const beats = [
+    ['lesson_bap', 'lesson', (ev) => after(pick(ev, 'playBap', (e) => e.first), 180)],
+    ['lesson_duck', 'lesson', (ev) => after(pick(ev, 'lessonStep', (e) => e.step === 'duck'), 520)],
+    ['lesson_reply', 'lesson', (ev) => after(pick(ev, 'lessonStep', (e) => e.step === 'reply'), 320)],
+    ['lesson_slap', 'lesson', (ev) => after(pick(ev, 'doubleSlap', (e) => e.lesson), 160)],
+    ['lesson_done', 'lesson', (ev) => after(pick(ev, 'lessonStep', (e) => e.step === 'done'), 420)],
+    ['chew', 'v2win', (ev) => after(pick(ev, 'chewStart'), 240)],
+    ['quick_slap', 'v2win', (ev) => after(pick(ev, 'quickSlap'), 140)],
+    ['warning', 'v2win', (ev) => after(pick(ev, 'tellStart'), 220)],
+    ['perfect_duck', 'v2win', (ev) => after(pick(ev, 'dodge'), 90)],
+    ['double_slap', 'v2win', (ev) => after(pick(ev, 'doubleSlap'), 150)],
+    ['early_duck', 'v2early', (ev) => after(pick(ev, 'earlyDuck'), 110)],
+    ['struck_hint', 'v2early', (ev) => after(pick(ev, 'struck'), 420)],
+    ['shield', 'v2guard', (ev) => after(pick(ev, 'shield', (e) => e.cause === 'guard'), 260)],
+    ['clack', 'v2guard', (ev) => after(pick(ev, 'clack'), 110)],
+    ['pulse_1', 'v2double', (ev) => after(pick(ev, 'pulse', (e) => e.n === 1), 70)],
+    ['pulse_2', 'v2double', (ev) => after(pick(ev, 'pulse', (e) => e.n === 2), 70)],
+    ['one_more', 'v2double', (ev) => after(pick(ev, 'dodge', (e) => e.reply === false), 120)],
+    ['big_slap', 'v2big', (ev) => after(pick(ev, 'bigSlap'), 140)],
+    ['result_win', 'v2big', RESULT],
+    ['crown', 'v2big', CROWN],
+    ['result_loss', 'v2loss', RESULT],
+    ['result_draw', 'v2tie', RESULT],
+  ]
+  const tagger = () => {
+    const o = Element.prototype.animate
+    Element.prototype.animate = function (k, t) {
+      const a = o.call(this, k, t)
+      a.simT = window.__catbeef ? window.__catbeef.now() : Number.NaN
+      return a
+    }
+  }
+  const settle = (page) =>
+    page.evaluate(() => {
+      const now = window.__catbeef.now()
+      for (const a of document.getAnimations()) {
+        if (Number.isFinite(a.simT)) {
+          a.pause()
+          a.currentTime = Math.max(0, now - a.simT)
+        } else if (typeof CSSTransition !== 'undefined' && a instanceof CSSTransition) a.finish()
+      }
+    })
+  const url = (p) => `${base}?capture=1&plan=${p}&seed=${seed}`
+  const shots = []
+  const logs = {}
+  const plans = [...new Set(beats.map((b) => b[1]))]
+  for (const p of plans) {
+    // pass 1: the plan's whole log; pass 2: seek through its beats in time order on a fresh page
+    {
+      const { ctx, page } = await open(url(p), 1)
+      logs[p] = await page.evaluate(() => {
+        window.__catbeef.seek(30000)
+        return window.__catbeef.events().map((e) => ({ ...e }))
+      })
+      await ctx.close()
+    }
+    const ev = logs[p]
+    const mine = beats.filter((b) => b[1] === p).map(([name, , f]) => [name, typeof f === 'function' ? Math.round(f(ev)) : f])
+    const timed = mine.filter(([, t]) => typeof t === 'number' && Number.isFinite(t)).sort((a, b) => a[1] - b[1])
+    const special = mine.filter(([, t]) => typeof t === 'string')
+    const { ctx, page } = await open(url(p))
+    await page.addInitScript(tagger)
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForFunction('window.__catbeef && window.__catbeef.ready', null, { timeout: 90000 })
+    const snap = async (name, t) => {
+      await settle(page)
+      await page.waitForTimeout(80)
+      const f = join(out, 'beats', `${p}__${name}.png`)
+      await page.screenshot({ path: f })
+      shots.push({ name, plan: p, t: Math.round(t), file: f })
+    }
+    for (const [name, t] of timed) {
+      await page.evaluate((ms) => window.__catbeef.seek(ms), t)
+      await snap(name, t)
+    }
+    for (const [name, kind] of special) {
+      // the card: seek on until the result screen's buttons are on, then a beat more for its entrance
+      const t = await page.evaluate(() => {
+        const cb = window.__catbeef
+        const end = cb.events().filter((e) => e.type === 'roundEnd').at(-1)
+        let t = Math.max(cb.now(), end ? end.t : 0)
+        for (; t < 40000; t += 100) {
+          cb.seek(t)
+          const v = cb.hudView()
+          if (v.screen === 'result' && v.result && v.result.canRematch) break
+        }
+        cb.seek(t + 420)
+        return t + 420
+      })
+      if (kind === RESULT) {
+        await snap(name, t)
+        continue
+      }
+      // the crown: take the win card's "Dodge twice?", play its double swat (the plan ducks both), shoot the pop
+      const res = await page.evaluate(() => {
+        const cb = window.__catbeef
+        if (!cb.challenge()) return null
+        const rs = cb.events().filter((e) => e.type === 'roundStart').at(-1)
+        for (let t = rs.t; t < rs.t + 12000; t += 50) {
+          cb.seek(t)
+          const d = cb.events().find((e) => e.type === 'dodge' && e.t > rs.t && e.swipe === 2)
+          if (d) {
+            cb.seek(d.t + 170)
+            return { t: d.t + 170, state: cb.challengeState() }
+          }
+        }
+        return null
+      })
+      if (res) await snap(`${name}_${res.state}`, res.t)
+      else errors.push(`[${p}] the dodge-twice challenge did not run`)
+    }
+    await ctx.close()
+  }
+  writeFileSync(join(out, 'events.json'), JSON.stringify(logs, null, 1))
+  // beats in the order of the list above
+  const order = beats.map((b) => b[0])
+  shots.sort((a, b) => order.indexOf(a.name.replace(/_(won|lost|live|offer)$/, '')) - order.indexOf(b.name.replace(/_(won|lost|live|offer)$/, '')))
+  const sheetDir = join(out, '_sheet')
+  rmSync(sheetDir, { recursive: true, force: true })
+  mkdirSync(sheetDir)
+  shots.forEach((s, i) => copyFileSync(s.file, join(sheetDir, `${String(i).padStart(2, '0')}.png`)))
+  tile(sheetDir, join(out, 'beats_sheet.png'), 8, Math.ceil(shots.length / 8), `scale=${W}:-2`)
+  rmSync(sheetDir, { recursive: true, force: true })
+  // concept vs game, where a V2 beat answers a concept frame
+  const pairs = [
+    ['01-the-tell', 'v2win__warning'],
+    ['04-perfect-dodge', 'v2win__perfect_duck'],
+    ['05-double-counter', 'v2win__double_slap'],
+    ['07-hood-stolen', 'v2big__result_win'],
+  ]
+  for (const [art, beat] of pairs) {
+    const f = join(out, 'beats', `${beat}.png`)
+    if (!existsSync(f)) continue
+    ff(['-i', resolve('art', `${art}.png`), '-i', f, '-filter_complex', `[0]scale=-2:${H * 1.5}[a];[1]scale=-2:${H * 1.5}[b];[a][b]hstack`, join(out, 'compare', `${art}.png`)])
+  }
+  tile(join(out, 'compare'), join(out, 'compare_sheet.png'), 2, Math.ceil(pairs.length / 2), 'scale=-2:900')
+  const rec = {}
+  const win = logs.v2win ?? []
+  const winEnd = pick(win, 'roundEnd')
+  if (!flag('no-video') && winEnd) rec.round = await record('round.mp4', 0, winEnd.t + 6000, 30, 30, !flag('no-audio'), url('v2win'))
+  let perf = null
+  if (!flag('no-perf')) {
+    perf = {}
+    if (!flag('no-cold')) {
+      perf.firstRound = await coldRound(1, 'v2win')
+      perf.firstRound4x = await coldRound(4, 'v2win')
+    }
+    writeFileSync(join(out, 'perf.json'), JSON.stringify(perf, null, 1))
+  }
+  await browser.close()
+  const readme = [
+    `# V2 review pack: ${label}`,
+    '',
+    `Build: ${base} with ?capture=1&plan=<plan>&seed=${seed} (deterministic bot plans, fixed 60 Hz sim steps, HUD animations posed at sim time). Viewport ${W}x${H} @${DPR}.`,
+    '',
+    '## Beats (beats/<plan>__<beat>.png, beats_sheet.png in this order)',
+    ...shots.map((s, i) => `- ${String(i).padStart(2, '0')} ${s.name}: plan ${s.plan}, t=${s.t} ms`),
+    '',
+    '## Concept vs game (compare/): left = concept art, right = actual game',
+    ...pairs.map(([a, b]) => `- ${a}.png vs ${b}`),
+    '',
+    '## Recordings',
+    rec.round ? `- round.mp4: plan v2win, 30 fps 1x, ${rec.round} frames, ${existsSync(join(out, 'round.wav')) ? 'with its soundtrack (round.wav)' : 'silent'}` : '- round.mp4: skipped',
+    '',
+    '## Performance (perf.json): headless Edge, desktop GPU (NOT a phone)',
+    perf ? '```json\n' + JSON.stringify(perf, null, 1) + '\n```' : 'skipped',
+    '',
+    '## Console errors',
+    ...(errors.length ? errors.map((e) => `- ${e}`) : ['- none']),
+  ]
+  writeFileSync(join(out, 'README.md'), readme.join('\n'))
+  console.log(JSON.stringify({ out, beats: shots.length, recordings: rec, perf, errors: errors.length }, null, 1))
+}

@@ -1202,9 +1202,10 @@ export function createHud(root: HTMLElement, handlers: HudHandlers, options: Hud
 
   /**
    * The beginner duel takes its callouts from the round's events (event()); of the director's classic flashes only
-   * the nerve bars' hit flashes and TIME UP apply to it.
+   * the nerve bars' hit flashes apply to it (its "Time up!" is a V2 callout in the lane: the classic TIME UP sits
+   * where the V2 result card's verdict goes).
    */
-  const V2_FLASHES: ReadonlySet<FlashKind> = new Set<FlashKind>(['mangoHit', 'cashHit', 'timeUp'])
+  const V2_FLASHES: ReadonlySet<FlashKind> = new Set<FlashKind>(['mangoHit', 'cashHit'])
   function flash(kind: FlashKind, opts: FlashOpts = {}): void {
     // The attract demo fights behind the title: its callouts would land on MANGO VS CASH.
     if (screen === 'title') return

@@ -83,6 +83,8 @@ function callFor(e: GameEvent): { text: string; kind: CallKind; ms: number } | n
       return { text: 'Big slap!', kind: 'big', ms: 1200 }
     case 'replyMiss':
       return { text: e.by === 'time' ? 'Too slow!' : 'Stay up!', kind: 'white', ms: 800 }
+    case 'timeUp':
+      return { text: 'Time up!', kind: 'white', ms: 1300 }
     default:
       return null
   }
