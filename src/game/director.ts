@@ -158,6 +158,8 @@ export class Director {
   private voice = new PhraseQueue()
   /** The takes Cash used in his last chew this round (the next chew uses others, if they fit). */
   private lastTakes: number[] = []
+  /** V2: Mango's taunt this chew (sim ms), for one voice at a time (V2Port.voiceBusy). */
+  private tauntSpan: { t: number; end: number } | null = null
   private growlHandle: unknown = null
   private windupHandle: unknown = null
   /** The gold zone's sound under the RELEASE TO BAP bar (held: stopped at the zone's end or the growl's). */
@@ -278,6 +280,15 @@ export class Director {
       show: (t) => d.show(t),
       contact: (t, attacker, victim, clip, data, dir, kick) => d.contact(t, attacker, victim, clip, data, dir, kick),
       silence: (t) => d.tellSilence(t),
+      voiceBusy: (from, to) => {
+        // Cash's planned phrases, as far as they sound: a cut chew (chew.end) dropped the later ones and stopped any
+        // still going
+        const chew = d.cast.cash.chew
+        const voice = chew?.voice ?? []
+        if (voice.some((tr) => tr.t < chew!.end && tr.t < to && Math.min(tr.end, chew!.end + 60) > from)) return true
+        const m = d.tauntSpan
+        return m !== null && m.t < to && m.end > from
+      },
       spectatorsOoh: (k) => d.spectatorsOoh(k),
       chainKick: (k) => d.chainKick(k),
       bounceKick: (k) => d.bounceKick(k),
@@ -426,6 +437,7 @@ export class Director {
           }
         } else {
           const m = this.planVoice(e.t, e.durationMs, this.seed * 31 + e.ex, e.ex, taunt ? tauntT : null)
+          this.tauntSpan = m ? { t: m.t, end: m.t + m.durMs } : null
           if (m) {
             this.act(mango, 'taunt', m.t)
             this.cue('mangoTaunt', m.t, { durMs: m.durMs })
@@ -1200,6 +1212,7 @@ export class Director {
     this.beatHandles = []
     this.voice.set([])
     this.lastTakes = []
+    this.tauntSpan = null
     this.slowFrom = Infinity
     this.lastContact = -Infinity
     this.koPending = false

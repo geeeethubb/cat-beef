@@ -48,6 +48,8 @@ export interface V2Port {
   contact(t: number, attacker: CatActor, victim: CatActor, clip: 'hitReact' | 'struck', data: Record<string, unknown>, dir: number, kick: boolean): void
   /** The warning's silence at t: the jaw stops, the la-wu after t is chopped and the street ducks (as the classic tell). */
   silence(t: number): void
+  /** A cat voice (Cash's planned phrase or Mango's taunt) sounds somewhere in [from, to) (sim ms): one mouth at a time. */
+  voiceBusy(from: number, to: number): boolean
   spectatorsOoh(chance: number): void
   chainKick(k: number): void
   bounceKick(k: number): void
@@ -60,6 +62,12 @@ export interface V2Port {
 const REACH = 110
 /** The double slap's first contact after the press: the slap clip's (acting.slap.contactMs). */
 const SLAP_CONTACT = acting.slap.contactMs
+/**
+ * Cash's reaction yelp (cashReact) is about this long (ms). It sounds only if no cat voice overlaps it. A phrase that
+ * starts inside it would fade it to a blip, one already sounding would double his mouth, and Mango's taunt would put
+ * two voices on top of each other. In those cases the phrase is his reaction (V2 review R2-06, measured in the mix).
+ */
+const REACT_MS = 330
 
 export class V2Director {
   private readonly d: V2Port
@@ -333,13 +341,18 @@ export class V2Director {
       this.nerve.cash = Math.min(this.nerve.cash, cashNerve)
       d.cue('slap', c, { n: 1 })
       d.cue('collarTick', c + 90)
-      d.cue('cashReact', c + 110)
+      this.react(c + 110)
       d.act(cash, 'earTwitch', c + 80, { side: 'L' })
       d.act(cash, 'earTwitch', c + 125, { side: 'R' })
       d.bounceKick(0.2)
       d.chainKick(0.7)
       d.at(c + 90, () => d.spectatorsOoh(0.6))
     })
+  }
+
+  /** Cash's reaction yelp at r, unless a cat voice overlaps it (REACT_MS). */
+  private react(r: number, params?: Record<string, unknown>): void {
+    if (!this.d.voiceBusy(r - 30, r + REACT_MS)) this.d.cue('cashReact', r, params)
   }
 
   /** Cash's forward shield from t (cause: after a quick slap, a flinch he saw, or his guard choice). */
@@ -448,7 +461,7 @@ export class V2Director {
       if (!lesson) this.nerve.cash = Math.max(cashNerve, this.nerve.cash - 1)
       d.cue('slap', c1, { n: 1 })
       d.cue('collarTick', c1 + 90)
-      d.cue('cashReact', c1 + 110)
+      this.react(c1 + 110)
       d.bounceKick(0.18)
       d.chainKick(0.8)
     })
@@ -462,7 +475,7 @@ export class V2Director {
       d.contact(c2, mango, cash, 'hitReact', { side: 'L', n: 2 }, 1, false)
       if (!lesson) this.nerve.cash = Math.min(this.nerve.cash, cashNerve)
       d.cue('slap', c2, { n: 2 })
-      d.cue('cashReact', c2 + 110)
+      this.react(c2 + 110)
       d.act(cash, 'earTwitch', c2 + 90, { side: 'L' })
       d.bounceKick(0.25)
       d.chainKick(0.9)
@@ -509,7 +522,7 @@ export class V2Director {
       if (d.koPending) return
       d.act(cash, 'hitReact', c, { side: 'L', big: true })
       cash.jolt(-90, -160, 1.2)
-      d.cue('cashReact', c + 130, { variant: 'mrrow' })
+      this.react(c + 130, { variant: 'mrrow' })
       d.act(cash, 'earTwitch', c + 110, { side: 'L' })
       d.act(cash, 'earTwitch', c + 160, { side: 'R' })
       // after the score: the punch-in on his face (no moves in reduced motion, the replay keeps its own angles)
