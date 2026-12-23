@@ -1,0 +1,2 @@
+# Patches keep the whitespace of the lines they change.
+*.patch -whitespace
