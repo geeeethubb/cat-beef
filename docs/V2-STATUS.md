@@ -4,19 +4,23 @@ This page tracks the V2 overnight upgrade described in `CatBeef-V2/`. It is upda
 
 ## Play V2 now
 
-V2 is playable on `claude/cat-beef`. All four tracks run as one game: the beginner duel, the new cats, the recorded voices and the ending gags. The newest code, cc798c7, adds the fixes from review cycle 1 (see below).
+V2 is playable on `claude/cat-beef`. All four tracks run as one game: the beginner duel, the new cats, the recorded voices and the ending gags. The newest code, e3c9a82, adds the fixes from review cycles 1 and 2 (see below).
 
     npm install
     npm run dev
 
 Open the printed address, normally http://localhost:5173/.
 
+To play on a phone on the same Wi-Fi, run `npm run dev:phone` instead and open the "Network" address it prints on the phone. Sound starts on the first tap.
+
 - **First visit:** a short lesson teaches the two pads.
-  1. Tap BAP once.
+  1. Tap BAP once. The camera cuts to Cash's offended face.
   2. When Cash's paw pulls BACK, tap DUCK.
   3. When he is stuck overbalanced, tap BAP.
 
   After the lesson, the DUCK pad glows softly in each warning until you have made two perfect ducks. Later visits skip the lesson. Help > Practice runs it again.
+- **Rounds:** round one teaches with plain swats. From the first rematch Cash also opens with his guard (paw up front: wait, then duck) and his double swat (two stamps on the hood, then two swipes).
+- **After a first win:** tap from 1 s after the knockout to jump to HOOD STOLEN; tap again to rematch.
 - **Keys:** Space or Enter is BAP, and A or the left arrow is DUCK.
 - **V1 rules inside V2:** add `?controls=classic` to the address, or use the Classic toggle on the title screen. V1 itself is still at commit 522a909 (see below).
 - **Voices:** `?chew=A` plays the V1 la-wu voice, and `?chew=C` plays a two-take variant. The blind A/B/C listening page is `/lab/audition.html` (dev server only).
@@ -186,6 +190,73 @@ Checks on cc798c7:
 - HOOD STOLEN's double take is too small to read, and the title reel cuts Cash's gloat.
 - The pulses now share the warning's shape. Cycle 2 first measures whether this makes beginners duck too early.
 
+## Review cycle 2 (on 251fe50) and its fixes (e3c9a82)
+
+Three fresh reviewers checked 251fe50 (the cc798c7 code) without seeing cycle 1's scores, at 360, 390 and 430 px in headless Edge. Again nobody played it on a phone and nobody listened to it. Every "player" below is a script.
+
+- **Art sign-off: 61 out of 100 again** (11, 12, 11, 9, 6, 6, 3, 3 in the table's order). Cycle 1's fixes moved no score. No release blocker.
+- **First minute:** comprehension 7/10, control clarity 7/10, humour 8/15, readability 3/5.
+- **Robustness:** 7/10, responsiveness 10/15, restart and replay 7/10.
+- **The main finding: cycle 1's pulse change made things worse.** Cash's shoulder pulses put his paw where the warning puts it. Two scripted players that react to the picture ("paw back, duck") ducked early on every double: 24 of 24 and 27 of 27. They took 1.5 to 1.7 hits per double. A player timed from the game's own events took none.
+- Other findings: the warning paw was still cut at the right edge, the first win still locked input for 5 s, a fixed blind rhythm (DUCK every 1650 ms, BAP 300 ms later) still won 15 of 20 rounds, the first 10 s had no laugh, HOOD STOLEN was too small to read, and the replay-callout e2e test failed at 360 and 430.
+
+### Fixed in e3c9a82
+
+Four fixers worked at the same time and a merger brought their 32 commits together, with one conflict in `src/render/layout.json`, where both sides were kept. Each fix was re-measured the way the reviewer measured it. All figures come from scripts in headless Edge or from the node simulation.
+
+- **Rules and flow:**
+  - **The pulses have their own shape.** Cash's near paw stamps the hood twice, low and planted, instead of cocking back. In the reviewer's own picture test, early ducks at the double fell from 24 of 24 to 0 of 20.
+  - **A duck on a pulse is forgiven.** At a 300 ms reaction, a duck on the first pulse used to be struck 199 times in 200; now 0. The hint says "Shoulder bumps: wait for the swoosh".
+  - **Blind rhythms lose.** Cash pounces 100-150 ms after a flinch, and his recovery beats are seeded ranges. Over 312 blind rhythms on 20 seeds, the best one now wins 0, 2 and 2 rounds in rounds one to three. It used to win 15, 8 and 5.
+  - **Sharp players meet every move.** From the first rematch the guard and the double open the round, so a fast player meets both before the KO in 20 of 20 seeds. Round one stays the teaching round.
+  - **The modelled beginner** now wins 66%, 62% and 58% of rounds one to three. It won 73.5%, 65% and 65.5% before. The target is 55-80%.
+  - **A BAP exactly at the reply's close counts** in the browser as in the simulation.
+  - **A first win can be skipped** from 1 s after the KO. The first tap jumps to HOOD STOLEN, the second rematches.
+- **The picture:**
+  - **The cats shade as soft volumes.** Their normals are softened zone by zone at load; ears and brow keep their crisp planes. Plane-edge pixels on a clay turntable fell 29% on Mango and 25% on Cash. The meshes are unchanged.
+  - **Painted fur:** fur-tip stripe edges, broken bands and fur locks on Mango, Cash and the sleeper. The ragged edge of Mango's stripes went up 42%.
+  - **Pupils read where the cat looks at the lens:** a wider painted pupil and a brighter catchlight. In the duel, where Cash looks away from the lens, they still do not show.
+  - **A lower, closer duel lens** at hood height. The empty hood band shrank from 22% to 17% of the frame.
+  - **Cash's warning paw stays whole**, 26 to 34 px inside the right edge at 360, 390 and 430.
+- **Acting and comedy:**
+  - **The free bap is the first laugh.** A 520 ms close-up on Cash's face: head whipped, eyes squeezed, ears flat, a stunned beat and a slow stare back.
+  - **The quick slap swats instead of shoving.** A 60 ms draw, an arc down onto the cheek, a wrist flick and half the lunge; Mango's head travels 47 px instead of 89.
+  - **Mango's pancake lies on the hood.** His chest is 1 to 8 mm above the metal; it used to sink 65 to 70 mm into it.
+  - **The early duck's wobble shows** at phone size.
+  - **The big slap:** Cash dreads it from the press, and there is an 80 ms hit-stop at contact.
+- **The ending:**
+  - **HOOD STOLEN is restaged** after concept 07: a low wide, a push-in to a two-shot, a side-eye, then both heads turn to face each other. Faces are 43-46 px across in the wide and 60-65 px in the two-shot; they were 32-35 px.
+  - **One headline at a time:** YOU WIN shrinks to a small badge once HOOD STOLEN is up.
+  - The judge's "10 + fish" card stays whole.
+  - The title reel holds the loss through Cash's whole gloat.
+  - The deli bag's bites sound like paper.
+  - The spectators startle at big hits.
+- **Sound and performance:**
+  - **The first tap is lighter.** The AudioContext is built at load and only resumed on the tap. The first press's handler takes 19-25 ms instead of 126-136 ms.
+  - **The HUD is pre-painted on the title**, so the first frames of the fight don't wait. On a cold first round at 1x the worst frame fell from 267 to 67 ms; at 4x CPU throttle from 267 to 200 ms. These are single runs on a shared desktop GPU.
+  - **Exported soundtracks** pass through a true-peak limiter at -1.5 dBTP.
+
+Checks on e3c9a82:
+- `node --test`: 946 of 946 pass.
+- The typecheck is clean.
+- e2e: 212 of 212 pass. That is 176 for phone-390 (every spec), hz-390 and prod-390, plus 36 for the V2 and ending specs on phone-360 and phone-430.
+- The replay-callout test, `e2e/v2.spec.ts:428`, passed all four times it ran. It is intermittent: it failed in two earlier fixer runs. Its cause is not yet found.
+- The diff has no secrets, absolute paths or account names, in text or inside the six changed GLB and JPEG files. Every commit carries the repo's noreply identity.
+
+### Still open after cycle 2
+
+- **HOOD STOLEN is still far from concept 07.** The rivals sit upright behind the sleeper with their mouths open instead of peeking over the hood edge with their paws on the metal. The sleeper reads as a long striped loaf, face down, not a curled donut.
+- **The faces are still small in the duel:** Cash's head is about 60 CSS px across in the warning. Mango's rear half is cut by the left edge.
+- **The title is weak against concept 02:** the cats are small, with no arched backs or puffed tails, and a faded "QUICK SLAP!" from the title reel shows over the title. The same faded callout stays up during the double's first pulse, the beat where the player must wait.
+- **The free-bap close-up:** Cash's squeezed eyes read as dark sockets, and Mango's paw is a featureless beige wedge.
+- **After a big slap in mid-round**, the reaction close-up cuts Mango's face out of frame for about 500 ms.
+- **A forgiven pulse duck still sounds like a mistake** (the dizzy whistle and Cash's brow raise).
+- **The cats' surfaces:** the open mouth is still a boxy red slot, there is no fur breakup on the silhouettes, the hackles never rise, and the tails are out of frame in the duel.
+- **The DUCK pad is cyan, Cash's colour.** This is only a prediction that it could read as his button; it needs a first-time player.
+- **Sound:** the review pack's `round.mp4` still peaks at +0.9 dBTP after AAC encoding, and the render has a few near-full-scale one-sample steps that may be audible clicks. Nobody has listened.
+- **Performance:** at 4x CPU throttle there is still a 200 ms frame 308 ms after the title tap. The first load is 14.7 MB.
+- **Never tested:** a real phone, a human listener, a first-time player.
+
 ## How V2 was built
 
 Each track below was built on its own local branch from 58c9878 and reviewed independently before it was integrated. All of them are now on `claude/cat-beef`.
@@ -246,11 +317,12 @@ A trial merge of the four tracks onto main produces only three conflicts, and in
 
 ## Next test
 
-Review cycle 2 runs on cc798c7. Three fresh reviewers re-score the build without seeing the earlier scores, and check every cycle 1 finding. They also measure first whether the new pulses make beginners duck too early.
+Review cycle 3 runs on e3c9a82, the same way as cycle 2. Three fresh reviewers re-score the build without seeing the earlier scores and check every cycle 2 finding: the first minute and the fun, the art sign-off, and robustness and rules. First they measure whether the new pulse stamp and the forgiven pulse duck hold up for players who react to the picture.
 
-Three fixers then work at the same time:
-- flow and rules;
-- the cats, acting, camera and sound;
-- the ending, the title reel and the comedy.
+Four fixers then work at the same time:
+- flow, rules and the HUD;
+- the cats' look;
+- the acting, the camera and the sound;
+- the ending and the comedy.
 
-A merger brings their branches together, runs every test, and builds new captures and V1-against-V2 pairs.
+A merger brings their branches together, runs every test, and builds new captures and V1-against-V2 pairs. The main targets are the gaps against the concepts: bigger faces in the duel, the title's arched standoff from concept 02, and HOOD STOLEN's peek and curled sleeper from concept 07.
