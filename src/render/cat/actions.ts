@@ -729,7 +729,8 @@ const defs = {
       // a short draw back and UP (shoulder first), then the arc comes down and across onto the cheek: a swat from
       // above, pad first, not a jab along the forearm
       const hits0 = mode === 'slap' || mode === 'play' || mode === 'clack'
-      const draw = c0.clone().add(c0.clone().sub(goal).multiplyScalar(0.14)).add(new THREE.Vector3(0, hits0 ? Bp.drawUpM : 0.014, 0))
+      const swat0 = mode === 'slap' || mode === 'play'
+      const draw = c0.clone().add(c0.clone().sub(goal).multiplyScalar(swat0 ? 0.04 : 0.14)).add(new THREE.Vector3(0, hits0 ? Bp.drawUpM : 0.014, 0))
       const ctrl = draw.clone().lerp(goal, 0.55).add(new THREE.Vector3(0, hits0 ? Bp.arcUpM : 0.045, 0))
       let pos: THREE.Vector3
       let back: number
@@ -746,8 +747,8 @@ const defs = {
       } else if (mode === 'short') pos = goal.clone().add(new THREE.Vector3(0, -0.025 * ramp(t, C, C + 140, 'out'), 0))
       else pos = goal
       if (mode === 'slap' || mode === 'play') {
-        back = ramp(t, C + Bp.holdMs, Bp.retractMs, 'inOut')
-        end = Bp.resumeMs
+        back = ramp(t, C + Bp.holdMs, Math.max(Bp.retractMs, C + Bp.holdMs + 150), 'inOut')
+        end = Math.max(Bp.resumeMs, C + Bp.holdMs + 390)
       } else if (mode === 'clack') {
         back = ramp(t, C + Bp.bounceMs, C + Bp.bounceMs + 260, 'inOut')
         end = C + Bp.bounceMs + 300
@@ -759,29 +760,37 @@ const defs = {
         end = C + 400
       }
       if (t > end) return
-      const settle = mode === 'slap' || mode === 'play' ? 1 - ramp(t, Bp.retractMs, Bp.resumeMs, 'inOut') : 1 - back
+      const swat = mode === 'slap' || mode === 'play'
+      const settle = swat ? 1 - ramp(t, end - 280, end, 'inOut') : 1 - back
       const socket = `socket_cheek_${facingCheek(s)}`
       const track = ref ? (t >= C ? { actor: rival, socket, ref, k: 0, latch: d } : { actor: rival, socket, ref, k: t < A ? 0 : strikeU }) : undefined
       const hits = mode === 'slap' || mode === 'play' || mode === 'clack'
       p.target[s] = { pos, w: 1 - back, track, stretch: hits ? smear(t, C) : R.restMax }
       p.plant.pawR = back
-      p.rot(`paw_${s}`, -35 * strikeU * (1 - back))
+      // the wrist: cocked back in the draw, it snaps down pad-first through the strike and flicks once on the way off
+      const flick = swat ? envelope(t - (C + Bp.holdMs), 25, 20, 90, 'snap') : 0
+      p.rot(`paw_${s}`, (swat ? Bp.wristCockDeg * antic * (1 - strikeU) : 0) - 35 * strikeU * (1 - back) - Bp.flickDeg * flick)
       // the body drives it: the shoulder draws back first, then the chest turns the shoulder into the swat
       const into = Math.max(strikeU * (1 - back), 0) * settle
-      p.off(`scapula_${s}`, 0, 0.008 * antic * (1 - strikeU), -0.014 * antic * (1 - strikeU))
-      p.rot('chest', 0, -9 * antic * (1 - strikeU) + 8 * into, 0)
-      const lunge = mode === 'play' ? 0.75 : mode === 'short' ? 0.45 : mode === 'whiff' ? 0.85 : 1
+      const wind = antic * (1 - strikeU)
+      p.off(`scapula_${s}`, 0, 0.008 * wind + (swat ? 0.01 * wind : 0), -0.014 * wind)
+      p.rot('chest', 0, -9 * wind + 8 * into, 0)
+      // a cat's swat (cycle 2, C2R2-05): the elbow comes up and bends in the draw so the paw rises from the shoulder,
+      // then the forearm unfolds down onto the cheek; the body leans in less (slapLungeK of the reach the planted cat
+      // lacks, so the hind feet barely slide), the rest is the rise on the hind legs and the arm
+      if (swat) arm(p, s, -48 * wind, 58 * wind, 0, 1, 0)
+      const lunge = mode === 'play' ? 0.75 * Bp.slapLungeK : mode === 'short' ? 0.45 : mode === 'whiff' ? 0.85 : mode === 'slap' ? Bp.slapLungeK : 1
       reachLunge(p, a, s, goal, into * lunge, mode === 'slap' ? 0.012 : 0, true, hits ? 1 : 0)
       // the front of the body rises into the swat (the shoulder above his cheek, the hind legs drive): weight, not a
       // longer foreleg
-      if (hits) p.rear = Math.max(p.rear, Bp.riseK * (mode === 'play' ? 0.7 : 1) * Math.max(antic * 0.5, into))
+      if (hits) p.rear = Math.max(p.rear, Bp.riseK * (mode === 'play' ? 0.7 : 1) * Math.max(antic * (swat ? 0.2 : 0.5), into))
       p.rot('spine', 0, 6 * into, 0)
       // neck and head turn back against the chest's twist and the chin comes down onto his target, so his face stays
-      // open to the lens through the reach (the cat you play: eyes and the grin on screen, not the back of his head
-      // with the nose to the sky)
-      const face = into * actingV2.bap.faceLensK
+      // open to the lens through the reach and the contact (the cat you play: eyes and the grin on screen, not the
+      // back of his head with the nose to the sky); it holds through the pose pause and eases off with the retract
+      const face = Math.max(into, swat ? antic * 0.5 * (1 - back) : 0) * actingV2.bap.faceLensK
       const lens = a.lensSide * face
-      p.rot('neck', 10 * face, 10 * lens, 0).rot('head', 8 * face, 14 * lens, 0)
+      p.rot('neck', 10 * face, 12 * lens, 0).rot('head', 8 * face, 18 * lens, 0)
       if (mode === 'play') p.morph('smug', 0.6 * into).lids(0.25 * into).ears(-0.2 * into, 0, 6 * into)
       else p.morph('snarl', 0.8 * into).lids(0.15 * into).ears(0.5 * into, 0.2 * into)
       if (mode === 'clack') {

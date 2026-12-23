@@ -358,8 +358,11 @@ export const actingV2 = {
    * reachMs, holds (the whiff event's holdMs) and drops. A hitting swat draws up drawUpM and arcs over arcUpM (m) so it
    * comes down onto the cheek, and the front of the body rises into it (riseK of the rear-up). faceLensK: how far his
    * neck and head turn back to the lens (and the chin down onto the target) through the reach (0: none).
+   * Cycle 2 (C2R2-05, the quick slap read as a jab): a 60 ms draw with the elbow up and bent and the wrist cocked
+   * back wristCockDeg, then the forearm unfolds down onto the cheek at 115 ms; the body lunges only slapLungeK of the
+   * reach the planted cat lacks (the rest is the rise and the arm) and the wrist flicks flickDeg on the way off.
    */
-  bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.035, arcUpM: 0.08, riseK: 0.35, faceLensK: 1 },
+  bap: { anticipationMs: 60, contactMs: 115, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.075, arcUpM: 0.12, riseK: 0.3, faceLensK: 1.2, wristCockDeg: 40, flickDeg: 30, slapLungeK: 0.55 },
   /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; chest and haunches drop (m). */
   pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.112, pelvisDropM: 0.08 },
   /**
