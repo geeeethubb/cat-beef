@@ -1124,7 +1124,6 @@ export class Director {
       a.stance = 'fight'
       a.focus = null
       a.gaze = null
-      a.peekPaws = null
       a.holder.visible = true
       a.holder.position.set(pos[0]!, pos[1]!, pos[2]!)
       a.holder.rotation.y = (yaw * Math.PI) / 180

@@ -6,7 +6,7 @@
 //
 // No DOM: runs under node --test on a hand-built SkinnedMesh.
 import * as THREE from 'three'
-import { hoodGap, type HoodField } from './hood.ts'
+import { hoodGap, topAt, type HoodField, type TopIndex } from './hood.ts'
 
 /** Contact groups, by the bones that carry them. */
 export const CONTACT_GROUPS = {
@@ -125,4 +125,49 @@ export function minGap(gaps: Float64Array, groups: readonly ContactGroup[] = GRO
 export function restLift(gaps: Float64Array, clearance: number): number {
   const m = minGap(gaps)
   return Number.isNaN(m) ? 0 : clearance - m
+}
+
+/** A body against the whole car shell (checks only): the lowest vertex, where it is and how much of it is inside. */
+export interface ShellGap {
+  /** Lowest signed gap (m) of any vertex over the shell; NaN: nothing over the car. */
+  min: number
+  /** Its contact group and the shell part under it. */
+  group: ContactGroup | null
+  part: string | null
+  /** Vertices more than 2 mm inside the shell. */
+  under2mm: number
+  /** Lowest gap per group (m; NaN: none of it over the car). */
+  groups: Float64Array
+}
+
+const _top = { y: 0, part: 0 }
+
+/**
+ * Every vertex of the body (as posed now; the caller updates world matrices) against the highest surface of any car
+ * part over it (hood, windshield, fenders, front, headlights), exact per triangle, in the car body's frame.
+ */
+export function shellGaps(s: BodySampler, ix: TopIndex, toCar: THREE.Matrix4): ShellGap {
+  const groups = new Float64Array(GROUP_NAMES.length).fill(Number.NaN)
+  if (s.mesh.bindMode === THREE.AttachedBindMode) s.mesh.bindMatrixInverse.copy(s.mesh.matrixWorld).invert()
+  _m.multiplyMatrices(toCar, s.mesh.matrixWorld)
+  let min = Number.NaN
+  let group: ContactGroup | null = null
+  let part: string | null = null
+  let under2mm = 0
+  for (let i = 0; i < s.count; i++) {
+    const gi = s.group[i]!
+    s.mesh.getVertexPosition(i, _p)
+    _p.applyMatrix4(_m)
+    const t = topAt(ix, _p.x, _p.z, _top)
+    if (!t) continue
+    const gap = _p.y - t.y
+    if (gap < -0.002) under2mm++
+    if (gi !== 255 && !(groups[gi]! <= gap)) groups[gi] = gap
+    if (!(min <= gap)) {
+      min = gap
+      group = gi === 255 ? null : GROUP_NAMES[gi]!
+      part = ix.parts[t.part] ?? null
+    }
+  }
+  return { min, group, part, under2mm, groups }
 }

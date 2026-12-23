@@ -154,3 +154,102 @@ export function hoodExtent(f: HoodField): { xMin: number; xMax: number; zMin: nu
     }
   return { xMin, xMax, zMin, zMax, yMin, yMax }
 }
+
+// ── the whole shell, for checks ──────────────────────────────────────────
+// The heightfield above answers for the hood alone: a tail over the windshield or a haunch over a fender is outside
+// its footprint and never measured. The checks (the probe, the e2e) also measure against every mesh of the car shell
+// with an exact query: the highest triangle of any part over car-local (x, z), triangles bucketed on a coarse grid.
+
+export interface ShellPart {
+  name: string
+  pos: ArrayLike<number>
+  index: ArrayLike<number> | null
+  /** Mesh space to car-local space (column-major 4x4), null: already car-local. */
+  toLocal: Mat4 | null
+}
+
+export interface TopIndex {
+  /** Part names, by part number. */
+  parts: string[]
+  /** Bucket size (m). */
+  cell: number
+  /** 9 car-local coordinates per triangle (a, b, c). */
+  tri: Float64Array
+  /** Part number per triangle. */
+  part: Uint8Array
+  /** Triangles per bucket (key: bucketKey). */
+  grid: Map<number, number[]>
+}
+
+const bucketKey = (i: number, j: number): number => (i + 32768) * 65536 + (j + 32768)
+
+/** Bucket every top-facing triangle of the parts (edge-on triangles have no top to stand on, as in the bake). */
+export function buildTopIndex(parts: ShellPart[], cell = 0.05): TopIndex {
+  const tris: number[] = []
+  const owner: number[] = []
+  const t: number[] = [0, 0, 0]
+  parts.forEach((p, pi) => {
+    const nv = Math.floor(p.pos.length / 3)
+    const P = new Float64Array(nv * 3)
+    for (let i = 0; i < nv; i++) {
+      xf(p.toLocal, p.pos[i * 3]!, p.pos[i * 3 + 1]!, p.pos[i * 3 + 2]!, t)
+      P[i * 3] = t[0]!
+      P[i * 3 + 1] = t[1]!
+      P[i * 3 + 2] = t[2]!
+    }
+    const nt = p.index ? Math.floor(p.index.length / 3) : Math.floor(nv / 3)
+    for (let k = 0; k < nt; k++) {
+      for (let c = 0; c < 3; c++) {
+        const v = p.index ? p.index[k * 3 + c]! : k * 3 + c
+        tris.push(P[v * 3]!, P[v * 3 + 1]!, P[v * 3 + 2]!)
+      }
+      owner.push(pi)
+    }
+  })
+  const tri = Float64Array.from(tris)
+  const part = Uint8Array.from(owner)
+  const grid = new Map<number, number[]>()
+  for (let k = 0; k < part.length; k++) {
+    const o = k * 9
+    const ax = tri[o]!, az = tri[o + 2]!, bx = tri[o + 3]!, bz = tri[o + 5]!, cx = tri[o + 6]!, cz = tri[o + 8]!
+    if (Math.abs((bx - ax) * (cz - az) - (cx - ax) * (bz - az)) < 1e-12) continue
+    const i0 = Math.floor(Math.min(ax, bx, cx) / cell), i1 = Math.floor(Math.max(ax, bx, cx) / cell)
+    const j0 = Math.floor(Math.min(az, bz, cz) / cell), j1 = Math.floor(Math.max(az, bz, cz) / cell)
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const key = bucketKey(i, j)
+        let b = grid.get(key)
+        if (!b) grid.set(key, (b = []))
+        b.push(k)
+      }
+  }
+  return { parts: parts.map((p) => p.name), cell, tri, part, grid }
+}
+
+/** Highest shell surface over car-local (x, z) and the part it belongs to; null where no part of the shell is. */
+export function topAt(ix: TopIndex, x: number, z: number, out: { y: number; part: number } = { y: 0, part: 0 }): { y: number; part: number } | null {
+  const b = ix.grid.get(bucketKey(Math.floor(x / ix.cell), Math.floor(z / ix.cell)))
+  if (!b) return null
+  let best = -Infinity
+  let who = -1
+  const T = ix.tri
+  for (const k of b) {
+    const o = k * 9
+    const ax = T[o]!, ay = T[o + 1]!, az = T[o + 2]!
+    const bx = T[o + 3]!, by = T[o + 4]!, bz = T[o + 5]!
+    const cx = T[o + 6]!, cy = T[o + 7]!, cz = T[o + 8]!
+    const det = (bx - ax) * (cz - az) - (cx - ax) * (bz - az)
+    const u = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / det
+    const v = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / det
+    if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue
+    const y = ay + u * (by - ay) + v * (cy - ay)
+    if (y > best) {
+      best = y
+      who = ix.part[k]!
+    }
+  }
+  if (who < 0) return null
+  out.y = best
+  out.part = who
+  return out
+}

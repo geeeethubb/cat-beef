@@ -22,7 +22,7 @@ interface BoneXf {
 const newXf = (): BoneXf => ({ q: new THREE.Quaternion(), p: new THREE.Vector3(), s: new THREE.Vector3() })
 
 export type Style = 'mango' | 'cash' | 'spectator' | 'sleeper'
-export type Stance = 'fight' | 'sit' | 'curl' | 'peek' | 'free'
+export type Stance = 'fight' | 'sit' | 'curl' | 'free'
 
 export interface ClipInstance {
   name: ClipName
@@ -96,8 +96,6 @@ export class CatActor {
   focus: CatActor | null = null
   /** World point that overrides focus and rival for the head and eyes (e.g. a victory look down the lens). */
   gaze: THREE.Vector3 | null = null
-  /** World points for the paws in the 'peek' stance (on the hood's rear edge). */
-  peekPaws: { L: THREE.Vector3; R: THREE.Vector3 } | null = null
   /** World point the eyes track when there is no rival (spectators). */
   lookAt: THREE.Vector3 | null = null
   /**
@@ -156,6 +154,8 @@ export class CatActor {
   private prevHead = new THREE.Vector3()
   private pelvisVel = new THREE.Vector3()
   private headVel = new THREE.Vector3()
+  /** Set by plant(): the next posed frame seeds the velocity trackers (no velocity across a cut). */
+  private reseed = false
   private nextBlink = 0
   private blinkUntil = 0
   chain: GoldChain | null = null
@@ -284,11 +284,12 @@ export class CatActor {
 
   /**
    * Ease the fight stance's face-off (arched back, hackles, flat ears, bared teeth) toward `k` (0..1) over `ms`
-   * from sim time `simT` (e.g. 0 once he has won and sits smug). clearClips() restores it to 1.
+   * from sim time `simT` (e.g. 0 once he has won and sits smug); `ms` 0 snaps it (a cut: the frame at `simT` is
+   * already at `k`). clearClips() restores it to 1.
    */
   setFaceOff(k: number, simT: number, ms: number): void {
     const t = this.animTime(simT)
-    const cur = this.faceOffAt(t)
+    const cur = ms > 0 ? this.faceOffAt(t) : k
     Object.assign(this.faceOff, { from: cur, to: k, t0: t, ms: Math.max(1, ms) })
   }
   private faceOffAt(now: number): number {
@@ -315,7 +316,13 @@ export class CatActor {
     this.rig.worldPos('pelvis', this.prevPelvis)
     this.rig.worldPos('head', this.prevHead)
     this.chain?.reset()
-    // a placement is a cut: nothing to blend from
+    // a placement is a cut: nothing to blend from, and nothing to swing from. The tail and ears start at rest, and the
+    // first posed frame seeds the velocity trackers: the rest pose read here, then the posed body, read as a
+    // velocity, kicked the tail springs on the cut (HOOD STOLEN's rivals: 0.9 m/s at the hips)
+    this.reseed = true
+    for (const s of this.tail) s.reset()
+    for (const s of [this.earS.L, this.earS.R, this.headJolt]) s.reset()
+    this.bodyJolt.reset(0)
     this.hasLast = false
     this.blendReq = 0
     this.blendReqSnap = false
@@ -366,6 +373,10 @@ export class CatActor {
     this.layerHeadAim(p)
     this.holder.position.copy(this.home).add(this.ground)
     this.apply(p)
+    if (this.reseed) {
+      this.reseed = false
+      this.settle()
+    }
     this.blendPose(now)
     this.fitLunge(p)
     this.storeLast(now)
@@ -648,7 +659,18 @@ export class CatActor {
       const w = s === 'L' ? p.plant.footL : p.plant.footR
       const pl = this.planted.get(`hock_${s}`)
       if (!th || !sh || !ho || !pl || w <= 0) continue
-      solveTwoBone(th, sh, ho, _v2.copy(pl.pos).add(this.ground), _v4.copy(leftAxis).negate(), w)
+      const tgt = _v2.copy(pl.pos).add(this.ground)
+      if (w < 1) {
+        // a partly planted hind foot (a strike's lunge slides it, a knock-off lifts it) goes the straight way between
+        // where the clip puts it and its plant, solved fully to that point. Blending the leg's rotations instead swung
+        // the foot round the hip on an arc that dipped under both ends: Cash's FK hock 11 mm above its plant came out
+        // 17 mm under it at weight 0.45 (his hind foot 15 mm into the hood through the loss's KO strike)
+        ho.getWorldPosition(_s1)
+        solveTwoBone(th, sh, ho, _s2.lerpVectors(_s1, tgt, w), _v4.copy(leftAxis).negate(), 1)
+        setWorldQuaternion(ho, pl.quat, w)
+        continue
+      }
+      solveTwoBone(th, sh, ho, tgt, _v4.copy(leftAxis).negate(), w)
       setWorldQuaternion(ho, pl.quat, w)
     }
   }
@@ -741,24 +763,6 @@ export class CatActor {
         p.ears(0.05, 0.2, 0)
         p.whisker.fan -= 8
         p.whisker.lift -= 4
-        break
-      }
-      case 'peek': {
-        // art 07: behind the hood's rear edge, only the head over it, both front paws up on the hood,
-        // chin low and outraged (the director sets peekPaws and focus)
-        p.rot('chest', -10).rot('neck', 12).rot('head', 6)
-        const e = this.peekPaws
-        if (e) {
-          p.target.L = { pos: e.L, w: 1 }
-          p.target.R = { pos: e.R, w: 1 }
-        }
-        Object.assign(p.plant, { pawL: 0, pawR: 0 })
-        tailCurve(p, [20, 10, 6, 0, 0, 0], 0)
-        p.lids(0.5)
-        p.lidTilt += 10
-        p.morph('brow_angry', 0.55)
-        p.ears(0.5, 0.25, 0)
-        p.headAim = 0.6
         break
       }
       case 'free':
@@ -943,9 +947,25 @@ export class CatActor {
     }
   }
 
+  /**
+   * Re-seed the velocity trackers from the body as it stands now, velocities zero: after a placement, or after a
+   * contact fit moved a resting body (the move is a placement, not motion for the springs to follow).
+   */
+  settle(): void {
+    this.holder.position.copy(this.home).add(this.ground)
+    this.rig.worldPos('pelvis', this.prevPelvis)
+    this.rig.worldPos('head', this.prevHead)
+    this.pelvisVel.set(0, 0, 0)
+    this.headVel.set(0, 0, 0)
+  }
+
   private layerSecondary(p: Pose, dt: number): void {
-    // velocities (world) of pelvis and head from the previous frame
-    if (dt > 0) {
+    // velocities (world) of pelvis and head from the previous frame; a placement's first frame has none, and two
+    // updates at one show time (a fit, then the frame) read none either (a sub-millisecond step read 1e10 m/s)
+    if (this.reseed) {
+      this.pelvisVel.set(0, 0, 0)
+      this.headVel.set(0, 0, 0)
+    } else if (dt >= 1) {
       this.rig.worldPos('pelvis', _v)
       this.pelvisVel.subVectors(_v, this.prevPelvis).divideScalar(dt / 1000)
       this.prevPelvis.copy(_v)

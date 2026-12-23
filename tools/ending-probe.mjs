@@ -2,7 +2,9 @@
 // Ending contact probe (ART.md "Hood contact • P0", the character-contact skill): drives the animation lab to the
 // HOOD STOLEN cut (or another ending beat), then at each offset from the cut renders the game camera, a debug side
 // view and an unoccluded view (car shell hidden, hood see-through) and measures every cat's lowest skinned vertex per
-// contact group against the hood heightfield baked from the real hood_surface mesh, in the car body's frame.
+// contact group against the hood heightfield baked from the real hood_surface mesh, in the car body's frame, and every
+// vertex against every mesh of the car shell (windshield, fenders, front, headlights: Ending.shellGap, exact per
+// triangle), which the hood field cannot see past its own footprint. The cut frame itself is offset 0.
 //
 //   node tools/ending-probe.mjs --base http://localhost:5382 --out captures/v2end/before --plan clean --seed 7
 //   options: --offsets 0,100,250,500,1200  --pre -2600,-900  --kick 1 (also sample at maximum suspension travel)
@@ -74,6 +76,7 @@ const setup = () => page.evaluate(async () => {
         const o = {}
         contact.GROUP_NAMES.forEach((n, i) => { if (!Number.isNaN(gaps[i])) o[n] = Math.round(gaps[i] * 10000) / 10000 })
         o._min = Math.round(contact.minGap(gaps) * 10000) / 10000
+        o._shell = lab.director.ending.shellGap(a)
         o._stance = a.stance
         o._pos = a.holder.position.toArray().map((v) => Math.round(v * 1000) / 1000)
         res[k] = o
@@ -163,7 +166,7 @@ if (args.kick) {
     for (let dt = 0; dt <= 600; dt += 1000 / 60) {
       lab.runTo(t0 + dt)
       const m = window.__probe.measure()
-      res.push({ dt: Math.round(dt), carY: m.carY, bounce: m.bounce, mango: m.mango?._min ?? null, cash: m.cash?._min ?? null, sleeper: m.sleeper?._min ?? null })
+      res.push({ dt: Math.round(dt), carY: m.carY, bounce: m.bounce, mango: m.mango?._min ?? null, cash: m.cash?._min ?? null, sleeper: m.sleeper?._min ?? null, shellMm: [m.mango?._shell?.lowMm ?? null, m.cash?._shell?.lowMm ?? null, m.sleeper?._shell?.lowMm ?? null] })
     }
     return res
   }, cutT + offsets[offsets.length - 1] + 1)
@@ -174,5 +177,8 @@ if (args.kick) {
 const extent = await page.evaluate(() => window.__probe.extent)
 writeFileSync(join(out, `clearance_${beat}.json`), JSON.stringify({ plan, seed, beat, cutT, extent, rows, kick, errors }, null, 1))
 console.log(JSON.stringify(rows.map((r) => ({ label: r.label, mango: r.mango?._min, cash: r.cash?._min, sleeper: r.sleeper?._min, bounce: r.bounce })), null, 0))
+// against the whole shell (mm): the lowest vertex, its group, the part under it, vertices more than 2 mm inside
+const sh = (o) => (o?._shell ? `${o._shell.lowMm} ${o._shell.group}/${o._shell.part} in2=${o._shell.under2mm}` : null)
+console.log('shell', JSON.stringify(rows.map((r) => ({ label: r.label, mango: sh(r.mango), cash: sh(r.cash), sleeper: sh(r.sleeper) })), null, 0))
 console.log('errors', errors.length ? errors : 'none')
 await browser.close()

@@ -46,6 +46,11 @@ export class Spring2 {
     this.a.step(ta, dtMs)
     this.b.step(tb, dtMs)
   }
+  /** At rest (0, 0), not moving. */
+  reset(): void {
+    this.a.reset(0)
+    this.b.reset(0)
+  }
 }
 
 export interface ChainOptions {

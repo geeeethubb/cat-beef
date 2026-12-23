@@ -3,8 +3,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { bakeHoodField, hoodGap, hoodHeight, hoodExtent } from '../src/render/ending/hood.ts'
-import { GROUP_NAMES, groupGaps, minGap, restLift, samplerFor } from '../src/render/ending/contact.ts'
+import { bakeHoodField, buildTopIndex, hoodGap, hoodHeight, hoodExtent, topAt } from '../src/render/ending/hood.ts'
+import { GROUP_NAMES, groupGaps, minGap, restLift, samplerFor, shellGaps } from '../src/render/ending/contact.ts'
 
 /** A grid sheet y = f(x, z) over [x0, x1] x [z0, z1], n x n quads, as positions + index. */
 function sheet(f: (x: number, z: number) => number, x0: number, x1: number, z0: number, z1: number, n = 20): { pos: Float32Array; index: Uint32Array } {
@@ -146,4 +146,35 @@ test('the car bounce moves the hood frame: a body riding the same spring keeps i
   holder.position.y = 0.5 - 0.011
   holder.updateWorldMatrix(true, true)
   assert.ok(Math.abs(minGap(groupGaps(s, field, new THREE.Matrix4())) - (rest - 0.011)) < 1e-9)
+})
+
+test('the shell check sees past the hood: a rump sunk into the windshield is caught, and the hood field misses it', () => {
+  // the hood (flat, 0.5 m up) and behind it a windshield rising from its rear edge (z -0.3) to 0.9 m at z -0.9
+  const hood = sheet(() => 0.5, -0.8, 0.8, -0.3, 1.2, 8)
+  const glass = sheet((_x, z) => 0.5 + ((-0.3 - z) / 0.6) * 0.4, -0.6, 0.6, -0.9, -0.3, 6)
+  const ix = buildTopIndex([
+    { name: 'hood_surface', pos: hood.pos, index: hood.index, toLocal: null },
+    { name: 'sedan_glass', pos: glass.pos, index: glass.index, toLocal: null },
+  ])
+  const onHood = topAt(ix, 0.1, 0.4)
+  assert.ok(onHood && Math.abs(onHood.y - 0.5) < 1e-6 && ix.parts[onHood.part] === 'hood_surface', `hood ${onHood?.y}`)
+  const onGlass = topAt(ix, 0, -0.6)
+  assert.ok(onGlass && Math.abs(onGlass.y - 0.7) < 1e-6 && ix.parts[onGlass.part] === 'sedan_glass', `glass ${onGlass?.y}`)
+  assert.equal(topAt(ix, 3, 0), null, 'no car there')
+  // a body over the glass, clear of it, then lowered into it
+  const field = bakeHoodField(hood.pos, hood.index, null, 0.01)
+  const { holder, mesh } = skinnedCat()
+  holder.position.set(0, 0.8, -0.6)
+  holder.updateWorldMatrix(true, true)
+  const s = samplerFor(mesh)
+  const toCar = new THREE.Matrix4()
+  const r = shellGaps(s, ix, toCar)
+  assert.ok(r.min > 0.1 && r.under2mm === 0, `clear: lowest ${r.min}`)
+  holder.position.set(0, 0.5, -0.6)
+  holder.updateWorldMatrix(true, true)
+  const sunk = shellGaps(s, ix, toCar)
+  assert.ok(sunk.min < -0.02, `sunk ${sunk.min}`)
+  assert.equal(sunk.part, 'sedan_glass')
+  assert.ok(sunk.under2mm >= 4, `vertices inside ${sunk.under2mm}`)
+  assert.ok(Number.isNaN(minGap(groupGaps(s, field, toCar))), 'the hood field alone never measures over the glass')
 })

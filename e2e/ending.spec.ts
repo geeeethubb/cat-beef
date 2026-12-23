@@ -106,6 +106,23 @@ function lowest(info: EndingInfo): Record<string, number | null> {
   return out
 }
 
+/** Every visible cat against the whole car shell (windshield, fenders, front, headlights and hood), for messages. */
+function shellLine(info: EndingInfo): string {
+  return Object.entries(info.shell)
+    .map(([k, r]) => `${k} ${r?.lowMm} mm (${r?.group} over ${r?.part}, ${r?.under2mm} vertices > 2 mm in)`)
+    .join('; ')
+}
+
+/** Nothing of any cat inside any car mesh: lowest point at or above the -5 mm target, no vertex more than 2 mm in. */
+function expectClearOfShell(info: EndingInfo, what: string): void {
+  for (const who of ['mango', 'cash', 'sleeper'] as const) {
+    const r = info.shell[who]
+    expect(r, `${what}: ${who} is over the car`).toBeTruthy()
+    expect(r!.lowMm!, `${what}: ${who}'s lowest point against every car mesh (mm): ${shellLine(info)}`).toBeGreaterThanOrEqual(UNDER_M * 1000)
+    expect(r!.under2mm, `${what}: ${who}'s vertices more than 2 mm inside the car: ${shellLine(info)}`).toBe(0)
+  }
+}
+
 test.describe('the ending (V2): gags, hood contact, rematch', () => {
   test('loss: Mango lands in the deli bag, ears pop out, the bag chews; rematch mid-chew and after the gag start clean', async ({ page, clock, touch, diag }, testInfo) => {
     test.setTimeout(240_000)
@@ -168,6 +185,7 @@ test.describe('the ending (V2): gags, hood contact, rematch', () => {
         expect(v!, `${who}'s lowest point at +${ms} ms (mm)`).toBeGreaterThanOrEqual(UNDER_M * 1000)
         expect(v!, `${who}'s lowest point at +${ms} ms (mm)`).toBeLessThanOrEqual(FLOAT_M * 1000)
       }
+      expectClearOfShell(info, `HOOD STOLEN +${ms} ms`)
       // the seated rivals' forepaws are on the metal (planted), not hanging above it
       for (const who of ['mango', 'cash'] as const) {
         const g = info.gaps[who]!
@@ -228,6 +246,36 @@ test.describe('the ending (V2): gags, hood contact, rematch', () => {
     testInfo.annotations.push({ type: 'replay fit differences (mm)', description: diffs.map((d) => d.toFixed(4)).join(', ') })
     for (const d of diffs) expect(d, 'replayed lift equals the live one (mm)').toBeLessThan(0.1)
     await rematch(page, clock, touch, end, 'rematch after the replay')
+    expect(diag.errors, diag.errors.join('\n')).toEqual([])
+  })
+
+  test('HOOD STOLEN cut frame on sleeper seeds 1, 4, 7 and 11: no cat inside the windshield, the fenders or any car mesh', async ({ page, diag }, testInfo) => {
+    test.setTimeout(240_000)
+    const rows: string[] = []
+    for (const seed of [1, 4, 7, 11]) {
+      await page.goto(`/?capture=1&plan=clean&seed=${seed}&sleeper=1`, { waitUntil: 'load' })
+      await page.waitForFunction(() => (window as unknown as { __catbeef?: { ready?: boolean } }).__catbeef?.ready === true, null, { timeout: 60_000 })
+      // 60 Hz to the first frame HOOD STOLEN shows (the cut frame itself), then the two frames after it
+      const frames = await page.evaluate(() => {
+        const cb = (window as unknown as HookWindow).__catbeef
+        let t = cb.now()
+        while (t < 30_000 && !cb.director().sleeperRevealed) {
+          t += 1000 / 60
+          cb.seek(t, 60)
+        }
+        const out: Array<{ k: number; t: number; info: EndingInfo }> = []
+        for (let k = 0; k < 3; k++) {
+          out.push({ k, t, info: cb.ending(true) })
+          t += 1000 / 60
+          cb.seek(t, 60)
+        }
+        return out
+      })
+      expect(frames[0]!.info.sleeperAt, `seed ${seed}: HOOD STOLEN shows`).not.toBeNaN()
+      for (const f of frames) expectClearOfShell(f.info, `seed ${seed}, cut frame + ${f.k}`)
+      rows.push(`seed ${seed} cut ${Math.round(frames[0]!.t)} ms: ${shellLine(frames[0]!.info)}`)
+    }
+    testInfo.annotations.push({ type: 'HOOD STOLEN cut frame against every car mesh', description: rows.join(' | ') })
     expect(diag.errors, diag.errors.join('\n')).toEqual([])
   })
 

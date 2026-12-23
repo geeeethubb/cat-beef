@@ -17,8 +17,8 @@ import type { ClipName } from '../render/cat/actions.ts'
 import type { Pose } from '../render/cat/pose.ts'
 import type { CameraRig } from '../render/camera.ts'
 import { envelope, ramp, curve } from '../render/cat/curves.ts'
-import { bakeHoodField, hoodHeight, type HoodField } from '../render/ending/hood.ts'
-import { GROUP_NAMES, bodySampler, groupGaps, type BodySampler, type ContactGroup } from '../render/ending/contact.ts'
+import { bakeHoodField, buildTopIndex, hoodHeight, type HoodField, type ShellPart, type TopIndex } from '../render/ending/hood.ts'
+import { GROUP_NAMES, bodySampler, groupGaps, shellGaps, type BodySampler, type ContactGroup } from '../render/ending/contact.ts'
 import { BAG, createDeliBag, createPropKit, createScorecard, type DeliBag, type Scorecard } from '../render/ending/props.ts'
 import { blobShadow } from '../render/cat/culling.ts'
 import { ending as E } from '../tuning.ts'
@@ -39,6 +39,16 @@ export interface EndingHost {
 }
 
 type Planted = 'paw_L' | 'paw_R' | 'hock_L' | 'hock_R'
+/** The car shell the checks measure against (every mesh the suspension carries, the hood's shadow decal aside). */
+export const SHELL_PARTS = ['hood_surface', 'sedan_glass', 'sedan_body', 'sedan_fender', 'sedan_front', 'headlight_L', 'headlight_R'] as const
+type Who = 'mango' | 'cash' | 'sleeper'
+/** One cat against the whole shell (Ending.info(true)): mm, rounded to 0.1. */
+export interface ShellReport {
+  lowMm: number | null
+  group: ContactGroup | null
+  part: string | null
+  under2mm: number
+}
 const PLANT_GROUP: Record<Planted, ContactGroup> = { paw_L: 'pawL', paw_R: 'pawR', hock_L: 'footL', hock_R: 'footR' }
 const DEG = Math.PI / 180
 /** The victory sit's pivot (model frame): the body pitches back about the front paws, which stay where they stand. */
@@ -117,12 +127,15 @@ export interface EndingInfo {
   cardVisible: boolean
   fits: FitReport[]
   bag: { w: number; d: number; h: number }
-  gaps: Partial<Record<'mango' | 'cash' | 'sleeper', Partial<Record<ContactGroup, number>>>>
+  gaps: Partial<Record<Who, Partial<Record<ContactGroup, number>>>>
+  /** With gaps: every visible cat against every car mesh (the windshield and fenders too, not only the hood). */
+  shell: Partial<Record<Who, ShellReport>>
 }
 
 export class Ending {
   private readonly host: EndingHost
   private field: HoodField | null = null
+  private shellIx: TopIndex | null = null
   private car: THREE.Object3D | null = null
   private readonly toCar = new THREE.Matrix4()
   private readonly samplers = new Map<CatActor, BodySampler | null>()
@@ -189,6 +202,36 @@ export class Ending {
     return Number.isNaN(h) ? Number.NaN : p.set(p.x, h, p.z).applyMatrix4(this.car.matrixWorld).y
   }
 
+  /** The exact top-surface index of the whole car shell (built on first use: probes and checks only). */
+  private shell(): TopIndex | null {
+    if (this.shellIx) return this.shellIx
+    if (!this.hood() || !this.car) return null
+    const car = this.car
+    car.updateWorldMatrix(true, true)
+    const inv = new THREE.Matrix4().copy(car.matrixWorld).invert()
+    const parts: ShellPart[] = []
+    for (const name of SHELL_PARTS) {
+      const m = car.getObjectByName(name) as THREE.Mesh | undefined
+      if (!m?.isMesh) continue
+      const g = m.geometry
+      const toLocal = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld)
+      parts.push({ name, pos: g.getAttribute('position').array, index: g.index ? g.index.array : null, toLocal: toLocal.elements })
+    }
+    this.shellIx = buildTopIndex(parts)
+    return this.shellIx
+  }
+
+  /** A cat as posed now against every car mesh (null: hidden or no car). */
+  shellGap(a: CatActor): ShellReport | null {
+    const ix = this.shell()
+    const s = this.sampler(a)
+    if (!ix || !s || !this.car || !a.holder.visible) return null
+    this.car.updateWorldMatrix(true, false)
+    a.holder.updateWorldMatrix(true, true)
+    const r = shellGaps(s, ix, this.toCar.copy(this.car.matrixWorld).invert())
+    return { lowMm: Number.isNaN(r.min) ? null : Math.round(r.min * 10000) / 10, group: r.group, part: r.part, under2mm: r.under2mm }
+  }
+
   private sampler(a: CatActor): BodySampler | null {
     if (!this.samplers.has(a)) this.samplers.set(a, bodySampler(a.rig.root))
     return this.samplers.get(a) ?? null
@@ -235,6 +278,8 @@ export class Ending {
     }
     this.lift.set(a, held + liftM)
     a.ground.y += liftM
+    // the lift is a placement, not motion: the tail and ears must not read it as a jump
+    a.settle()
     this.fits.push({ name: a.name, t, liftM: held + liftM, nudges, before })
   }
 
@@ -321,7 +366,6 @@ export class Ending {
       a.stance = 'fight'
       a.focus = sleeper
       a.gaze = null
-      a.peekPaws = null
       a.holder.visible = true
       this.lift.delete(a)
       this.tracks = this.tracks.filter((tr) => tr.a !== a)
@@ -330,7 +374,9 @@ export class Ending {
       a.holder.position.set(x, this.hoodY(x, z), z)
       a.holder.rotation.y = s.yawDeg * DEG
       a.plant()
-      a.setFaceOff(0, st, 1)
+      // snapped, not eased: clearClips() put the fight stance's face-off back to full, and a 1 ms ease from it left the
+      // cut frame itself arched (the pelvis tipped 6 to 8 degrees, both tails 60 to 90 mm into the windshield)
+      a.setFaceOff(0, st, 0)
       // a double take at the sleeper, then the glare (their eyes stay open on the thief)
       this.host.act(a, 'outraged', t, { delay })
       a.layer = (p, n) => this.rivalLayer(a, p, n - st)
@@ -568,9 +614,14 @@ export class Ending {
    */
   info(withGaps = false): EndingInfo {
     const gaps: EndingInfo['gaps'] = {}
+    const shell: EndingInfo['shell'] = {}
     if (withGaps) {
       const { mango, cash, sleeper } = this.host.cast
-      for (const [k, a] of [['mango', mango], ['cash', cash], ['sleeper', sleeper]] as const) gaps[k] = this.gaps(a)
+      for (const [k, a] of [['mango', mango], ['cash', cash], ['sleeper', sleeper]] as const) {
+        gaps[k] = this.gaps(a)
+        const r = this.shellGap(a)
+        if (r) shell[k] = r
+      }
     }
     return {
       sleeperAt: this.sleeperAt,
@@ -581,6 +632,7 @@ export class Ending {
       fits: this.fits.slice(),
       bag: { ...BAG },
       gaps,
+      shell,
     }
   }
 }
