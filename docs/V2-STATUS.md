@@ -4,7 +4,7 @@ This page tracks the V2 overnight upgrade described in `CatBeef-V2/`. It is upda
 
 ## Play V2 now
 
-V2 is playable on `claude/cat-beef`. All four tracks run as one game: the beginner duel, the new cats, the recorded voices and the ending gags.
+V2 is playable on `claude/cat-beef`. All four tracks run as one game: the beginner duel, the new cats, the recorded voices and the ending gags. The newest code, cc798c7, adds the fixes from review cycle 1 (see below).
 
     npm install
     npm run dev
@@ -16,7 +16,7 @@ Open the printed address, normally http://localhost:5173/.
   2. When Cash's paw pulls BACK, tap DUCK.
   3. When he is stuck overbalanced, tap BAP.
 
-  Later visits skip the lesson. Help > Practice runs it again.
+  After the lesson, the DUCK pad glows softly in each warning until you have made two perfect ducks. Later visits skip the lesson. Help > Practice runs it again.
 - **Keys:** Space or Enter is BAP, and A or the left arrow is DUCK.
 - **V1 rules inside V2:** add `?controls=classic` to the address, or use the Classic toggle on the title screen. V1 itself is still at commit 522a909 (see below).
 - **Voices:** `?chew=A` plays the V1 la-wu voice, and `?chew=C` plays a two-take variant. The blind A/B/C listening page is `/lab/audition.html` (dev server only).
@@ -115,7 +115,7 @@ Once V2 lands, the classic rules will also stay inside V2 behind `?controls=clas
     - A sharp player can win in 6 s.
     - The mix has never been heard.
 
-  Review cycle 1 is running on it now.
+  Review cycle 1 ran on it. Its scores and fixes are in the next section.
 - **b0229d3: the V2 ending**, after the two cross-track fixes. This is the ending's 13 commits plus two fixes:
   - the replay audio test waits for the loss gag's cut back to Cash;
   - the seated rivals' forepaws are planted.
@@ -125,6 +125,67 @@ Once V2 lands, the classic rules will also stay inside V2 behind `?controls=clas
   - e2e on phone-390: 44 of 44 pass.
   - The ending and audio specs pass on 360 and 430 (12 passed).
   - hz-390 and prod-390: 57 of 57 pass.
+
+## Review cycle 1 (on b589f18) and its fixes (cc798c7)
+
+Three independent reviewers checked b589f18 in headless Edge at 360, 390 and 430 px wide. Nobody played it on a phone and nobody listened to it.
+
+- **Art sign-off (AGENTS.md): 61 out of 100.** The release target is 85. There was no release blocker: touch worked, no face was clipped while the player had to decide, and every rematch restarted.
+
+  | Area | Score |
+  |---|---|
+  | Art direction | 11/20 |
+  | Acting | 12/20 |
+  | Responsiveness | 11/15 |
+  | Humour | 9/15 |
+  | Replay | 6/10 |
+  | Audio | 6/10 |
+  | Performance | 3/5 |
+  | Short-form readability | 3/5 |
+
+- **First minute:** comprehension 7/10, control clarity 8/10, humour 9/15, readability 3/5. V2 is far easier to understand than V1. The first tap gives a free bap, the two pads are large, and the lesson waits for each verb.
+- **Robustness:** 7/10, responsiveness 12/15, restart and replay 9/10. The full e2e matrix passed 374 of 374 at 360, 390 and 430, at 30/60/120 Hz and on the production build. Classic fight logs match V1 exactly.
+
+### Fixed in cc798c7
+
+Eleven commits, each re-measured the way the reviewer measured it:
+
+- The title's tap starts the fight on the press. Before, it waited for the finger to lift.
+- After the lesson, the DUCK pad glows softly in each warning until two real perfect ducks. Before, only BAP ever lit up in real rounds.
+- A missed duck shows its reason without words: a small picture of Cash's pulled-back paw beside the hint, and a pop on the DUCK pad.
+- The "Paw up front" shield hint fades when the shield drops. It used to stay on screen under PERFECT DUCK.
+- Blind rhythms no longer win. A fixed duck-then-bap beat used to knock Cash out 6-0, and a duck every 800 ms kept Mango untouched.
+  - The early duck's wobble now lasts 1000 ms, longer than the 850 ms warning.
+  - Over 312 blind rhythms, the mean win in round one fell from 11.8% to 1.5%. These are bot models on 20 seeds, not people.
+  - The trade: a duck less than 150 ms before the warning now takes that swat. The modelled beginner's round-one win rate falls from 80.3% to 73.5%, inside the 55-80% target.
+- The duel lens is about 19% closer on the faces: field of view 50 to 45 degrees, 10 cm closer, aimed toward Cash.
+- Cash's lids open to 0.40 at most outside blinks, and both cats' eyes turn less. His eye now reads as a yellow almond instead of a sliver.
+- The double swat's two shoulder pulses cock the paw back over the shoulder. They used to raise it forward and look like the shield.
+- Mango's dizzy whistle is now heard after an early duck.
+- One cat voice at a time: Cash's reaction yelp plays only when no other voice would overlap it.
+- A fighting crouch, after the unported `stance` branch: chest sunk between the forelegs, back arched, head low and forward, elbows bent. It applies in beginner rounds only, and classic rounds keep V1's stance.
+
+Checks on cc798c7:
+- `node --test`: 929 of 929 pass.
+- The typecheck is clean.
+- e2e: 176 of 176 pass for phone-390 (every spec), hz-390 and prod-390.
+- The V2 and ending specs pass 36 of 36 on phone-360 and phone-430.
+- A fresh clone of the public branch installs with `npm ci`, builds with `npm run build`, and boots with `npm run dev` into the title and the lesson with no page errors. This was checked on 36055d5.
+
+### Still open after cycle 1
+
+- The faces are still smaller than in V1's close-ups: Cash's head is about one sixth of the frame width.
+- The cats still read as faceted, with flat planes on the faces and torsos, painted stripes and small pupils. Against the concepts this is still the biggest gap.
+- Cash's cocked paw is cut by the right edge at 360 and 390 in some warnings.
+- Mango's pancake sinks into the hood. The hood hides it in game frames.
+- A brief hitch of about 270 ms follows the first tap of a session. V1 had the same.
+- A first win cannot be skipped for about 5 s.
+- A BAP exactly at the reply's close misses in the browser.
+- Sharp players still win in about 5 s and never meet the guard or the double.
+- The quick slap reads as a jab, and Cash does not react to the big slap's windup.
+- HOOD STOLEN's double take is too small to read, and the title reel cuts Cash's gloat.
+- The pulses now share the warning's shape. Cycle 2 first measures whether this makes beginners duck too early.
+
 ## How V2 was built
 
 Each track below was built on its own local branch from 58c9878 and reviewed independently before it was integrated. All of them are now on `claude/cat-beef`.
@@ -185,10 +246,11 @@ A trial merge of the four tracks onto main produces only three conflicts, and in
 
 ## Next test
 
-Review cycle 1 is running on b589f18. Three independent reviewers check:
+Review cycle 2 runs on cc798c7. Three fresh reviewers re-score the build without seeing the earlier scores, and check every cycle 1 finding. They also measure first whether the new pulses make beginners duck too early.
 
-- **The first minute:** muted, with labels hidden, by real touch.
-- **The picture and sound:** they score it out of 100.
-- **Regressions:** the full e2e matrix, 30/60/120 Hz, strategies, ten matches through real controls, rematches, pause, mute and the classic mode.
+Three fixers then work at the same time:
+- flow and rules;
+- the cats, acting, camera and sound;
+- the ending, the title reel and the comedy.
 
-Two fixers then work through their findings, one on flow and code, one on art, acting and sound. The second also takes the crouched fighting stance from the unported `stance` branch, the lids and the gaze. A merger brings both fix branches together, runs every test, and builds the final captures and the V1-against-V2 pairs.
+A merger brings their branches together, runs every test, and builds new captures and V1-against-V2 pairs.
