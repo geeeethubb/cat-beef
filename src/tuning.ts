@@ -376,10 +376,15 @@ export const actingV2 = {
    * A counter yanks it back over yankMs from the press, while Mango pops up from under it.
    */
   stuck: { teeterMs: 340, teeterDeg: 3.5, leanM: 0.03, overM: 0.045, yankMs: 150 },
+  /** Mango struck (V2): the body's recoil scale (1 = V1's; less keeps his head in the closer duel lens). */
+  struckBodyK: 0.35,
   /** Off balance (the wobble clip): the body rolls rollDeg, the chest chestDeg and the head headDeg more; lids squint. */
   wobble: { rollDeg: 7, chestDeg: 4, headDeg: 9, lids: 0.42 },
-  /** The double slap: part way up on the hind legs for the pair (rearK of the full rear-up; the lens keeps his head). */
-  double: { rearK: 0.7 },
+  /**
+   * The double slap: part way up on the hind legs for the pair (rearK of the full rear-up; the lens keeps his head),
+   * stepping stepInM toward Cash as he rears so the lean back keeps his face inside the closer duel lens.
+   */
+  double: { rearK: 0.7, stepInM: 0.12 },
   /**
    * Big slap (the signature): up on the hind legs (rearK of the full rear-up, so the windup stays in the duel frame)
    * for rearMs and a windup of windupMs (the paw goes up and back), then the haymaker:

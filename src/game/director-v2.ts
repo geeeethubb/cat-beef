@@ -323,7 +323,9 @@ export class V2Director {
     const { mango, cash } = d.cast
     if (Number.isNaN(this.strikeT)) this.startStrike(t - REACH, false)
     if (this.warn) this.warn.until = Math.min(this.warn.until, t - REACH)
-    d.contact(t, cash, mango, 'struck', {}, -1, true)
+    // the struck reaction in ART.md's order (contact, pose pause, shoulder, then head), its recoil scaled to keep his
+    // face inside the closer duel lens
+    d.contact(t, cash, mango, 'struck', { v2: true, body: AV.struckBodyK }, -1, true)
     d.at(t, () => (this.nerve.mango = Math.min(this.nerve.mango, mangoNerve)))
     d.cue('struck', t)
     d.cue('collarTick', t + 95)
@@ -451,7 +453,7 @@ export class V2Director {
     const { mango, cash } = d.cast
     this.popUp(t)
     // up on the hind legs for the pair (art 05), down again after the second; the chest turns into each swat
-    d.act(mango, 'rear', t, { until: hitGap + SLAP_CONTACT + 160, k: AV.double.rearK })
+    d.act(mango, 'rear', t, { until: hitGap + SLAP_CONTACT + 160, k: AV.double.rearK, stepM: AV.double.stepInM })
     d.act(mango, 'slap', t, { side: 'R', n: 1, face: true })
     d.cue('bapSwing', t)
     const c1 = t + SLAP_CONTACT

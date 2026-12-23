@@ -1102,11 +1102,18 @@ const defs = {
     fn(p, t, _a, d) {
       // Mango takes Cash's paw on his right (near) cheek: head snaps to his left, body recoils. d.body scales the
       // recoil (the cheap shot lands in the close chew lens, where the full recoil takes his head out of the frame)
-      const head = curve(t, [[0, 0], [40, 1, 'snap'], [220, 0.7, 'out'], [700, 0, 'inOut']])
-      const take = curve(t, [[0, 0], [50, 0], [180, 1, 'out'], [700, 0, 'inOut']])
+      // d.v2 (cycle 2, ART.md's order for a hit): the contact holds (the director's pose pause), the shoulder recoils
+      // first, then the head follows through, bigger and later; the default is V1's head-first snap
+      const v2 = Boolean(d.v2)
+      const head = v2
+        ? curve(t, [[0, 0], [35, 0.15, 'out'], [130, 1, 'snap'], [300, 0.7, 'out'], [760, 0, 'inOut']])
+        : curve(t, [[0, 0], [40, 1, 'snap'], [220, 0.7, 'out'], [700, 0, 'inOut']])
+      const take = v2 ? curve(t, [[0, 0], [35, 0], [95, 1, 'snap'], [260, 0.8, 'out'], [720, 0, 'inOut']]) : curve(t, [[0, 0], [50, 0], [180, 1, 'out'], [700, 0, 'inOut']])
       const body = take * (typeof d.body === 'number' ? d.body : 1)
       p.rot('head', -10 * head, 26 * head, -12 * head).rot('neck', -4 * body, 10 * body, -4 * body)
       p.off('chest', 0, 0.01 * body, -0.035 * body).off('pelvis', 0, 0, -0.012 * body)
+      // the struck shoulder is knocked back and up before the head goes
+      if (v2) p.off('scapula_R', 0, 0.012 * take, -0.02 * take).rot('chest', 0, -6 * take, 4 * take)
       const sq = envelope(t, 10, 30, 90)
       p.scl('head', 1 - 0.06 * sq)
       const squeeze = curve(t, [[0, 0], [25, 1, 'snap'], [180, 1], [320, 0.2, 'out']])
