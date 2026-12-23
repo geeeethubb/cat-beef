@@ -280,6 +280,15 @@ describe('fxPort', () => {
     )
   })
 
+  test('a flagged cue spawns only with its flag: the V2 clack gets the blocked puff, the classic blocked bap nothing', () => {
+    const queued: Array<[FxKind, number]> = []
+    const p = fxPort(null, { cue: (k, t) => queued.push([k, t]) })
+    p.play('bapBlocked', 100)
+    p.play('bapBlocked', 200, { clack: false })
+    p.play('bapBlocked', 300, { clack: true })
+    assert.deepEqual(queued, [['blocked', 300]])
+  })
+
   test('the windup stop marks the release; a token stands in for a missing voice and is never forwarded', () => {
     for (const voice of [null, undefined, { voice: 'windup' }]) {
       const { port: inner, calls } = recorder(voice)

@@ -24,6 +24,8 @@ export type FxKind =
   | 'swipe'
   /** Cash lands in the box pile (cue 'boxCrash'). */
   | 'boxes'
+  /** V2: Mango's BAP clacks into Cash's raised shield paw (cue 'bapBlocked' with params.clack). */
+  | 'blocked'
 
 /** Cue name → effect. Every other cue (chew, growl, reactions, stings, world) spawns nothing. */
 export const CUE_FX: Readonly<Record<string, FxKind>> = {
@@ -35,6 +37,14 @@ export const CUE_FX: Readonly<Record<string, FxKind>> = {
   duckSwish: 'duck',
   swipeWhoosh: 'swipe',
   boxCrash: 'boxes',
+}
+
+/**
+ * Cues that spawn an effect only when the director flags them (cue name → [param, effect]): the V2 clack sends
+ * 'bapBlocked' with clack: true and gets the blocked puff; the classic blocked bap sends no flag and keeps its look.
+ */
+export const CUE_FX_FLAGGED: Readonly<Record<string, readonly [string, FxKind]>> = {
+  bapBlocked: ['clack', 'blocked'],
 }
 
 export interface FxEvent {
@@ -128,7 +138,8 @@ export function fxPort(inner: FxAudioPort | null, sink: FxSink): FxAudioPort {
   const port: FxAudioPort = {
     play(cue, atSimMs, params) {
       const h = inner ? inner.play(cue, atSimMs, params) : null
-      const kind = CUE_FX[cue]
+      const flagged = CUE_FX_FLAGGED[cue]
+      const kind = CUE_FX[cue] ?? (flagged && params && params[flagged[0]] ? flagged[1] : undefined)
       if (kind) {
         const n = params && typeof params.n === 'number' ? params.n : 0
         sink.cue(kind, atSimMs, n)
@@ -190,6 +201,7 @@ const KIND_SALT: Readonly<Record<FxKind, number>> = {
   duck: 61,
   swipe: 71,
   boxes: 83,
+  blocked: 101,
 }
 
 /** Seed of an effect: a pure function of what it is and when (sixteenths of a ms), never of the frame it spawned on. */

@@ -602,18 +602,26 @@ const defs = {
     dur: 60000,
     group: 'wobble',
     exclusive: true,
-    fn(p, t, _a, d) {
+    fn(p, t, a, d) {
       // Off balance (an early duck's recovery, a press while off balance): he sways and blinks it off; d.until (local
-      // ms) is when he is steady again (the director moves it out when he mashes), d.k grows the sway.
+      // ms) is when he is steady again (the director moves it out when he mashes), d.k grows the sway. The lens sees
+      // him from the side, so the sway is fore and aft over his feet and the head loops (toward the lens and back,
+      // nodding), not a roll it would hardly see.
       if (t < 0) return
       const until = (d.until as number | undefined) ?? 600
       if (t > until + 220) return
       const k = Math.min(1.6, (d.k as number | undefined) ?? 1)
       const on = ramp(t, 0, 90, 'out') * (1 - ramp(t, until, until + 220, 'inOut'))
       const sw = Math.sin(t * 0.016) * on * k
+      const cw = Math.cos(t * 0.016) * on * k
       const bob = Math.sin(t * 0.032 + 0.6) * on * k
-      p.root.roll += 5 * sw
-      p.off('chest', 0.008 * sw, -0.006 * Math.abs(bob), 0).rot('neck', 4 * bob, 0, -6 * sw).rot('head', 3 * bob, 6 * sw, -8 * sw)
+      p.root.z += 0.016 * sw
+      p.root.pitch += 2.5 * bob
+      p.root.roll += 3 * sw
+      p.off('chest', 0, -0.006 * Math.abs(bob), 0.008 * sw)
+      // (the loop favours the lens: his face stays in view)
+      const loop = a.lensSide * (0.35 * on * k + 0.65 * cw)
+      p.rot('neck', 4 * bob, 4 * loop, -4 * sw).rot('head', 6 * sw, 10 * loop, -6 * sw)
       p.lids(0.25 * on + 0.35 * Math.max(0, bob)).morph('brow_up', 0.45 * on).ears(0.2 * on, 0.6 * on, 6 * sw)
       p.jawOpen += 4 * on
       p.whisker.fan += 6 * sw

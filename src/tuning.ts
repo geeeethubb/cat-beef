@@ -589,18 +589,24 @@ export const fx = {
     depthK: 0.45,
   },
   /**
-   * Motion lines along a swiping paw (art 04): thin tapered strokes beside the path, each stretch fading lifeMs after
-   * the paw passed it, at most lenMs of path and maxFrac of the frame width on screen, only where the paw moves faster
-   * than speedMs. Cash: two white lines on his strike and on the swipe over the ducked Mango. Mango: two warm arcs on
-   * each counter slap (art 05's motion arc). Offsets are metres across the path, toward the top of the screen.
-   */
-  /**
    * V2: the swooping trail of Cash's warning (src/render/fx/layer.ts drawWarn), in Cash's cyan with a white core, along
    * the swipe's own arc (lifted liftM at its middle) from startU to endU of the way from his cocked paw to Mango's near
    * cheek. It draws on in drawMs, a brighter band flows along it every flowMs (still in reduced motion), it fades in
    * fadeMs when the swipe leaves or Mango ducks. A chevron (chevronM long) points it at his face.
    */
   warn: { halfWidthM: 0.0085, coreHalfWidthM: 0.0028, liftM: 0.07, startU: 0.1, endU: 0.86, drawMs: 170, flowMs: 520, fadeMs: 90, opacity: 0.72, chevronM: 0.03 },
+  /**
+   * V2 clack (from the stopped fx track, its wider puff scaled about 1.3x for the wider duel lens): where Mango's paw
+   * meets Cash's shield paw, count grey puffs and fur loose from both paws burst out across the screen (spreadM in
+   * lifeMs), sizeM growing, pulled pullM toward the lens; normal blend at opacity.
+   */
+  blocked: { count: 5, fur: 2, spreadM: 0.085, sizeM: [0.032, 0.088], lifeMs: [220, 340], opacity: 0.84, pullM: 0.08 },
+  /**
+   * Motion lines along a swiping paw (art 04): thin tapered strokes beside the path, each stretch fading lifeMs after
+   * the paw passed it, at most lenMs of path and maxFrac of the frame width on screen, only where the paw moves faster
+   * than speedMs. Cash: two white lines on his strike and on the swipe over the ducked Mango. Mango: two warm arcs on
+   * each counter slap (art 05's motion arc). Offsets are metres across the path, toward the top of the screen.
+   */
   lines: {
     cash: { offsetsM: [0.024, 0.046], halfWidthM: [0.0034, 0.0026], lenMs: 70, lifeMs: 100, fadeMs: 80, speedMs: [3, 7], maxFrac: 0.28 },
     mango: { offsetsM: [0.02, 0.04], halfWidthM: [0.003, 0.0022], lenMs: 40, lifeMs: 80, fadeMs: 70, speedMs: [5, 12], maxFrac: 0.34 },
@@ -655,6 +661,9 @@ export const fx = {
     dust: '#d2bfa2',
     fur: '#f0a352',
     boxDust: '#c9b595',
+    /** The V2 clack's dull puff, and the white fur off Cash's shield paw. */
+    blockDust: '#a59a8c',
+    furWhite: '#f4ece0',
   },
   /** Reduced motion: smaller, shorter, fewer sparks, puffs and lines, no flash over a face. */
   reduced: { size: 0.78, life: 0.7, sparks: 0.4, dust: 0.5, lines: 0.5 },

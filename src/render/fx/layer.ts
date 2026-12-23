@@ -76,7 +76,7 @@ export interface FxStarStat {
   alpha: number
 }
 
-type Look = 'star' | 'flash' | 'burst' | 'sparks' | 'duckDust' | 'boxDust'
+type Look = 'star' | 'flash' | 'burst' | 'sparks' | 'duckDust' | 'boxDust' | 'puff'
 type TrailStyle = 'smear' | 'cash' | 'mango'
 
 /** Per-particle randoms: up to 20 particles x 8 values. */
@@ -86,6 +86,9 @@ const MAX_PARTICLES = 20
 const PUFF = 0
 const FUR = 1
 const GROUND = 2
+/** The blocked puff's particles (rnd slot 5): a grey puff, Mango's orange fur, Cash's white. */
+const FUR_ORANGE = 1
+const FUR_WHITE = 2
 /** Star placement search: turns off the preferred line (degrees) and shrink steps. */
 const TURNS = [0, 20, -20, 40, -40, 60, -60, 85, -85, 115, -115, 150, -150, 180] as const
 const SHRINK = [1, 0.88, 0.76] as const
@@ -587,6 +590,9 @@ export class ImpactFx {
       case 'boxes':
         this.boxDust(ev, birth)
         break
+      case 'blocked':
+        this.blockedPuff(ev, birth)
+        break
     }
   }
 
@@ -889,6 +895,95 @@ export class ImpactFx {
     s.az.normalize()
   }
 
+  /**
+   * V2 clack (salvaged from the stopped fx track): a dull puff where Mango's paw meets Cash's raised one, out across
+   * the screen, and fur loose from both paws. No star, no flash: clearly not a hit.
+   */
+  private blockedPuff(ev: FxEvent, birth: number): void {
+    const { mango, cash } = this.cast
+    const B = T.blocked
+    const s = this.slot()
+    if (!s) return
+    const rng = this.rng.reseed(fxSeed(ev.kind, ev.t, ev.n))
+    const a = mango.rig.worldPos('socket_paw_R', this.v1)
+    const b = cash.rig.worldPos('socket_paw_L', this.v2)
+    this.beginDust(s, ev, birth, 'puff')
+    s.anchor.copy(a).lerp(b, 0.5)
+    // the screen plane at the contact: the puff opens across it whatever the lens does later
+    s.ax.copy(this.camRight)
+    s.az.copy(this.camUp)
+    const k = this.reduced ? T.reduced.dust : 1
+    const puffs = Math.max(2, Math.round(B.count * k))
+    const fur = Math.max(1, Math.round(B.fur * k))
+    let life = 0
+    for (let i = 0; i < puffs + fur; i++) {
+      const o = i * PARTICLE_VALUES
+      const isFur = i >= puffs
+      // puffs ring the contact (a seeded turn each), fur drops off to either side
+      const ang = isFur ? (i % 2 === 0 ? Math.PI * 0.85 : Math.PI * 0.15) + rng.range(-0.4, 0.4) : ((i + rng.range(-0.3, 0.3)) / puffs) * Math.PI * 2
+      s.rnd[o] = Math.cos(ang)
+      s.rnd[o + 1] = Math.sin(ang)
+      s.rnd[o + 2] = rng.range(0.6, 1.2)
+      const l = rng.range(B.lifeMs[0], B.lifeMs[1]) * (this.reduced ? T.reduced.life : 1) * (isFur ? 1.2 : 1)
+      s.rnd[o + 3] = l
+      s.rnd[o + 4] = rng.range(0.8, 1.2) * (this.reduced ? T.reduced.size : 1)
+      s.rnd[o + 5] = isFur ? ((i - puffs) % 2 === 0 ? FUR_ORANGE : FUR_WHITE) : PUFF
+      s.rnd[o + 6] = rng.range(0, Math.PI * 2)
+      s.rnd[o + 7] = rng.next() < 0.5 ? 0 : 1
+      life = Math.max(life, l)
+    }
+    s.count = puffs + fur
+    s.life = life
+  }
+
+  /** The clack's puff: grey puffs out across the screen plane, fur loose from both paws drifting down. */
+  private drawPuff(e: Effect): void {
+    const age = this.showNow - e.birth
+    if (age < 0) return
+    if (age >= e.life) {
+      e.live = false
+      return
+    }
+    const B = T.blocked
+    const o = this.sw
+    const p = this.v1
+    for (let i = 0; i < e.count; i++) {
+      const b = i * PARTICLE_VALUES
+      const life = e.rnd[b + 3]!
+      if (age >= life) continue
+      const u = age / life
+      const grow = 1 - (1 - u) ** 3
+      const kind = e.rnd[b + 5]!
+      const fur = kind !== PUFF
+      const out = B.spreadM * grow * e.rnd[b + 2]! * (fur ? 1.3 : 1)
+      const fall = fur ? 0.03 * u * u : -0.008 * grow
+      const dx = e.rnd[b]! * out
+      const dy = e.rnd[b + 1]! * out - fall
+      p.copy(e.anchor).addScaledVector(e.ax, dx).addScaledVector(e.az, dy)
+      const ratio = this.pull(p, B.pullM)
+      const sz = (fur ? 0.012 : B.sizeM[0] + (B.sizeM[1] - B.sizeM[0]) * grow) * e.rnd[b + 4]! * 0.5 * ratio
+      const d = this.toScreen(p.x, p.y, p.z)
+      if (d <= 0.05) continue
+      const guard = this.guard(this.sc.x, this.sc.y, (sz * 0.7) / (d * this.fw1))
+      if (guard <= 0.01) continue
+      o.x = p.x
+      o.y = p.y
+      o.z = p.z
+      o.hw = sz
+      o.hh = sz
+      o.angle = e.rnd[b + 6]! + (fur ? u * 3 : u * 0.5)
+      o.cell = fur ? CELL.fur : e.rnd[b + 7]! > 0.5 ? CELL.dustB : CELL.dustA
+      const c = kind === FUR_ORANGE ? this.col.fur : kind === FUR_WHITE ? this.col.furWhite : this.col.blockDust
+      o.r = c.r
+      o.g = c.g
+      o.b = c.b
+      const fadeIn = Math.min(1, age / 30)
+      o.a = Math.min(1, B.opacity * fadeIn * (1 - u) ** 1.4 * (fur ? 1.25 : 1)) * guard
+      o.over = 1
+      this.put('dust')
+    }
+  }
+
   private beginDust(s: Effect, ev: FxEvent, birth: number, look: Look): void {
     s.live = true
     s.look = look
@@ -948,6 +1043,9 @@ export class ImpactFx {
           case 'duckDust':
           case 'boxDust':
             this.drawDust(e)
+            break
+          case 'puff':
+            this.drawPuff(e)
             break
         }
       }
