@@ -56,6 +56,37 @@ Each track below works on its own local branch from 58c9878 and gets an independ
 | Cats art | `cats3` | Rounder cats: soft fur masses, Cash's continuous muzzle wedge, eyelids and iris highlight, a curved chest, Mango's shoulder blade, hocks, tail root and paws. |
 | Sound survey | (research only) | New CC0 or public-domain cat phrases, with pitch contours measured and licences checked. |
 
+### Reviews so far (02:40)
+
+- **Ending: partial pass. A fix round is running.**
+  - Hood contact is fixed. The sleeper used to sink 69 to 85 mm into the hood. Now every skinned vertex is within 1 mm of the metal. The reviewer checked this against every car mesh on four sleeper seeds, at maximum suspension travel, after a replay, and at 30 and 60 Hz.
+  - One contact defect is left. On seed 7, the first frame of HOOD STOLEN puts both rivals' tails 60 to 90 mm into the windshield.
+  - All three gags work, can be skipped and keep faces in frame. As comedy they are weak:
+    - the bag sits empty for 0.7 s before Mango appears;
+    - the victory judge is a dark silhouette;
+    - the sleeper's payoff lands at 2.4 s, and the title reel cuts it off.
+  - Scores: ending art 6/10, humour 5/10, contact 8/10.
+- **Sound: partial pass. A fix round is running.**
+  - Default B plays one whole recorded yowl per breath: a CC0 take by Joseph SARDIN. Cash's jaw follows that take's annotations.
+  - Required fixes:
+    - Too many phrases are planned with a cut tail: 34% now, capped at 10 to 15%.
+    - A late frame or an unmute should join the phrase, not drop it.
+    - The BIG SLAP must lead the other hits by at least 2 to 3 dB.
+    - The blind A/B/C page needs opaque file names.
+    - The chew must read with sound off. B opens the jaw once per chew, where V1 opened it 8 to 10 times.
+  - Scores: audio 7/10, naturalness 7/10, timing 8/10.
+- **Core: rules and acting are done. Pads, HUD and results are being built.**
+  - `node --test`: 575 of 575 pass.
+  - The classic-mode e2e suites pass on phone-390, hz-390 and prod-390.
+  - The balance figures below come from bot models over 400 seeds, not people:
+    - the honest bot wins 99.8%;
+    - the beginner bot wins 73 to 80%;
+    - random slow tapping wins 9%;
+    - spamming and doing nothing always lose.
+- **Cats4: building.**
+
+A trial merge of the four tracks onto main produces only three conflicts, and in each one both sides can be kept: the imports, fields and constructor in `director.ts`, and the camera list in `layout.json`. One behaviour must be wired by hand. The blocked bap in the V2 acting still plays a stand-in sound instead of the sound track's new `clack` cue.
+
 ## Known unresolved items carried into V2
 
 - Perf2 regressions accepted with conditions:
@@ -73,7 +104,7 @@ Each track below works on its own local branch from 58c9878 and gets an independ
 
 ## Next test
 
-When the core track's merge stage reports, run the V2 smoke play on `v2core`:
+When the core track's merge stage reports (wrap-up about 05:10), run the V2 smoke play on `v2core`:
 
 - Lesson, then a real round, a result, three rematches and a replay.
 - Real touch on the pads at 390×844.
