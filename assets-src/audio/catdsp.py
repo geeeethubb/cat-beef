@@ -232,17 +232,63 @@ def yin(x: np.ndarray, sr: int, fmin: float = 90.0, fmax: float = 1400.0, win: f
     return ts, f0, ap
 
 
+def odd_excess(mag: np.ndarray, freqs: np.ndarray, f_lo: float, f_cap: float = 5000.0, rel: float = 0.03,
+               range_db: float = 35.0, max_m: int = 10) -> float | None:
+    """The octave test of track_pitch: is `f_lo` the pitch, or the octave above it, `2 f_lo`? In a voice whose pitch is
+    `f_lo` its odd harmonics (3, 5, 7 ...) follow the spectral envelope like the even ones, even where the first is
+    weak or missing (a dominant second harmonic: yowl 1 of bsb-0903 as the bank holds it, H1 30-36 dB down). In a
+    voice at `2 f_lo` with period doubling (every other pulse weaker) they are sub-harmonics, all a fixed step under
+    the envelope (-12 dB at an alternation of 0.6, -19 dB at 0.8); in a clean voice at `2 f_lo` they are not there at
+    all. Returns the mean, over the odd multiples 3 <= m < `max_m` of `f_lo` under `f_cap` with a neighbour within
+    `range_db` of the loudest multiple, of the odd harmonic's level (dB; its peak within +-`rel`, at most a fifth of
+    `f_lo`) minus the mean of its two neighbours' (the envelope there), every level floored `range_db` under the
+    loudest; None where no odd multiple qualifies. Only the first harmonics count: higher up a glide smears the voice's
+    harmonics into the odd places. `mag` is a magnitude spectrum at `freqs` (Hz)."""
+    top_m = min(max_m, int(min(f_cap, freqs[-1] * 0.95) // f_lo))
+    if top_m < 4:
+        return None
+    lv = np.full(top_m + 2, -400.0)
+    for m in range(1, top_m + 1):
+        half = min(rel * m * f_lo, 0.2 * f_lo)
+        k0, k1 = np.searchsorted(freqs, m * f_lo - half), np.searchsorted(freqs, m * f_lo + half, side='right')
+        if k1 > k0:
+            lv[m] = 20 * np.log10(float(mag[k0:k1].max()) + 1e-20)
+    floor = lv[1:top_m + 1].max() - range_db
+    lf = np.maximum(lv, floor)
+    ex = [lf[m] - 0.5 * (lf[m - 1] + lf[m + 1]) for m in range(3, top_m, 2) if max(lv[m - 1], lv[m + 1]) > floor]
+    return float(np.mean(ex)) if ex else None
+
+
 def track_pitch(x: np.ndarray, sr: int, fmin: float = 150.0, fmax: float = 1400.0, win: float = 0.03, hop: float = 0.004,
                 voiced_ap: float = 0.3, floor_db: float = 35.0, jump_cost: float = 0.08, smooth: int = 5,
-                thresh: float = 0.15, other: float = 0.3, unwrap: float = 9.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+                thresh: float = 0.15, other: float = 0.3, unwrap: float = 9.0, octave: bool = True,
+                odd_db: float = -10.0, up_dip: float = 0.45) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """A cat's pitch, frame by frame (the yowl survey, docs/CUES.md "Natural yowl contours"). YIN's cumulative mean
     normalised difference, every dip under 0.5 a candidate period (parabolic interpolation), then the path through
-    the candidates that costs least: each frame its dip's depth (`other` more for any dip but YIN's own pick, the
-    shortest period under `thresh`), each step `jump_cost` per semitone (an octave jump costs 0.96, so the tracker
-    changes octave only where the voice does for several frames). A frame is voiced when its dip is under
-    `voiced_ap` and its RMS within `floor_db` of the loudest frame. Steps over `unwrap` semitones are unwrapped by
-    whole octaves and voiced runs median-smoothed over `smooth` frames. Returns times (frame centres), f0 (Hz, NaN
-    unvoiced) and aperiodicity. `check_track_pitch()` measures it on voices of known pitch."""
+    the candidates that costs least: each frame its dip's depth (`other` more for any dip but the frame's own pick),
+    each step `jump_cost` per semitone (an octave jump costs 0.96, so the tracker changes octave only where the voice
+    does for several frames).
+
+    The frame's own pick is YIN's (the shortest period whose dip is under `thresh`, else the deepest), then, with
+    `octave`, checked an octave either way on the frame's spectrum (`odd_excess`, Hann over the 2 `win` YIN compares):
+    down when a dip sits at twice the period and the odd harmonics of the half frequency follow the envelope (mean
+    excess over `odd_db`: a dominant second harmonic or a missing fundamental, which YIN alone reads an octave high);
+    up when a dip under `up_dip` sits at half the period and the odd harmonics of the pick sit under `odd_db` (period
+    doubling: every other pulse weaker, which YIN alone reads an octave low). The checked pick costs the deeper of the
+    two dips. A frame is voiced when its deepest dip is under `voiced_ap` and its RMS within `floor_db` of the loudest
+    frame. Steps over `unwrap` semitones are unwrapped by whole octaves and voiced runs median-smoothed over `smooth`
+    frames. Returns times (frame centres), f0 (Hz, NaN unvoiced) and aperiodicity (the chosen dip's depth).
+    `check_track_pitch()` measures it on voices of known pitch.
+
+    What the octave check fixes and what it does not (synthetic voices, docs/CUES.md "Natural yowl contours"): yowl
+    1's processed takes (cash.la.1, cash.wu.1: H1 30-36 dB down) read 334-336 Hz, not 668-675; period doubling at an
+    alternation of 0.6 on a 330 Hz voice reads 330, not 165. The line between the two readings is a mean odd excess
+    of `odd_db`: on a 330 Hz voice with formants at 750/1400/2700 Hz an alternation of 0.6 sits at -11.7 dB, 0.5 at
+    -9.2 (read as the sub-harmonic), so the boundary is near 0.55 there. It moves with the formants: where a narrow
+    formant falls on a sub-harmonic, that sub-harmonic stands out of its neighbours and the voice reads an octave low.
+    Over 48 voices at 260-700 Hz with four formant sets, alternation 0.6 still reads f0/2 in 21 (28 without the
+    check), 0.7 in 12 (17); a dominant second harmonic on a narrow formant (70 Hz wide, H1 -30 dB) still reads an
+    octave high in 16 of 48, all at 500-700 Hz (48 of 48 without). Natural voices at their pitch: 0 of 48 moved."""
     x = np.asarray(x, dtype=np.float64)
     w, h = int(sr * win), int(sr * hop)
     tmin, tmax = max(2, int(sr / fmax)), min(w - 2, int(np.ceil(sr / fmin)))
@@ -250,10 +296,23 @@ def track_pitch(x: np.ndarray, sr: int, fmin: float = 150.0, fmax: float = 1400.
     if frames == 0:
         return np.zeros(0), np.zeros(0), np.zeros(0)
     nfft = 1 << int(np.ceil(np.log2(2 * w)))
+    nspec = 4 * nfft
+    hann = np.hanning(2 * w)
+    freqs = np.fft.rfftfreq(nspec, 1 / sr)
+    f_cap = min(5000.0, sr / 2 - 500.0)
     ts = (np.arange(frames) * h + w / 2) / sr  # the difference function compares [i h, i h + w) with itself a period on
     rms = np.zeros(frames)
-    cands: list[list[tuple[float, float]]] = []
+    cands: list[list[tuple[float, float, float]]] = []
     lag = np.arange(1, w)
+
+    def near(c: list[tuple[float, float, float]], f: float) -> int:
+        """The deepest candidate within 4 % of `f`; -1 if none."""
+        best, q = -1, 1.0
+        for k, v in enumerate(c):
+            if abs(v[0] / f - 1) < 0.04 and v[1] < q:
+                best, q = k, v[1]
+        return best
+
     for i in range(frames):
         a = x[i * h:i * h + 2 * w]
         seg = a[:w]
@@ -271,11 +330,28 @@ def track_pitch(x: np.ndarray, sr: int, fmin: float = 150.0, fmax: float = 1400.
                 den = y0 - 2 * y1 + y2
                 frac = 0.5 * (y0 - y2) / den if den > 1e-12 else 0.0
                 c.append((sr / (k + frac), float(max(0.0, y1 - 0.25 * (y0 - y2) * frac)), 0.0))
-        # YIN's own pick (the shortest period whose dip is under `thresh`, else the deepest) costs its depth; any
-        # other dip (a multiple or a fraction of the period) costs `other` more, so only the path turns to it
+        # YIN's own pick (the shortest period whose dip is under `thresh`, else the deepest); the octave check moves it
         under = [q for q, v in enumerate(c) if v[1] < thresh]
         pick = under[0] if under else (int(np.argmin([v[1] for v in c])) if c else -1)
-        c = [(f, dep, dep + (0.0 if q == pick else other)) for q, (f, dep, _) in enumerate(c)]
+        pick_cost = c[pick][1] if pick >= 0 else 0.0
+        if octave and pick >= 0:
+            mag = None
+            lo = near(c, c[pick][0] / 2)
+            hi = near(c, c[pick][0] * 2)
+            if lo >= 0 or (hi >= 0 and c[hi][1] < up_dip):
+                mag = np.abs(np.fft.rfft(a * hann, nspec))
+            if lo >= 0 and mag is not None:
+                e = odd_excess(mag, freqs, c[lo][0], f_cap)
+                if e is not None and e > odd_db:
+                    pick_cost = min(c[pick][1], c[lo][1])
+                    pick = lo
+                    hi = -1
+            if hi >= 0 and c[hi][1] < up_dip and mag is not None:
+                e = odd_excess(mag, freqs, c[pick][0], f_cap)
+                if e is not None and e <= odd_db:
+                    pick_cost = min(c[pick][1], c[hi][1])
+                    pick = hi
+        c = [(f, dep, pick_cost if q == pick else dep + other) for q, (f, dep, _) in enumerate(c)]
         cands.append(sorted(c, key=lambda v: v[2])[:8])
     f0 = np.full(frames, np.nan)
     ap = np.ones(frames)
@@ -327,7 +403,15 @@ def track_pitch(x: np.ndarray, sr: int, fmin: float = 150.0, fmax: float = 1400.
 
 def roughness_cents(t: np.ndarray, f0: np.ndarray, win: float = 0.2) -> float:
     """A contour's roughness: the RMS (cents) of its voiced frames around a parabola fitted in each `win` window
-    (half-overlapping), the median over the windows. The slow glide is the parabola; what is left is the throat."""
+    (half-overlapping), the median over the windows. The slow glide is the parabola; what is left is the throat.
+
+    It reads low, and by how much depends on how fast the jitter is: track_pitch measures the period over a 30 ms
+    window (a moving average with its first null at 33 Hz) and smooths over 5 frames, and the parabola takes the
+    slowest part. Measured on 330 Hz voices of known random jitter (2 Hz to the band edge, 1 s, median of 5 seeds;
+    the same at 15 dB pink SNR): it reads 0.61x the true RMS for jitter under 15 Hz, 0.51x under 30 Hz, 0.41x under
+    45 Hz, 0.36x under 60 Hz and 0.27x under 100 Hz; 0 c on a voice without jitter (0.4 c at 15 dB SNR). One
+    voice alone scatters around those (0.41-0.56x under 30 Hz, 0.23-0.31x at 60-100 Hz). So compare readings with each
+    other, not with a size in cents, unless the jitter's band is known."""
     out = []
     hop = t[1] - t[0] if len(t) > 1 else 0.004
     n = max(5, int(round(win / hop)))
@@ -345,8 +429,13 @@ def roughness_cents(t: np.ndarray, f0: np.ndarray, win: float = 0.2) -> float:
 def check_track_pitch(seed: int = 7) -> dict[str, float]:
     """track_pitch on voices of known pitch, 0.5 s each at 48 kHz: sines at 260-1200 Hz; harmonic voices (1/k
     partials, a strong second harmonic, a missing fundamental); a +24 st rise, a -12 st fall, a 7 Hz vibrato of
-    +-30 cents; clean, at 20 dB and at 10 dB SNR. Returns the error over every voiced frame (cents: median, 95th
-    percentile, the share over 50 c), the share of frames voiced, and the share voiced on white noise.
+    +-30 cents; and the octave traps, voices through formants: a dominant second harmonic (a narrow formant on H2,
+    H1 30 dB down: yowl 1's takes), steady and gliding 300-380 Hz; a missing fundamental; period doubling (every
+    other pulse weaker, alternation 0.8 and 0.6: sub-harmonics at f0/2). Each clean, at 20 dB and at 10 dB SNR.
+    Returns the error over every voiced frame (cents: median, 95th percentile, the share over 50 c, the share an
+    octave off), the share of frames voiced, the share voiced on white noise, and `ok`: 1.0 when all of them are
+    inside the bounds the tracker met when it was last changed (median <= 2 c, p95 <= 15 c, over 50 c <= 0.5 %,
+    no frame an octave off, every voice >= 90 % voiced, noise <= 1 %).
     python -E -c "import sys; sys.path.insert(0, 'assets-src/audio'); import catdsp; print(catdsp.check_track_pitch())"
     """
     sr = 48000
@@ -359,15 +448,43 @@ def check_track_pitch(seed: int = 7) -> dict[str, float]:
         y = sum(a * np.sin((k + 1) * ph) * ((k + 1) * fc < sr / 2 - 500) for k, a in enumerate(amps) if a)
         return 0.5 * y / np.abs(y).max()
 
+    def pulses(fc: np.ndarray, formants: tuple = ((750, 110), (1400, 140), (2700, 220)), h1_db: float = 0.0,
+               alt: float = 1.0) -> np.ndarray:
+        """A glottal source (-9 dB/oct) through resonances; `alt` < 1: every other pulse weaker, so odd half-harmonics
+        at (1 - alt) / (1 + alt) of the envelope."""
+        ph = 2 * np.pi * np.cumsum(fc) / sr
+
+        def env(f: np.ndarray) -> np.ndarray:
+            g = np.ones_like(f)
+            for F, B in formants:
+                g = g / np.sqrt((1 - (f / F) ** 2) ** 2 + (f * B / F ** 2) ** 2)
+            return g
+
+        y = np.zeros(n)
+        for k in range(1, 31):
+            y += k ** -1.5 * env(k * fc) * (k * fc < sr / 2 - 500) * (10 ** (h1_db / 20) if k == 1 else 1) * np.sin(k * ph)
+            if alt < 1:
+                h = k - 0.5
+                y += (1 - alt) / (1 + alt) * h ** -1.5 * env(h * fc) * (h * fc < sr / 2 - 500) * np.sin(h * ph + 0.3 * k)
+        return 0.5 * y / np.abs(y).max()
+
     saw = [1 / k for k in range(1, 13)]
-    sets = [(np.full(n, float(f)), [1.0], None) for f in (260, 330, 520, 800, 1200)]
+    h2 = ((668, 70), (1400, 140), (2700, 220))
+    glide = 300 * 2 ** (np.log2(380 / 300) * tt / 0.5)
+    sets = [(np.full(n, float(f)), voice(np.full(n, float(f)), [1.0]), None) for f in (260, 330, 520, 800, 1200)]
     for snr in (None, 20.0, 10.0):
-        sets += [(np.full(n, 330.0), saw, snr), (np.full(n, 330.0), [0.3, 1.0, 0.6, 0.4, 0.3, 0.2, 0.15, 0.1], snr),
-                 (np.full(n, 260.0), [0, 1.0, 0.8, 0.6, 0.5, 0.4, 0.3, 0.2], snr), (400 * 2 ** (2 * tt / 0.5), saw, snr),
-                 (700 * 2 ** (-tt / 0.5), saw, snr), (500 * 2 ** (30 / 1200 * np.sin(2 * np.pi * 7 * tt)), saw, snr)]
+        f330, f260 = np.full(n, 330.0), np.full(n, 260.0)
+        sets += [(f330, voice(f330, saw), snr), (f330, voice(f330, [0.3, 1.0, 0.6, 0.4, 0.3, 0.2, 0.15, 0.1]), snr),
+                 (f260, voice(f260, [0, 1.0, 0.8, 0.6, 0.5, 0.4, 0.3, 0.2]), snr)]
+        for fc in (400 * 2 ** (2 * tt / 0.5), 700 * 2 ** (-tt / 0.5), 500 * 2 ** (30 / 1200 * np.sin(2 * np.pi * 7 * tt))):
+            sets.append((fc, voice(fc, saw), snr))
+        f334, f250 = np.full(n, 334.0), np.full(n, 250.0)
+        sets += [(f334, pulses(f334, h2, h1_db=-30), snr),
+                 (glide, pulses(glide, ((680, 80), (1400, 140), (2700, 220)), h1_db=-30), snr),
+                 (f250, pulses(f250, h1_db=-200), snr),
+                 (f330, pulses(f330, alt=0.8), snr), (f330, pulses(f330, alt=0.6), snr)]
     err, voiced = [], []
-    for fc, amps, snr in sets:
-        y = voice(fc, amps)
+    for fc, y, snr in sets:
         if snr is not None:
             y = y + rng.standard_normal(n) * np.std(y) * 10 ** (-snr / 20)
         t, f0, _ = track_pitch(y, sr)
@@ -377,8 +494,12 @@ def check_track_pitch(seed: int = 7) -> dict[str, float]:
         err.append(np.abs(1200 * np.log2(f0[m] / np.interp(t[m], tt, fc))))
     e = np.concatenate(err)
     _, fn, _ = track_pitch(rng.standard_normal(n) * 0.1, sr)
-    return {'frames': float(len(e)), 'median_c': float(np.median(e)), 'p95_c': float(np.percentile(e, 95)),
-            'gross': float((e > 50).mean()), 'voiced_min': float(min(voiced)), 'noise_voiced': float(np.mean(~np.isnan(fn)))}
+    out = {'frames': float(len(e)), 'median_c': float(np.median(e)), 'p95_c': float(np.percentile(e, 95)),
+           'gross': float((e > 50).mean()), 'octave': float((e > 600).mean()), 'voiced_min': float(min(voiced)),
+           'noise_voiced': float(np.mean(~np.isnan(fn)))}
+    out['ok'] = float(out['median_c'] <= 2 and out['p95_c'] <= 15 and out['gross'] <= 0.005 and out['octave'] == 0
+                      and out['voiced_min'] >= 0.9 and out['noise_voiced'] <= 0.01)
+    return out
 
 
 def loudest_rms_db(x: np.ndarray, sr: int, win: float = 0.1) -> float:
