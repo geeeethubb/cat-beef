@@ -109,8 +109,8 @@ function drawStar(g: CanvasRenderingContext2D, cx: number, cy: number, R: number
     g.restore()
     return
   }
-  const inner = frame === 0 ? 0.58 : frame === 1 ? 0.44 : 0.36
-  starPath(g, cx, cy, R * 0.96, inner, shape, frame === 0 ? 0.6 : 1)
+  const inner = frame === 0 ? 0.52 : frame === 1 ? 0.38 : 0.32
+  starPath(g, cx, cy, R * 0.98, inner, shape, frame === 0 ? 0.55 : 1)
   const grad = g.createRadialGradient(cx, cy, R * 0.05, cx, cy, R)
   grad.addColorStop(0, ink.hi)
   grad.addColorStop(0.45, ink.fill)
@@ -122,7 +122,7 @@ function drawStar(g: CanvasRenderingContext2D, cx: number, cy: number, R: number
   g.stroke()
   if (frame <= 1) {
     // the white-hot core: big on the pop, a smaller hot centre on the full burst
-    const cr = R * (frame === 0 ? 0.46 : 0.27)
+    const cr = R * (frame === 0 ? 0.52 : 0.32)
     const core = g.createRadialGradient(cx, cy, 0, cx, cy, cr)
     core.addColorStop(0, ink.core)
     core.addColorStop(0.72, ink.core)
@@ -167,7 +167,7 @@ function drawDust(g: CanvasRenderingContext2D, cx: number, cy: number, R: number
   // the silhouette: every lobe as a disc with a soft edge
   for (const [x, y, rr] of lobes) {
     const grad = g.createRadialGradient(x, y, Math.max(0, rr - rim), x, y, rr)
-    grad.addColorStop(0, 'rgba(255,255,255,0.92)')
+    grad.addColorStop(0, 'rgba(255,255,255,0.62)')
     grad.addColorStop(1, 'rgba(255,255,255,0)')
     g.fillStyle = grad
     g.beginPath()

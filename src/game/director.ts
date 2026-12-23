@@ -260,7 +260,10 @@ export class Director {
       for (const n of ['duel', 'boop', 'bigSlap'] as const) this.cam.setFit(n, null)
       return
     }
-    const pts = restPoints(this.cast.cash.holder, restPoints(this.cast.mango.holder, [], () => true), () => true)
+    // A 9:16 reel is width-limited by the rumps (pelvis at ±0.50 m). Frame the heads, chests and front paws so
+    // both faces fill the phone; tails and hindquarters may run off the edge, as Cash's tail does in concept 02.
+    const hero = (b: string) => !/^(tail|pelvis|spine|thigh_|shin_|hock_|foot_)/.test(b)
+    const pts = restPoints(this.cast.cash.holder, restPoints(this.cast.mango.holder, [], hero), hero)
     if (pts.length === 0) return
     // headroom over the highest point (Cash's cocked paw, Mango's rear-up)
     let top = pts[0]!

@@ -7,9 +7,16 @@ import { render as budget } from '../../tuning.ts'
 // ── blob shadows ────────────────────────────────────────────────────────────
 // Spectators sit outside the key light's shadow box (or at its edge), so their shadow-map draws bought little.
 // Each gets a soft contact blob instead: one shared radial-gradient texture, one shared material, a flat quad.
-let blobKit: { geo: THREE.BufferGeometry; mat: THREE.MeshBasicMaterial } | null = null
-export function blobShadow(): THREE.Mesh {
-  if (!blobKit) {
+type BlobKind = 'sitter' | 'fighter' | 'sleeper'
+const blobKits: Partial<Record<BlobKind, { geo: THREE.BufferGeometry; mat: THREE.MeshBasicMaterial }>> = {}
+function blobSpec(kind: BlobKind) {
+  if (kind === 'fighter') return budget.fighterBlob
+  if (kind === 'sleeper') return budget.sleeperBlob
+  return budget.blobShadow
+}
+export function blobShadow(kind: BlobKind = 'sitter'): THREE.Mesh {
+  let kit = blobKits[kind]
+  if (!kit) {
     const n = 64
     const data = new Uint8Array(n * n * 4)
     for (let y = 0; y < n; y++) {
@@ -22,7 +29,7 @@ export function blobShadow(): THREE.Mesh {
     tex.magFilter = THREE.LinearFilter
     tex.minFilter = THREE.LinearFilter
     tex.needsUpdate = true
-    const B = budget.blobShadow
+    const B = blobSpec(kind)
     const mat = new THREE.MeshBasicMaterial({
       color: 0x000000,
       alphaMap: tex,
@@ -34,10 +41,12 @@ export function blobShadow(): THREE.Mesh {
       polygonOffsetUnits: -4,
     })
     mat.name = 'blob_shadow'
-    blobKit = { geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat }
+    kit = { geo: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat }
+    blobKits[kind] = kit
   }
-  const blob = new THREE.Mesh(blobKit.geo, blobKit.mat)
+  const blob = new THREE.Mesh(kit.geo, kit.mat)
   blob.name = 'blob_shadow'
+  blob.userData.cbBlob = kind
   return blob
 }
 
@@ -179,7 +188,8 @@ export class CastCulling {
     // a fleeing spectator leaves the seat it was grounded on; the blob stays behind and hides
     b.visible = a.stance !== 'free'
     if (!b.visible) return
-    const B = budget.blobShadow
+    const kind = (b.userData.cbBlob as BlobKind | undefined) ?? 'sitter'
+    const B = blobSpec(kind)
     const hips = s.hips ? a.rig.root.worldToLocal(_c.setFromMatrixPosition(s.hips.matrixWorld)) : _c.copy(s.restHips)
     s.seatY = Math.min(s.seatY, hips.y)
     // under the hips, a little ahead (front paws); shrinks as the cat leaves the seat (startle hop)

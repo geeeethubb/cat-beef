@@ -610,6 +610,10 @@ export const render = {
   cullRefreshMs: 250,
   /** Spectator contact shadow (metres, model frame: width across the cat, length along it). */
   blobShadow: { opacity: 0.42, width: 0.3, length: 0.46, forward: 0.05, lift: 0.004 },
+  /** Fighter contact blob on the sedan hood: darker and wider than a spectator's, under the planted paws. */
+  fighterBlob: { opacity: 0.38, width: 0.34, length: 0.5, forward: 0.06, lift: 0.003 },
+  /** The sleeper's curl on the hood: a rounder, darker pool so the grey kitten separates from the metal. */
+  sleeperBlob: { opacity: 0.5, width: 0.28, length: 0.32, forward: 0.02, lift: 0.003 },
 } as const
 
 /** Audio levels. */
@@ -701,7 +705,7 @@ export const fx = {
      * Sprite width as a share of the frame width (the drawn burst fills about 87% of it). The second counter bursts
      * bigger than the first (art 05's 2x COUNTER); the timeout swat is the biggest.
      */
-    size: { counter1: 0.16, counter2: 0.2, struck: 0.155, swat: 0.175 },
+    size: { counter1: 0.19, counter2: 0.24, struck: 0.185, swat: 0.205 },
     /** Per drawing: the burst pops in, opens out, breaks up. */
     scale: [0.9, 1, 1.07, 1.12],
     opacity: [1, 1, 0.94, 0.78],
@@ -727,7 +731,7 @@ export const fx = {
     spinDeg: 7,
   },
   /** White flash on the struck cheek, two frames (none in reduced motion: no flashes over faces). */
-  flash: { ms: 32, size: 0.085, opacity: 0.8, pullM: 0.06 },
+  flash: { ms: 42, size: 0.13, opacity: 0.95, pullM: 0.06 },
   /**
    * Faces stay readable: trails, sparks and dust fade out over both cats' eyes and mouths (radius eyeM / mouthM around
    * each, feathered over featherM, all in metres at the face, plus the mark's own half width); sparks also keep off
@@ -795,7 +799,7 @@ export const fx = {
    * fallbackHalfM wide and deep).
    */
   dust: {
-    duck: { count: 6, fur: 3, sizeM: [0.05, 0.14], riseM: 0.05, driftM: 0.09, spreadM: 0.05, lifeMs: [380, 560], opacity: 0.75, pullM: 0.1 },
+    duck: { count: 7, fur: 4, sizeM: [0.028, 0.078], riseM: 0.04, driftM: 0.11, spreadM: 0.06, lifeMs: [280, 440], opacity: 0.58, pullM: 0.1 },
     boxes: {
       rim: 6,
       base: 7,

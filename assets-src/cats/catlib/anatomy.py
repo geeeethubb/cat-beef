@@ -399,7 +399,7 @@ def build_body(J, variant="base", round_body=0.0, round_head=None, tail_fluff=0.
 
 # lean hero tail (art 02, 03, 08): a full brush to the end, the tip rounding off into a short plume
 # cats4 (c4-3, art 02): a bigger plume, its volume growing toward the tip (0.0300 ... 0.0495, 0.0460, 0.0345 before)
-HERO_TAIL_RADII = [0.0310, 0.0410, 0.0490, 0.0540, 0.0575, 0.0570, 0.0480]
+HERO_TAIL_RADII = [0.0340, 0.0450, 0.0530, 0.0580, 0.0615, 0.0610, 0.0510]
 HERO_TAIL_RADII_CATS3 = [0.0300, 0.0385, 0.0450, 0.0490, 0.0495, 0.0460, 0.0345]
 
 
@@ -426,7 +426,7 @@ def _hero_torso(hv):
     # V3 (CatBeef-V3 art 01, every cat): a heavy street tom's barrel, broad and deep, its floor low between the
     # elbows (the forelegs show from the elbow down, about a quarter of the shoulder height), a low round belly and
     # a wide croup: the cats4 barrel (0.070 x 0.087 x 0.108 at y 0.211) read as a long tube on stilts
-    torso.add(Gem((0, 0.2030, 0.052), (0.0880 * hv, 0.0990, 0.1180), dirs=rib_dirs, shrink=0.965, k=0.002))   # ribs
+    torso.add(Gem((0, 0.2030, 0.052), (0.0960 * hv, 0.1020, 0.1200), dirs=rib_dirs, shrink=0.965, k=0.002))   # ribs
     # the keel of the chest: deep and narrow between the elbows, its front the breastbone under the throat
     keel = [((1, 0.0, 0), 0.97), ((-1, 0.0, 0), 0.97), (0, -1, 0.05), (0, 0.3, 1), (0, 1, 0), (0, 0, -1),
             (0.7, -0.7, 0.1), (-0.7, -0.7, 0.1), (0.6, -0.45, 0.65), (-0.6, -0.45, 0.65), (0.7, 0.2, 0.7), (-0.7, 0.2, 0.7),
@@ -474,8 +474,8 @@ def _hero_foreleg(J, s, side, hv, blade=True):
     leg.add(Gem(wr + np.array([0, 0.0055, 0.004]), (0.0245, 0.0140, 0.0245), dirs=14, shrink=0.96), 0.008)   # wrist
     paw = Node("forepaw_" + side)
     cx = s * 0.0565
-    _paw(paw, np.array([cx, 0.0245, 0.1440]), (0.0335, 0.0245, 0.0390), 0.1650, (0.0104, 0.0150, 0.0160),
-         ((-0.0245, -0.0045), (-0.0082, 0.0040), (0.0082, 0.0040), (0.0245, -0.0045)), 0.0150, s)
+    _paw(paw, np.array([cx, 0.0245, 0.1440]), (0.0375, 0.0265, 0.0420), 0.1650, (0.0114, 0.0162, 0.0172),
+         ((-0.0265, -0.0045), (-0.0088, 0.0040), (0.0088, 0.0040), (0.0265, -0.0045)), 0.0162, s)
     leg.add(paw, 0.012)
     return leg
 
@@ -507,8 +507,8 @@ def _hero_hindleg(J, s, side, hv):
     leg.add(TaperPrism(hk, ft + np.array([0, 0.006, 0.002]), 0.0185, 0.0200, n=6, up=(0, 0, 1)), 0.003)
     paw = Node("hindpaw_" + side)
     cx = s * 0.0505
-    _paw(paw, np.array([cx, 0.0225, -0.1585]), (0.0305, 0.0225, 0.0360), -0.1395, (0.0094, 0.0136, 0.0146),
-         ((-0.0222, -0.0038), (-0.0074, 0.0036), (0.0074, 0.0036), (0.0222, -0.0038)), 0.0146, s)
+    _paw(paw, np.array([cx, 0.0225, -0.1585]), (0.0335, 0.0240, 0.0385), -0.1395, (0.0102, 0.0146, 0.0156),
+         ((-0.0240, -0.0038), (-0.0080, 0.0036), (0.0080, 0.0036), (0.0240, -0.0038)), 0.0156, s)
     leg.add(paw, 0.010)
     return leg
 
@@ -931,7 +931,7 @@ def head_node(L, J, variant, hero=False):
               (s * 0.85, 0.45, 0.25), (s * 0.85, -0.3, 0.42), (s * 0.55, -0.82, -0.15)]
         # cats4 (c4-3, art 01, 08): Cash's broad cheeks (x scale 0.95, centre 34.0 mm before)
         head.add(Gem(np.array([s * (0.0352 if wedge else 0.0398 + 0.003 * (hjw[0] - 1) / 0.13), 0.3115 if wedge else 0.3105, 0.2425]),
-                     np.array([0.0350, 0.0318, 0.0365]) * (np.array([1.02, 1.06, 1.06]) if wedge else hjw * np.array([1.04, 1.0, 1.0])),
+                     np.array([0.0385, 0.0345, 0.0390]) * (np.array([1.04, 1.08, 1.08]) if wedge else hjw * np.array([1.08, 1.04, 1.04])),
                      dirs=jw, shrink=0.955), 0.012)
         lj = [((s, -0.1, 0.0), 0.97), (s * 0.7, -0.7, 0.1), ((0, -1, 0.15), 0.96), (s * 0.4, -0.3, 0.86), (s * 0.7, 0.3, 0.6), (0, 0, -1),
               (s * 0.7, 0, -0.7), (-s, 0, 0), (0, 1, 0)]

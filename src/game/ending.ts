@@ -433,6 +433,7 @@ export class Ending {
     // the kitten: cat_base at the kitten's size, its proportions by bone scale (kittenLayer), before plant() reads its
     // rest soles
     sleeper.holder.scale.setScalar(E.kitten.scale)
+    // Keep the grey-tabby coat. A cream multiply and beige emissive washed the stripes into a clay blob.
     sleeper.rig.root.traverse((o) => {
       const m = o as THREE.Mesh
       if (!m.isMesh) return
@@ -440,9 +441,9 @@ export class Ending {
       for (const mat of mats) {
         const std = mat as THREE.MeshStandardMaterial
         if (!std?.isMeshStandardMaterial) continue
-        std.color.set('#f4efe6')
-        std.emissive.set('#cfc6b8')
-        std.emissiveIntensity = 0.22
+        std.color.set('#ffffff')
+        std.emissive.set('#000000')
+        std.emissiveIntensity = 0
       }
     })
     sleeper.layer = (p, n) => this.kittenLayer(p, n - st)

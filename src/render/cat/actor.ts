@@ -735,7 +735,7 @@ export class CatActor {
           p.lidCap = actingV2.eyes.lidMax
           p.eyeLimit = actingV2.eyes.limitDeg
           p.lidTilt += 14
-          p.morph('brow_angry', 0.55 + 0.05 * w).morph('snarl', 0.4 * w).morph('nose_wrinkle', 0.25 * w)
+          p.morph('brow_angry', 0.72 + 0.08 * w).morph('snarl', 0.52 * w).morph('nose_wrinkle', 0.34 * w)
           p.jawOpen += 3 * w
           p.whisker.fan += 12 * w
           p.whisker.lift += 3 * w
@@ -751,7 +751,7 @@ export class CatActor {
           p.lidCap = actingV2.eyes.lidMax
           p.eyeLimit = actingV2.eyes.limitDeg
           p.lidTilt += 18
-          p.morph('brow_angry', 0.8).morph('snarl', 0.2 * w)
+          p.morph('brow_angry', 0.95).morph('snarl', 0.32 * w)
           p.whisker.fan += 8 * w
           p.whisker.lift += 2 * w
           if (w > 0) arch(p, F.archM * 1.25 * w)
