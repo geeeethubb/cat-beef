@@ -8,6 +8,13 @@
 //
 // Bodies without the extra (any classic-profile build: one shared normal per designed plane) keep the stock
 // material and its program.
+//
+// V2 cycle 2 (the cats still read as "cardboard boxes": flat planes on faces and torsos): the GLB's body normals are
+// one normal per designed plane, so every plane shaded as a flat card. softenBodyNormals blends each vertex's plane
+// normal toward the smooth normal of the welded surface, by zone (SOFTEN): the cheeks, chest, sternum, flanks, belly
+// and haunches shade in soft gradients like the concepts' painted fur, while the chipped and notched ears and the
+// angular brow keep their crisp planes (CatBeef-V2/ART.md). Positions, weights, morphs and UVs are untouched, so the
+// silhouette, the contacts and the rig contract are exactly the export's.
 import * as THREE from 'three'
 
 /** The facet blend a body geometry asks for (geometry.userData.cbFacet), or null for the stock shading. */
@@ -77,14 +84,189 @@ export function facetShaded(material: THREE.Material): number | null {
   return patched.get(material)?.value ?? null
 }
 
-/** Apply the facet blend to every body mesh under `root` whose geometry asks for it. Returns how many changed. */
-export function applyFacetShadingTo(root: THREE.Object3D): number {
+/**
+ * How far each zone's body normals blend from the designed plane's own normal (0) toward the welded surface's smooth
+ * normal (1). A vertex takes the skin-weighted mix of its bones' zones, then the face masks: round the cheek sockets
+ * (cheek), over each eye (brow) and on the ears (ear). `crease`: a face whose normal is further than this from a
+ * vertex's own plane normal never bends it (the lips either side of the mouth slot, the two faces of an ear rim, the
+ * hackle fins folded inside the back). Judged at 390 x 844 against art 01, 02, 03 and 08 (v2fixd).
+ */
+export const SOFTEN = {
+  torso: 0.82, // chest, spine, pelvis, neck: sternum, flanks, belly, haunches, the scruff
+  limb: 0.7, // scapula, upper arm, forearm, thigh, shin
+  paw: 0.45, // paws, toes, hocks, feet: the toe grooves and heel points keep their edges
+  tail: 0.62, // the plume's tufts keep their steps
+  head: 0.5, // cranium, jaw, muzzle
+  cheek: 0.88, // the jowls and cheek ruffs, full within cheekR[0] of socket_cheek_*, gone by cheekR[1]
+  cheekR: [0.03, 0.062] as const,
+  brow: 0.08, // the angular brow over each eye stays planed
+  browOffset: [0, 0.017, -0.004] as const, // brow centre from eye_* (bind pose, m)
+  browR: [0.027, 0.011, 0.021] as const, // brow ellipsoid radii (m)
+  ear: 0, // chipped and notched ears stay crisp
+  crease: 68, // degrees
+}
+
+type Zone = 'torso' | 'limb' | 'paw' | 'tail' | 'head' | 'ear'
+function zoneOf(bone: string): Zone {
+  if (bone.startsWith('ear_')) return 'ear'
+  if (bone.startsWith('tail')) return 'tail'
+  if (/^(paw|toes|hock|foot)_/.test(bone)) return 'paw'
+  if (/^(scapula|upperarm|forearm|thigh|shin)_/.test(bone)) return 'limb'
+  if (/^(head|jaw|whisker|eye|lid|socket_cheek|socket_mouth)/.test(bone)) return 'head'
+  return 'torso'
+}
+
+const sstep = (e0: number, e1: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
+  return t * t * (3 - 2 * t)
+}
+
+/** The softness of every vertex of a skinned body (bind pose), 0..1 (exported for tests and the cat lab). */
+export function softness(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = SOFTEN): Float32Array {
+  const g = mesh.geometry
+  const pos = g.attributes.position as THREE.BufferAttribute
+  const sk = g.attributes.skinIndex as THREE.BufferAttribute
+  const sw = g.attributes.skinWeight as THREE.BufferAttribute
+  const bones = mesh.skeleton.bones
+  const zone = bones.map((b) => cfg[zoneOf(b.name)])
+  const bindPos = (name: string): THREE.Vector3 | null => {
+    const i = bones.findIndex((b) => b.name === name)
+    return i < 0 ? null : new THREE.Vector3().setFromMatrixPosition(mesh.skeleton.boneInverses[i]!.clone().invert())
+  }
+  const cheeks = ['socket_cheek_L', 'socket_cheek_R'].map(bindPos).filter((v): v is THREE.Vector3 => v !== null)
+  const brows = ['eye_L', 'eye_R']
+    .map(bindPos)
+    .filter((v): v is THREE.Vector3 => v !== null)
+    .map((e) => e.add(new THREE.Vector3(...cfg.browOffset)))
+  const out = new Float32Array(pos.count)
+  const p = new THREE.Vector3()
+  for (let v = 0; v < pos.count; v++) {
+    let s = 0
+    let wsum = 0
+    let head = 0
+    for (let k = 0; k < 4; k++) {
+      const w = sw.getComponent(v, k)
+      if (w <= 0) continue
+      const j = sk.getComponent(v, k)
+      s += w * (zone[j] ?? cfg.torso)
+      wsum += w
+      const z = bones[j] ? zoneOf(bones[j]!.name) : 'torso'
+      if (z === 'head') head += w
+    }
+    s = wsum > 0 ? s / wsum : cfg.torso
+    head = wsum > 0 ? head / wsum : 0
+    p.fromBufferAttribute(pos, v).applyMatrix4(mesh.bindMatrix)
+    if (head > 0) {
+      let c = 0
+      for (const q of cheeks) c = Math.max(c, 1 - sstep(cfg.cheekR[0], cfg.cheekR[1], p.distanceTo(q)))
+      s += (cfg.cheek - s) * c * head
+      let b = 0
+      for (const q of brows) {
+        const dx = (p.x - q.x) / cfg.browR[0]
+        const dy = (p.y - q.y) / cfg.browR[1]
+        const dz = (p.z - q.z) / cfg.browR[2]
+        b = Math.max(b, 1 - sstep(0.6, 1, Math.sqrt(dx * dx + dy * dy + dz * dz)))
+      }
+      s += (cfg.brow - s) * b * head
+    }
+    out[v] = Math.min(1, Math.max(0, s))
+  }
+  return out
+}
+
+/**
+ * Blend a hero body's plane normals toward the welded smooth normal by zone (SOFTEN). Vertices that share a position
+ * (the export splits them along every plane border) are one surface point; its smooth normal sums the area-weighted
+ * normals of the faces round it that lie within `crease` of the vertex's own normal. Changes the geometry's normal
+ * attribute once (clones share it) and returns how many vertices moved by more than a degree.
+ */
+export function softenBodyNormals(mesh: THREE.SkinnedMesh, cfg: typeof SOFTEN = SOFTEN): number {
+  const g = mesh.geometry
+  if (g.userData.cbSoftened) return 0
+  const pos = g.attributes.position as THREE.BufferAttribute | undefined
+  const nor = g.attributes.normal as THREE.BufferAttribute | undefined
+  if (!pos || !nor || !g.attributes.skinIndex || !g.attributes.skinWeight || !mesh.skeleton) return 0
+  g.userData.cbSoftened = true
+  const n = pos.count
+  // weld: one id per distinct position
+  const key = new Map<string, number>()
+  const weld = new Int32Array(n)
+  let groups = 0
+  for (let v = 0; v < n; v++) {
+    const k = `${Math.round(pos.getX(v) * 1e5)},${Math.round(pos.getY(v) * 1e5)},${Math.round(pos.getZ(v) * 1e5)}`
+    let id = key.get(k)
+    if (id === undefined) key.set(k, (id = groups++))
+    weld[v] = id
+  }
+  const index = g.index
+  const tris = index ? index.count / 3 : n / 3
+  const at = (i: number): number => (index ? index.getX(i) : i)
+  // faces round each welded point (CSR)
+  const count = new Int32Array(groups + 1)
+  for (let i = 0; i < tris * 3; i++) count[weld[at(i)]! + 1]!++
+  for (let i = 0; i < groups; i++) count[i + 1]! += count[i]!
+  const fill = count.slice(0, groups)
+  const faces = new Int32Array(tris * 3)
+  for (let f = 0; f < tris; f++) for (let c = 0; c < 3; c++) faces[fill[weld[at(f * 3 + c)]!]!++] = f
+  const fn = new Float32Array(tris * 3) // area-weighted face normals
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const c = new THREE.Vector3()
+  for (let f = 0; f < tris; f++) {
+    a.fromBufferAttribute(pos, at(f * 3))
+    b.fromBufferAttribute(pos, at(f * 3 + 1)).sub(a)
+    c.fromBufferAttribute(pos, at(f * 3 + 2)).sub(a)
+    b.cross(c)
+    fn[f * 3] = b.x
+    fn[f * 3 + 1] = b.y
+    fn[f * 3 + 2] = b.z
+  }
+  const soft = softness(mesh, cfg)
+  const cosCrease = Math.cos((cfg.crease * Math.PI) / 180)
+  const own = new THREE.Vector3()
+  const sm = new THREE.Vector3()
+  const f3 = new THREE.Vector3()
+  const cos1 = Math.cos(Math.PI / 180)
+  let moved = 0
+  for (let v = 0; v < n; v++) {
+    const s = soft[v]!
+    if (s <= 0) continue
+    own.fromBufferAttribute(nor, v).normalize()
+    sm.set(0, 0, 0)
+    const id = weld[v]!
+    for (let i = count[id]!; i < count[id + 1]!; i++) {
+      const f = faces[i]!
+      f3.set(fn[f * 3]!, fn[f * 3 + 1]!, fn[f * 3 + 2]!)
+      const len = f3.length()
+      if (len <= 0 || f3.dot(own) < cosCrease * len) continue
+      sm.add(f3)
+    }
+    if (sm.lengthSq() <= 0) continue
+    sm.normalize()
+    const out = own.clone().lerp(sm, s).normalize()
+    if (out.dot(own) < cos1) moved++
+    nor.setXYZ(v, out.x, out.y, out.z)
+  }
+  nor.needsUpdate = true
+  return moved
+}
+
+/** Options for applyFacetShadingTo: `soften` false keeps the export's plane normals (the cat lab's &soft=0). */
+export interface FacetOptions {
+  soften?: boolean
+}
+
+/** Apply the facet blend to every body mesh under `root` whose geometry asks for it, and soften those bodies' plane
+ * normals by zone (softenBodyNormals). Returns how many materials changed. */
+export function applyFacetShadingTo(root: THREE.Object3D, opts: FacetOptions = {}): number {
   let n = 0
   root.traverse((o) => {
     const m = o as THREE.Mesh
     if (!m.isMesh || !m.name.startsWith('body') || Array.isArray(m.material)) return
     const amount = facetAmount(m.geometry)
-    if (amount !== null && applyFacetShading(m.material, amount)) n++
+    if (amount === null) return
+    if (opts.soften !== false && (m as THREE.SkinnedMesh).isSkinnedMesh) softenBodyNormals(m as THREE.SkinnedMesh)
+    if (applyFacetShading(m.material, amount)) n++
   })
   return n
 }

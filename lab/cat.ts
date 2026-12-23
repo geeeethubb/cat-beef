@@ -15,7 +15,7 @@ import { createStage, applyShot, shot } from '../src/render/stage.ts'
 import { createWarmEnv } from '../src/render/envmap.ts'
 import { CatRig, BONES, MORPHS, type Joint } from '../src/render/cat/rig.ts'
 import { WHISKER_GLOW, limitLimbWeights, rebindNeutralWeights } from '../src/render/cat/cast.ts'
-import { applyFacetShadingTo } from '../src/render/cat/facets.ts'
+import { applyFacetShadingTo, facetAmount, softenBodyNormals } from '../src/render/cat/facets.ts'
 import { applyCatchlightTo } from '../src/render/cat/eyes.ts'
 import layout from '../src/render/layout.json'
 
@@ -121,6 +121,8 @@ function partOf(o: THREE.Object3D): string {
 }
 
 const RECEIVE = q.get('recv') === '1'
+/** &soft=0: the export's plane normals, without the runtime's zone softening (src/render/cat/facets.ts SOFTEN). */
+const SOFT = q.get('soft') !== '0'
 /** Debug shading: &mat=normal (shading normals) | albedo (unlit coat) for the body, lids and mouth; &mat=clay (flat
  * grey clay on every part, no coat, the runtime's facet blend kept, one key light) | sil (flat black, white ground:
  * the silhouette) for judging the forms before the coats. */
@@ -192,8 +194,12 @@ function prep(root: THREE.Object3D, kind: Kind): void {
       const m = o as THREE.Mesh
       if (m.isMesh && m.name.startsWith('body')) m.geometry.userData.cbFacet = Number(f)
     })
-    applyFacetShadingTo(root)
-  }
+    applyFacetShadingTo(root, { soften: SOFT })
+  } else if (DEBUG_MAT === 'normal' && SOFT)
+    root.traverse((o) => {
+      const m = o as THREE.SkinnedMesh
+      if (m.isSkinnedMesh && m.name.startsWith('body') && facetAmount(m.geometry) !== null) softenBodyNormals(m)
+    })
   // the runtime's eye catchlight (cast.ts prepModel)
   if (!FORM_MAT) applyCatchlightTo(root)
 }

@@ -244,6 +244,19 @@ frames or on the shipped meshes; "by eye" marks a judgement from the images.
   the catchlight constants change inside the existing eye program. `HEAD_PROXY` regenerated (the commissure
   moved the jaw-weighted points), the rig contract unchanged (46 bones, same rest, same morph order).
 
+## V2 cycle 2 (v2fixd): softer planes, painted fur, eyes that read
+
+- **Zone-softened normals at load** (`src/render/cat/facets.ts`, `SOFTEN`, `softenBodyNormals`). The exported body
+  normals are one normal per designed plane, so each plane shaded as a flat card ("cardboard boxes"). At load every
+  hero body (the GLB asks for `cbFacet`) blends each vertex's plane normal toward the smooth normal of the welded
+  surface (the area-weighted normals of the faces round that point that lie within 68° of the vertex's own normal,
+  so the lips either side of the slot, the two faces of an ear rim and the folded hackle fins never bend each other):
+  torso 0.82 (sternum, flanks, belly, haunches, scruff), limbs 0.70, paws 0.45, tail 0.62, head 0.50, the cheeks
+  and jowls 0.88 (within 30 mm of `socket_cheek_*`, fading out by 62 mm), the brow over each eye 0.08 and the ears 0
+  (they keep their chipped, notched planes). Positions, weights, morphs and UVs are the export's, so silhouettes,
+  contacts, `HEAD_PROXY` and the rig contract do not move; the geometry is shared, so clones are softened once.
+  `cbFacet` (0.2) still adds the deformed triangle's own normal on top.
+
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
@@ -327,6 +340,7 @@ Parameters (defaults match the game):
 | `&mat=normal\|albedo` | Debug shading of body, lids and mouth: shading normals, or the unlit coat |
 | `&src=<dir>` | Load the GLBs and coats from another served folder (for example a scratch build or `_build/repaint/`) |
 | `&facet=<0..1>` | Override the bodies' runtime facet blend (`cbFacet`, shipped 0.2) |
+| `&soft=0` | The export's plane normals, without the runtime's zone softening (`SOFTEN` in `src/render/cat/facets.ts`) |
 
 The page exposes `window.__lab = { ready, view(name), info() }`. `info()` reports draw calls, triangles, textures,
 `receiveShadow`, the vertices the runtime weight patches changed per mesh (`weightPatches`, 0 everywhere), and for each
