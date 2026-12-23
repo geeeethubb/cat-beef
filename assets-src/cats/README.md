@@ -80,8 +80,11 @@ the chest in the finisher wind-up. cats3 keeps the cats2 skeleton, proportions a
   4300, 6495 and 9500 ms): V 0.48–0.55, S 0.65–0.77, H 21.9–24.9° against the art's V 0.39–0.53, S 0.67–0.70,
   H 23.2–26.4° (cats2 V 0.46–0.55, S 0.62–0.73, H 22.6–26.0°): more orange than cats2 and more saturated than the art
   in four of the five frames (a 0.05 cut in the albedo's saturation moved the rendered S by only 0.015, so it was
-  left). At thumbnail size (the frame shrunk 4×, ΔE76 between the cat and a ring round it) Mango stands off his surroundings
-  by 20.1 / 11.6 / 16.9 at 600 / 9500 / 4300 ms (cats2 17.0 / 8.9 / 14.4), by chroma, not value (dL within ±0.7).
+  left). At thumbnail size (the frame shrunk 4×, ΔE76 between the cat and a ring round it) Mango stands off his
+  surroundings by 20.1 / 11.6 / 16.9 at 600 / 9500 / 4300 ms (cats2 17.0 / 8.9 / 14.4), by chroma, not value (dL
+  within ±0.7). His head markings (the fur pixels in a box round his head at 4300 and 9500 ms; at 1800 the open mouth
+  falls inside it) span a value contrast (V p90 − p10) / (p90 + p10) of 0.28 / 0.39 against cats2's 0.25 / 0.40: the
+  edges are crisper by eye, the markings no stronger in value.
   Cash: V 0.13–0.15, S 0.36–0.39 (art V 0.14–0.15, S 0.35–0.37). The sleeper coat is painted at 1024²
   (`--sleeper_res`; `cat_base.glb` embeds a 512² copy for the parts that keep the embedded map). The cat textures
   take 37 MB of GPU memory in the game scene (13 image sources, w × h × 4 × 4/3; cats2 33 MB).
@@ -402,10 +405,10 @@ in `actions.ts`, 0.172 m) still hold.
 
 ## Known gaps vs the concept art
 
-- **Facet scale.** The designed planes match the concept's scale on the torso and limbs (median 8.0 and 4.3 cm²,
-  judged against art 02, 08 and 12), but they come from a clustering of the decimated surface, not from an artist's
-  plane layout: their borders do not always follow the anatomy the way the concept's hand-cut planes do (muscle
-  groups, the scapula, the cheek), and the face planes (0.8 cm²) are finer than the concept's.
+- **Facet scale.** The plane medians sit inside the by-eye ranges of the table above on every zone (torso 8.0,
+  limbs 4.3, head 2.9, face 0.8, paws 0.9 cm², judged against art 02, 08 and 12, not measured on the art), but the
+  planes come from a clustering of the decimated surface, not from an artist's plane layout: their borders do not
+  always follow the anatomy the way the concept's hand-cut planes do (muscle groups, the scapula, the cheek).
 - **Coat pattern.** The stripes wrap the body and run as rings on the legs and the tail, the forehead M and cheek bars
   are painted, and the stripe edges break into strokes, but the flank bands are still bolder and more regular than
   art 02's, and the brushwork is finer than the planes, so at the combat lens the fur reads as painted rather than
