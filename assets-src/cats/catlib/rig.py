@@ -136,8 +136,11 @@ def jaw_weight(P, L):
     cut = np.clip((b - L["slot_c0"]) / (L["slot_c1"] - L["slot_c0"]), 0, 1)
     soft = soft + (hard - soft) * (cut * (np.abs(a) < 0.012))
     w = np.where(near_slot, hard, soft)
-    # fade out behind the hinge and below / behind the chin into the throat
-    front = np.clip((b + 0.004) / 0.022, 0, 1)
+    # fade out behind the hinge and below / behind the chin into the throat. V2: the jaw bone sits behind and
+    # above the slot's hinge line (toward the ear base), so the fade starts back at the bone: the cheek between
+    # the bone and the mouth corner turns with the jaw a little, instead of tearing where the weight stops
+    jb = float((L.get("jaw_bone", H) - H) @ f_s)
+    front = np.clip((b - min(jb, -0.004)) / (0.018 - min(jb, -0.004)), 0, 1)
     w = w * front * front * (3 - 2 * front)
     throat = np.clip((P[:, 1] - 0.262) / 0.018, 0, 1)
     w = w * throat

@@ -249,6 +249,30 @@ class Regions:
             m = np.maximum(m, sstep(w * 1.15, w * 0.85, dd))
         return m
 
+    # front profile of the hero neck and chest at the midline (glTF y -> z of the surface, measured on cash.glb
+    # cats3; the cat_base and Mango profiles are within a few mm): bib_front follows the surface, not a fixed path
+    _FRONT_Y = (0.110, 0.120, 0.130, 0.140, 0.160, 0.170, 0.180, 0.190, 0.210, 0.220, 0.240, 0.250, 0.260, 0.270, 0.280, 0.292)
+    _FRONT_Z = (0.158, 0.166, 0.174, 0.180, 0.191, 0.196, 0.205, 0.213, 0.217, 0.223, 0.239, 0.246, 0.259, 0.271, 0.285, 0.294)
+    # half width of the white by height: narrow under the chin, a waist on the throat, full over the breastbone,
+    # tapering into the belly strip (art 08, 12: one continuous white from the chin down the chest)
+    _BIB_Y = (0.105, 0.125, 0.145, 0.170, 0.200, 0.230, 0.255, 0.275, 0.292)
+    _BIB_W = (0.020, 0.030, 0.040, 0.046, 0.044, 0.034, 0.025, 0.022, 0.018)
+
+    def bib_front(self, P=None, width=1.0, depth=0.036):
+        """V2 tuxedo bib: the white runs unbroken from under the chin down the throat into the chest, bounded by a
+        soft curved edge (a width that changes smoothly with height) on the front of the neck and chest. Replaces
+        the capsule path of bib(), which sat 2-8 cm behind the hero chest and left a dark band under the chin and a
+        straight top edge on the chest (the neck-to-chest seam)."""
+        P = self.P if P is None else P
+        y, z = P[:, 1], P[:, 2]
+        ax = np.abs(P[:, 0])
+        zf = np.interp(y, self._FRONT_Y, self._FRONT_Z)
+        w = np.interp(y, self._BIB_Y, self._BIB_W) * width
+        lat = sstep(1.12, 0.86, ax / w)
+        front = sstep(-depth - 0.008, -depth + 0.006, z - zf)
+        span = sstep(0.098, 0.112, y) * sstep(0.302, 0.290, y)
+        return lat * front * span
+
     def belly(self, P=None, N=None):
         P = self.P if P is None else P
         N = self.N if N is None else N
@@ -436,7 +460,7 @@ HERO_COATS = {
                   hair=(0.12, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#a34b4f",
                   mouth_ao=0.75, ear_tuft="#ecd8bc"),
     # cool charcoal instead of warm brown-black (art 08: a grey-black coat with brushwork and a cool sheen)
-    "cash": dict(base="#24272d", back="#1b1d22", sheen="#5b5e66", white="#ece9e2", white_break=0.06, white_edge=(0.26, 0.74),
+    "cash": dict(base="#24272d", back="#1b1d22", sheen="#5b5e66", white="#ece9e2", white_break=0.06, white_edge=(0.26, 0.74), bib_front=True,
                  plane_light=(0.06, 0.03), ao_k=0.6,
                  ao_plane=0.0, jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
                  hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
@@ -457,6 +481,9 @@ KEY = np.array([0.0, 0.82, 0.57]) / np.linalg.norm([0.0, 0.82, 0.57])
 
 EYE_TINTS = {"mango": "#c8d43a", "cash": "#f2c21a", "sleeper": "#b8b040", "brownTabby": "#d2a826",
              "black": "#62c048", "calico": "#d6b62a", "grey": "#e0c02a"}
+# the eye material's emissive as a share of the iris tint (0.28 unless listed): V2 lifts Cash's yellow iris so it
+# reads against his black fur at phone size (ART.md); the runtime adds a painted catchlight (src/render/cat/eyes.ts)
+EYE_GLOW = {"cash": 0.42}
 
 
 # forehead frame for the bold M: origin on the forehead plane above the nose bridge, v runs up and
@@ -687,9 +714,10 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         mz = R.muzzle(width=1.18)
         # white blaze up the sides of the nose (inverted V), lower cheeks white
         lower_cheek = sstep(0.307, 0.296, y) * sstep(0.058, 0.04, R.ax) * R.head * (z > 0.225)
-        w = np.maximum.reduce([mz, lower_cheek, R.blaze(), R.bib(width=1.2), R.belly_strip(),
+        bibf = (lambda Q=None: R.bib_front(Q)) if cfg.get("bib_front") else (lambda Q=None: R.bib(Q, width=1.2))
+        w = np.maximum.reduce([mz, lower_cheek, R.blaze(), bibf(), R.belly_strip(),
                                np.clip(R.paws(*cfg["paw_h"], soft=0.006), 0, 1)])
-        wC = np.maximum.reduce([R.muzzle(C, width=1.18), R.bib(C, width=1.2)])
+        wC = np.maximum.reduce([R.muzzle(C, width=1.18), bibf(C)])
         w = np.clip(w * (1 - snap * 0.6) + wC * snap * 0.6, 0, 1)
         if cfg.get("white_break", 0.0) > 0:   # hero: soft fur edges on the white (strokes along the fur flow)
             brk = (stroke_noise(P, R.flow, 210.0, 6.0, seed + 17) - 0.5) * 2

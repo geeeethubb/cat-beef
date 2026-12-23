@@ -65,7 +65,8 @@ async function tryTexture(url: string, report?: LoadReporter): Promise<THREE.Tex
     t.flipY = false // glTF UV convention
     return t
   } catch (e) {
-    console.error(`[cast] coat ${url} failed to load (${String(e)}): the cat keeps the coat embedded in its GLB`)
+    const why = typeof Event !== 'undefined' && e instanceof Event ? `${e.type} event` : String(e)
+    console.error(`[cast] coat ${url} failed to load (${why}): the cat keeps the coat embedded in its GLB`)
     return null
   } finally {
     report?.done(url)

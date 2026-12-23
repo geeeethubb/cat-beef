@@ -827,7 +827,7 @@ def main():
                 body_extras["cbFacet"] = round(opt["facet"], 3)   # runtime: blend of the facet normal into the smooth one
             info = export.postprocess(path, bone_names, materials={
                 "eye": {"baseColorFactor": tint + [1.0], "roughnessFactor": 0.22, "metallicFactor": 0.0,
-                        "emissiveFromBase": [t * 0.28 for t in tint], "doubleSided": False},   # closed spheres
+                        "emissiveFromBase": [t * paint.EYE_GLOW.get(coat, 0.28) for t in tint], "doubleSided": False},   # closed spheres
                 "fur": dict(fur_spec, doubleSided=False),
                 "fur_parts": dict(fur_spec, doubleSided=True),
                 "whisker": {"baseColorFactor": [0.86, 0.84, 0.8, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.0, "doubleSided": True},

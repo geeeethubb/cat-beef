@@ -46,6 +46,10 @@ def _tuft(a, b, tip, thick=0.005, rnd=0.0010):
 
 # ----------------------------------------------------------------------------- landmarks
 
+# where the mouth slot's plane passes through the head (the cats3 jaw hinge); see landmarks()
+SLOT_HINGE = np.array([0.0, 0.305, 0.232])
+
+
 def landmarks(J):
     L = {}
     # --- eyes
@@ -68,12 +72,15 @@ def landmarks(J):
     L["win_b"] = 0.0080
     L["win_tilt"] = 13 * DEG
     L["win_drop"] = -0.0012  # shift the window centre down a touch (heavy upper lid)
-    # --- mouth slot: plane through the jaw hinge, tilted down toward the front
-    H = J["jaw"].copy()
+    # --- mouth slot: plane through the lips' hinge line, tilted down toward the front. It stays where cats3 cut
+    # the mouth (the jaw bone's old rest position, SLOT_HINGE): V2 moved the jaw BONE back and up toward the ear
+    # base (cat_contract.json) so the mandible swings like a cat's, without moving the lips, teeth or paint
+    H = SLOT_HINGE.copy()
     a = 7.5 * DEG
     n_s = np.array([0.0, math.cos(a), math.sin(a)])
     f_s = np.array([0.0, -math.sin(a), math.cos(a)])
     L["slot_H"] = H
+    L["jaw_bone"] = J["jaw"].copy()
     L["slot_n"] = n_s
     L["slot_f"] = f_s
     L["slot_t"] = 0.0030      # thickness (rest gap between the lips)
@@ -329,6 +336,13 @@ def _paw(paw, c, scale, toe_z, toe_r, toe_dx, toe_y, s, fore=True):
     for dx, fz in toe_dx:
         tc = np.array([c[0] + dx * s, toe_y, toe_z + fz])
         paw.add(Gem(tc, toe_r, dirs=toe_dirs, shrink=0.97, k=0.001), 0.0022)
+    # V2: a groove between each pair of toes over the top and the front of the paw (a cat's paw, not a mitt or a
+    # fist): a thin blade-shaped dent along the toes, deepest at the front
+    for (dx0, fz0), (dx1, fz1) in zip(toe_dx[:-1], toe_dx[1:]):
+        gx = c[0] + 0.5 * (dx0 + dx1) * s
+        gz = toe_z + 0.5 * (fz0 + fz1)
+        paw.sub(Ellipsoid(np.array([gx, toe_y + 0.0062, gz + 0.0030]), (0.0011, 0.0058, toe_r[2] * 1.05),
+                          rot_euler(rx=-28.0)), 0.0010)
 
 
 def build_body(J, variant="base", round_body=0.0, round_head=None, tail_fluff=0.0, hero=False):
@@ -366,7 +380,7 @@ def _hero_torso(hv):
             (0, -0.6, 0.8), (0, -0.7, -0.7)]
     torso.add(Gem((0, 0.1720, 0.136), (0.0440 * hv, 0.0600, 0.0520), dirs=keel, shrink=0.965, k=0.002), 0.024)
     torso.add(Gem((0, 0.2225, -0.068), (0.0520 * hv, 0.0500, 0.0900), dirs=26, shrink=0.965, k=0.002), 0.030)   # waist
-    torso.add(Gem((0, 0.1880, -0.110), (0.0360, 0.0205, 0.0500), dirs=14, shrink=0.95, k=0.002), 0.022)      # small pouch
+    torso.add(Gem((0, 0.1920, -0.106), (0.0360, 0.0200, 0.0520), dirs=14, shrink=0.95, k=0.002), 0.030)      # small pouch (V2: a softer tuck)
     torso.add(Gem((0, 0.2330, -0.182), (0.0575 * hv, 0.0485, 0.0780), dirs=rib_dirs, shrink=0.965, k=0.002), 0.030)  # croup
     torso.add(TaperPrism((0, 0.2470, 0.118), (0, 0.2440, -0.212), 0.0320, 0.0280, n=6, up=(0, 1, 0), phase=0.0), 0.022)  # back
     for s, side in _sides():   # flat flanks: long side planes over the ribs (art 02, 06)
@@ -420,6 +434,10 @@ def _hero_hindleg(J, s, side, hv):
     shin = normalize(hk - kn)
     leg.add(Gem(np.array([s * 0.0500, 0.1050, -0.1600]), (0.0185, 0.0320, 0.0210), rot_from_axes(np.array([s, 0, 0.0]), -shin), dirs=14, shrink=0.95), 0.009)
     leg.add(Gem(hk + np.array([0, 0.002, 0.0]), (0.0108, 0.0108, 0.0108), dirs=14, shrink=0.97), 0.0)
+    # V2: a distinct hock, the heel point (calcaneus) standing out behind the joint with the tendon running up
+    # from it into the gaskin
+    leg.add(Gem(hk + np.array([0, 0.0050, -0.0100]), (0.0075, 0.0120, 0.0078), rot_euler(rx=-25.0), dirs=14, shrink=0.96), 0.0035)
+    leg.add(TaperPrism(hk + np.array([0, 0.010, -0.010]), kn + np.array([0, -0.0095, -0.037]), 0.0050, 0.0085, n=5, up=(0, 0, -1)), 0.0060)
     leg.add(TaperPrism(hk, ft + np.array([0, 0.006, 0.002]), 0.0132, 0.0150, n=6, up=(0, 0, 1)), 0.0)
     paw = Node("hindpaw_" + side)
     cx = s * 0.0505
@@ -560,6 +578,9 @@ def _hero_tail(J, heavy, brush=1.0):
     tail = Node("tail")
     tb = 1.03 if heavy else 1.0
     tail.add(RoundCone((0, 0.243, -0.232), J["tail_1"] + np.array([0, -0.002, 0.004]), 0.0290 * tb, HERO_TAIL_RADII[0] * tb))
+    # V2: the root grows out of the pelvis (the tail was a tube stuck on the croup): a broad fairing from the top of
+    # the croup that narrows into the tail
+    tail.add(RoundCone((0, 0.2360, -0.2000), (0, 0.2480, -0.2470), 0.0400 * tb, 0.0300 * tb), 0.020)
     P = [J[n] for n in TAIL_NAMES]
     tip = P[-1] + normalize(P[-1] - P[-2]) * 0.022
     P = P[:-1] + [tip]
@@ -826,10 +847,13 @@ def head_node(L, J, variant, hero=False):
     # muzzle block: flat front, angled sides, sloping top
     mz = [((0, -0.1, 1), 0.95), (0, 1, 0.35), (0.95, 0.05, 0.3), (-0.95, 0.05, 0.3), (0.6, 0.1, 0.8), (-0.6, 0.1, 0.8),
           (0, -1, 0.1), (0, 0, -1), (0.6, 0.6, 0.5), (-0.6, 0.6, 0.5)]
-    if wedge:   # Cash (art 08, 12): a longer muzzle block with a flat top that runs up into the bridge
-        mzw = [((0, -0.1, 1), 0.95), (0, 1, 0.16), (0.95, 0.05, 0.3), (-0.95, 0.05, 0.3), (0.6, 0.1, 0.8), (-0.6, 0.1, 0.8),
-               (0, -1, 0.1), (0, 0, -1), (0.62, 0.62, 0.45), (-0.62, 0.62, 0.45)]
-        head.add(Gem((0, 0.3212, 0.2850), (0.0222, 0.0160, 0.0218), dirs=mzw, shrink=0.96), 0.008)
+    if wedge:
+        # Cash (art 08, 12; V2 ART.md): ONE continuous short wedge from the cheeks to a small triangular nose (it
+        # was a flat-fronted block with two pad blocks on it above a squared jaw): a round cone from between the
+        # cheeks, where it melts into the jowls, narrowing to the nose leather, and a soft flat-topped mass under
+        # the bridge that carries the top plane forward
+        head.add(RoundCone((0, 0.3230, 0.2600), (0, 0.3236, 0.2930), 0.0236, 0.0118), 0.016)
+        head.add(Ellipsoid((0, 0.3262, 0.2840), (0.0200, 0.0118, 0.0230), rot_euler(rx=-10.0)), 0.012)
     else:
         head.add(Gem((0, 0.3205, 0.2835), (0.0225, 0.0165, 0.0195), dirs=mz, shrink=0.96), 0.009)
     # whisker pads: rounded boxes, turned out and tipped down
@@ -837,8 +861,12 @@ def head_node(L, J, variant, hero=False):
                 (0.62, -0.55, 0.55), (-0.62, -0.55, 0.55), (0.75, 0, 0.66), (-0.75, 0, 0.66), (0, 0.7, 0.71), (0, -0.7, 0.71), (0, 0, -1)]
     for s, side in _sides():
         R_pad = rot_euler(rx=6.0, ry=s * 20.0, rz=-s * 8.0)
-        head.add(Gem(L["pad_c_" + side] + np.array([s * 0.0022, -0.0002, -0.0030]), (0.0178, 0.0128, 0.0132), R_pad, dirs=pad_dirs,
-                     shrink=0.975, k=0.0012), 0.0052 if wedge else 0.0070)
+        if wedge:
+            # round whisker pads melted into the wedge and the cheeks (no box planes, no crease round them)
+            head.add(Ellipsoid(L["pad_c_" + side] + np.array([s * 0.0002, 0.0002, -0.0036]), (0.0150, 0.0118, 0.0126), R_pad), 0.0105)
+        else:
+            head.add(Gem(L["pad_c_" + side] + np.array([s * 0.0022, -0.0002, -0.0030]), (0.0178, 0.0128, 0.0132), R_pad, dirs=pad_dirs,
+                         shrink=0.975, k=0.0012), 0.0070)
     # philtrum notch: the pads meet in a W along the upper lip
     head.sub(Ellipsoid((0, 0.2965, 0.3055), (0.0032, 0.0052, 0.012)), 0.0018)
     nt = L["nose_tip"]
@@ -850,7 +878,7 @@ def head_node(L, J, variant, hero=False):
         head.add(Ellipsoid((0, 0.3440, 0.2985), (0.0135, 0.0130, 0.0062), rot_from_axes((1.0, 0.0, 0.0), bdir)), 0.012)
         if wedge:
             head.add(TaperPrism((0, 0.3560, 0.2860), (0, 0.3370, 0.3030), 0.0108, 0.0088, n=4, up=(0, 0.62, 0.78), phase=45.0), 0.0065)
-        nsc = 1.08 if wedge else 1.0
+        nsc = 0.90 if wedge else 1.0   # Cash: a small triangular nose at the end of the wedge
         head.add(TriPrism(np.array([0.0, nt[1] + 0.0004, nt[2] - 0.0060]), R_nose,
                           [(-0.0084 * nsc, 0.0034 * nsc), (0.0084 * nsc, 0.0034 * nsc), (0.0, -0.0064 * nsc)], 0.0052, 0.0018), 0.0040)
     else:
@@ -862,13 +890,24 @@ def head_node(L, J, variant, hero=False):
     for s, side in _sides():   # nostril slits under the leather's upper corners
         head.sub(Ellipsoid(np.array([s * 0.0040, nt[1] - 0.0008, nt[2] + 0.0004]), (0.0018, 0.0008, 0.0030),
                            rot_euler(rz=s * 28.0)), 0.0006)
-    # squared chin: flat front and underside
-    ch = [((0, -0.1, 1), 0.95), ((0, -1, 0.15), 0.95), (1, -0.2, 0.4), (-1, -0.2, 0.4), (0, -0.7, 0.7), (0.6, -0.3, 0.7),
-          (-0.6, -0.3, 0.7), (0, 0, -1), (0, 1, 0)]
-    head.add(Gem(L["chin"] + np.array([0, 0.0015, -0.008]), (0.0135, 0.0098, 0.0125), dirs=ch, shrink=0.96), 0.006)
-    for s, side in _sides():   # jaw line: faceted bar from the chin back to the lower jowl
-        head.add(TaperPrism(np.array([s * 0.0095, 0.2875, 0.2770]), np.array([s * 0.0405, 0.2935, 0.2335]), 0.0098, 0.0150 * hj,
-                            n=5, up=(0, -1, 0.2)), 0.009)
+    if wedge:
+        # Cash: a chin that tapers under the jaw, the lower lip tucked in behind and under the round pads (the
+        # squared chin block read as a box hinged under the muzzle)
+        head.add(Ellipsoid(L["chin"] + np.array([0, 0.0022, -0.0120]), (0.0108, 0.0080, 0.0118), rot_euler(rx=12.0)), 0.0075)
+        # the lower lip: a slim roll under the slot, tucked in behind the pads, that still covers the lower incisors
+        # (hidden at rest, art 08)
+        head.add(Ellipsoid((0, 0.2928, 0.2850), (0.0122, 0.0048, 0.0074)), 0.0045)
+        for s, side in _sides():   # jaw line: a slimmer bar converging on the narrow chin
+            head.add(TaperPrism(np.array([s * 0.0075, 0.2885, 0.2735]), np.array([s * 0.0385, 0.2945, 0.2335]), 0.0080, 0.0140 * hj,
+                                n=6, up=(0, -1, 0.2)), 0.010)
+    else:
+        # squared chin: flat front and underside
+        ch = [((0, -0.1, 1), 0.95), ((0, -1, 0.15), 0.95), (1, -0.2, 0.4), (-1, -0.2, 0.4), (0, -0.7, 0.7), (0.6, -0.3, 0.7),
+              (-0.6, -0.3, 0.7), (0, 0, -1), (0, 1, 0)]
+        head.add(Gem(L["chin"] + np.array([0, 0.0015, -0.008]), (0.0135, 0.0098, 0.0125), dirs=ch, shrink=0.96), 0.006)
+        for s, side in _sides():   # jaw line: faceted bar from the chin back to the lower jowl
+            head.add(TaperPrism(np.array([s * 0.0095, 0.2875, 0.2770]), np.array([s * 0.0405, 0.2935, 0.2335]), 0.0098, 0.0150 * hj,
+                                n=5, up=(0, -1, 0.2)), 0.009)
     # heavy V brow ridge: a sharp-edged bar over each eye, its inner end lower (the frown). Rounded heads keep it
     # mostly planar: a fully round bar reads as a sausage over the eye, the concept's brow is a fur ridge (art 03)
     if hero:

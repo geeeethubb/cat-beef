@@ -30,10 +30,18 @@ it in the real renderer (see the `catbeef-review` skill) and compare with `art/*
   (46 bones, identity rest, the cat faces +Z, its LEFT is +X). `src/render/cat/rig.ts` drives exactly these names.
   The shape keys (`morphTargets.names`: the first eight since they shipped, then `hackles` and `smug_L`, append-only)
   are driven by name (`CatRig.morph`, which ignores a name a GLB lacks). Renaming or re-resting a bone breaks every
-  clip: change the contract and the runtime together, never one side.
+  clip: change the contract and the runtime together, never one side. The `jaw` bone sits at the hinge near the ear
+  base (V2: [0, 0.313, 0.226]); the mouth slot, the teeth and the lip paint hang off `anatomy.SLOT_HINGE` (the old
+  hinge line), so moving the bone changes how the mandible swings, not where the lips are; `rig.jaw_weight` fades the
+  jaw weight back to the bone. `tests/cat-assets.test.ts` checks every shipped GLB's bones against the contract rest
+  positions, and `src/render/cat/cast.ts` logs a console error for any failed GLB, debug-skeleton stand-in or
+  contract gap (check the console after a rebuild: `[cast] <file>: GLB loaded, ...` for each of the three).
+- **Form before coat**: `lab/cat.html?view=turntable&cat=<cat>&mat=clay` (flat grey, one key light) and `&mat=sil`
+  (black on white) show the shipped GLBs' forms; `&src=/<folder>/` loads another build for a side-by-side.
 - **Faceted look is intended** (the concept cats are faceted). The hero profile (every cat) groups the body into
   designed planes (`catlib/planes.design_planes`: big on the torso and limbs, small on the face), flattens them and
-  ships one custom normal per plane (soft only between near-coplanar planes and in the armpit zones); the body
+  ships one custom normal per plane (soft only between near-coplanar planes and inside `planes.SOFT_ZONES`: the
+  armpits, the breastbone and throat, the cheeks, the wrists and the hind ankles; the ears and brow stay crisp); the body
   primitive's extra `cbFacet` (0.2) makes `src/render/cat/facets.ts` blend a little of the deformed triangle's own
   normal back in (one shared shader program). Check the UV atlas for overlaps (`build.uv_overlap`, in the report):
   an overlapping island paints another body part's coat onto it.

@@ -108,6 +108,53 @@ the chest in the finisher wind-up. cats3 keeps the cats2 skeleton, proportions a
 cats2: 1,045,132 / 967,096 / 591,856 bytes, 7,224 / 7,296 / 6,000 body triangles. Budgets (tests/cat-assets.test.ts):
 30,000 triangles and 8 triangle primitives a fighter, 12,000 for `cat_base`, 8 MB a file.
 
+## V2: round the cats (CatBeef-V2/ART.md, "Cash and Mango")
+
+Built on cats3 (d3033f2). Judged from flat clay turntables first (`lab/cat.html?view=turntable&cat=<cat>&mat=clay`:
+grey, no coat, one key light; `&mat=sil`: black on white at phone size; `&src=/<folder>/` for an older build), then
+in the game.
+
+- **No silent fallback.** `src/render/cat/cast.ts` still lets the scene run when a GLB fails (that cat becomes the
+  debug skeleton of `rig.buildDebugCat`), but every failed GLB or coat, every debug-skeleton stand-in and every
+  contract gap in a loaded model (a missing bone, body mesh or morph target, `contractGaps`) is now a console error,
+  and each GLB it loads prints `[cast] <file>: GLB loaded, <n> triangles, 46 contract bones, 10 morphs`. A slow load
+  has no fallback at all: `createCast` waits for the three GLBs under the loading poster. `tests/cat-assets.test.ts`
+  checks that every shipped GLB has every contract bone at its contract rest position on a skinned body.
+- **Cash's muzzle** (art 08, 12): one short wedge from the cheeks to a small triangular nose instead of a flat-fronted
+  block carrying two pad blocks over a squared chin: a round cone from between the cheeks narrowing to the nose
+  leather plus a soft flat-topped mass under the bridge, round whisker pads (`Ellipsoid`, blended 10.5 mm into the
+  wedge and the cheeks), the nose leather at 0.90 scale, a chin that tapers under the jaw and a slim lower-lip roll
+  tucked behind the pads that still hides the lower incisors at rest, and slimmer jaw bars. Measured on a dense
+  surface sample: the half width of the head along the mouth line at z 0.285 / 0.295 / 0.302 m went from 35.0 / 33.7 /
+  30.8 mm (cats3) to 31.8 / 29.4 / 24.3 mm, and the chin sits 13.9 mm behind the front of the pads (12.0).
+- **The mandible hinges near the ear base.** The `jaw` bone moved from [0, 0.305, 0.232] to [0, 0.313, 0.226] (8 mm up,
+  6 mm back; name and parent kept, contract updated, HEAD_PROXY regenerated). The mouth slot, the teeth, the tongue
+  and the lip paint stay on the old hinge line (`anatomy.SLOT_HINGE`), and `rig.jaw_weight` starts its fade at the
+  bone, so the cheek between the bone and the mouth corner turns a little with the jaw instead of the weight
+  stopping short. At 35° (bind pose, only the jaw rotated) the front of the lower lip drops 34.6 mm and travels back
+  23.5 mm on Cash (cats3 33.4 / 18.6), 34.5 / 27.3 on Mango (32.5 / 21.6), 34.0 / 29.2 on `cat_base` (32.0 / 23.6):
+  the jaw swings down and back like a cat's. The partly weighted cheek vertices move a median 10.3 mm on Cash (6.4);
+  the largest edge stretch is unchanged (31x, the commissure's end walls), the 99th percentile rose from 8.0x to
+  10.1x. Every jaw clip in `actions.ts` keeps its angles, so at the same angle the lower lip drops 4-6% further
+  and travels 26-35% further back.
+- **Cash's eyes.** The iris emissive is 0.42 of the tint on Cash (`paint.EYE_GLOW`; 0.28 on the others), and every
+  cat's eye material gets a small painted catchlight (`src/render/cat/eyes.ts`, upper iris toward the cat's left,
+  hidden by the lid when it closes; one shared program). The lids are the existing lid shells and lid poses.
+- **Cash's chest and bib.** The white is one continuous shape from under the chin down the throat into the chest
+  (`paint.Regions.bib_front`, on for Cash with `bib_front=True`): its half width changes smoothly with height (18 mm
+  under the chin, a 25 mm waist on the throat, 46 mm over the breastbone, tapering into the belly strip) on the front
+  of the neck and chest, measured from the hero chest's own front profile. The old capsule path (`bib`) sat 2-8 cm
+  behind the hero chest and left a dark band under the chin and a straight top edge across the chest: the
+  neck-to-chest seam. Smooth normals (`planes.SOFT_ZONES`) now also cover the breastbone (34°), the throat (30°), the
+  cheeks (26°), the wrists and the hind ankles (30°); the ears and the brow keep their crisp planes. Soft corners:
+  Mango 3,592 of 33,000 (cats3 3,143), Cash 3,454 (3,180), `cat_base` 2,703 of 25,500 (2,568).
+- **Mango (and every cat: the anatomy is shared).** A groove between each pair of toes over the top and the front of
+  every paw; a heel point (calcaneus) behind each hock with the tendon running up into the gaskin; the tail's root
+  grows out of the croup through a broad fairing (4.0 cm narrowing to 3.0 cm) instead of a tube set on it; a softer
+  belly tuck (the pouch blended over 30 mm, 4 mm higher). The shoulder blade has no new geometry: the scapula bone
+  carries the blade (its weights reach 3-5.5 cm round the blade, `LIMB_RULES`), and the poses that offset
+  `scapula_*` slide it under the skin; the clay strips of the bap show how much reads.
+
 ## Outputs (`public/assets/cats/`)
 
 | File | Bytes | Contents |
@@ -380,7 +427,8 @@ node tools/capture.mjs --url "http://localhost:5173/lab/cat.html?view=hero&captu
 
 ## Contract deviations
 
-None to the bone names, hierarchy, rest positions or sockets, the mesh names or the first nine morph names; the morph
+V2 moved one rest position: the `jaw` bone, from [0, 0.305, 0.232] to [0, 0.313, 0.226] (8 mm up and 6 mm back, toward
+the ear base; same name and parent; see V2 above). cats3: none to the bone names, hierarchy, rest positions or sockets, the mesh names or the first nine morph names; the morph
 list gains `smug_L` after `hackles` (append-only and backwards compatible: a GLB without it still binds,
 `CatRig.morph` ignores a missing name, and the actor reads the list from the contract). Mango's `chain_guide` is
 re-traced (10 mm out instead of 6.8). The internal `mouth_corner_L` landmark moved (see Mouth); it is not part of the

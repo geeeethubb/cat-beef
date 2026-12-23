@@ -14,7 +14,7 @@
     { "name": "chest", "parent": "spine", "pos": [0, 0.235, 0.1] },
     { "name": "neck", "parent": "chest", "pos": [0, 0.27, 0.17] },
     { "name": "head", "parent": "neck", "pos": [0, 0.33, 0.215] },
-    { "name": "jaw", "parent": "head", "pos": [0, 0.305, 0.232], "notes": "Hinge behind the mouth corners. Lower jaw, chin, lower lip, lower teeth and tongue are weighted 100% here. Must open to ~35 degrees cleanly (art 03 growl) and shift sideways for chewing." },
+    { "name": "jaw", "parent": "head", "pos": [0, 0.313, 0.226], "notes": "Hinge (the temporomandibular joint) behind and above the mouth corners, toward the ear base: V2 moved it 8 mm up and 6 mm back from [0, 0.305, 0.232] so the mandible swings down and back like a cat's instead of dropping like a hinged lid; the mouth slot (the lip line) stays where it was. Lower jaw, chin, lower lip, lower teeth and tongue are weighted 100% here. Must open to ~35 degrees cleanly (art 03 growl) and shift sideways for chewing." },
     { "name": "ear_L", "parent": "head", "pos": [0.042, 0.385, 0.218] },
     { "name": "ear_R", "parent": "head", "pos": [-0.042, 0.385, 0.218] },
     { "name": "eye_L", "parent": "head", "pos": [0.032, 0.346, 0.276], "notes": "Eyeball centre; eyeball mesh weighted 100%." },

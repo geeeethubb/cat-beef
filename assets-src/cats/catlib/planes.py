@@ -390,7 +390,16 @@ def design_planes(ob, L, J, cfg=None, vsa_iters=10, lam=0.03, flat_iters=5):
 # soft-normal zones, mirrored in x: (centre, radii, soft_deg). The armpits and the inner forelegs fold when the
 # finisher's paw goes up past 140 degrees (attract seed 7, 6317-6750 ms): there a crisp plane border shaded as a
 # dark vertical pleat on the chest, so their planes meet with smooth normals up to 40 degrees
-SOFT_ZONES = (((0.040, 0.150, 0.140), (0.030, 0.060, 0.050), 40.0),)
+SOFT_ZONES = (((0.040, 0.150, 0.140), (0.030, 0.060, 0.050), 40.0),
+              # V2 (ART.md: selective smooth normals on the cheeks, the sternum and the ankle transitions; the
+              # ears and the brow keep their planes): the breastbone and the throat turn as one curved chest
+              # instead of abrupt planes and a straight neck-to-chest seam, the cheeks round into the muzzle, the
+              # wrists and the hind ankles flow into the paws
+              ((0.000, 0.190, 0.195), (0.034, 0.070, 0.042), 34.0),
+              ((0.000, 0.258, 0.225), (0.034, 0.032, 0.040), 30.0),
+              ((0.044, 0.310, 0.248), (0.022, 0.022, 0.028), 26.0),
+              ((0.056, 0.042, 0.128), (0.022, 0.024, 0.026), 30.0),
+              ((0.050, 0.030, -0.168), (0.022, 0.024, 0.030), 30.0))
 
 
 def soft_zone_deg(P, soft_deg, zones=SOFT_ZONES):

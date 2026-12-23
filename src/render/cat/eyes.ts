@@ -7,7 +7,7 @@
 import * as THREE from 'three'
 
 /** Catchlight centre offset from the iris centre (UV), inner and outer radius (UV), added emissive (linear). */
-export const CATCHLIGHT = { du: 0.05, dv: 0.03, r0: 0.010, r1: 0.021, strength: 1.6 } as const
+export const CATCHLIGHT = { du: 0.05, dv: 0.03, r0: 0.009, r1: 0.019, strength: 1.3 } as const
 
 const CHUNK = '#include <emissivemap_fragment>'
 const f = (x: number): string => x.toFixed(4)
