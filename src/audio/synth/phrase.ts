@@ -51,7 +51,8 @@ export const cashPhrase: Synth<PhraseParams> = (s, p) => {
   gn.gain.setValueAtTime(0, s.t)
   gn.gain.linearRampToValueAtTime(1, s.t + (from > 0 ? Math.min(0.03, wall / 3) : 0.004))
   const end = s.t + wall
-  if (stop < r.dur - 1e-4) {
+  // planned lengths are whole ms (pattern.ts): a stop within 1 ms of the take's end is the whole take, ending on its own
+  if (stop < r.dur - 1e-3) {
     const f = Math.min(wall / 2, Math.max(0.02, (p.fadeMs ?? 60) / 1000) / rate)
     gn.gain.setValueCurveAtTime(FADE, end - f, f)
   } else {

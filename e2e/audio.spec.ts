@@ -22,6 +22,7 @@ interface Log {
   cue: string
   at: number
   start: number
+  end: number
   src: string
   take: string | null
   rate: number | null
@@ -199,11 +200,17 @@ test.describe('the recorded voices', () => {
     expectDecoded(a.samples, 'cats.mp3', BANK.seconds)
     expectDecoded(a.phrases, 'phrases.mp3', PHRASES.seconds)
     expect(r.phrases.length, 'one phrase this chew (B)').toBe(1)
+    const planned = (await page.evaluate(() => (window as W).__catbeef!.audioCalls())).filter((c) => c.m === 'play' && c.cue === 'cashPhrase' && c.at < CHEW.to)
+    expect(planned.length).toBe(1)
     for (const p of r.phrases) {
       expect(p.src).toBe('recorded')
       expect(p.take).toMatch(/^cash\.phrase\.\d$/)
       expect(p.rate, 'native speed and pitch').toBe(1)
       expect(p.smacks, 'no wet smack').toBe(0)
+      // uncut: planned as the whole take, and it sounds for the take's whole length
+      const take = PHRASES.takes.find((k) => k.id === p.take)!
+      expect(planned[0]!.params!.durMs, 'planned whole (no fade)').toBe(Math.round(take.dur * 1000))
+      expect(Math.abs(p.end - p.start - take.dur * 1000), 'sounds the whole take (ms)').toBeLessThan(1)
     }
     expect(r.voice, 'the phrase is in the decoded render').toBeGreaterThan(-36)
     expect(r.phoneVoice - r.phoneBed, 'over the street in the phone band').toBeGreaterThan(6)
