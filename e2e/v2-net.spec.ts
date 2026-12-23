@@ -89,6 +89,28 @@ test.describe('V2 regression net (paused page clock)', () => {
     expect(only(await gameEvents(page, { since: rs!.t }), 'playBap').length, 'one press, one bap').toBe(1)
   })
 
+  test('R3C2-12: a tap on the DUCK pad\'s place before the pads land (the frame after the title tap, rAF at 30 Hz) is DUCK, not BAP', async ({ page, clock, touch }) => {
+    await seedStorage(page, DONE)
+    await boot(page, clock, V2, { hz: 30 })
+    const at = (sel: string): Promise<{ x: number; y: number }> =>
+      page.evaluate((sel) => {
+        const b = document.querySelector(sel)!.getBoundingClientRect()
+        return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }
+      }, sel)
+    const duck = await at('.cbh-pad--duck')
+    const bap = await at('.cbh-pad--bap')
+    const { width, height } = viewport(page)
+    await touch.tap(Math.round(width / 2), Math.round(height * 0.55))
+    // no frame has run since the title tap: the pads have not landed (not hit-testable yet)
+    expect(await v2data(page, 'pads'), 'the pads are not up yet').toBe('0')
+    await touch.tap(duck.x, duck.y, 1)
+    await touch.tap(bap.x, bap.y, 2)
+    await touch.tap(Math.round(width / 2), Math.round(height * 0.4), 3)
+    await clock.by(40)
+    const kinds = await page.evaluate(() => (window as unknown as { __catbeef: { presses(): Array<{ kind: string }> } }).__catbeef.presses().map((p) => p.kind))
+    expect(kinds, 'DUCK where the DUCK pad stands, BAP on the BAP pad and in the arena').toEqual(['duck', 'bap', 'bap'])
+  })
+
   test('no callouts over the title; a callout still up gives way to Cash\'s shoulder pulse (plan v2double)', async ({ page, clock, touch }) => {
     await seedStorage(page, DONE)
     await boot(page, clock, V2)

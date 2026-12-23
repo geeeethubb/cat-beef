@@ -781,6 +781,13 @@ export async function startApp(): Promise<void> {
     return true
   }
   /** A pointer went down on a pad (the HUD captured it there). */
+  /** The DUCK pad's place (its layout box, hidden or not; mirrored with it): a tap there is DUCK even before it shows. */
+  let duckPadEl: Element | null = null
+  function onDuckPad(x: number, y: number): boolean {
+    duckPadEl ??= hudRoot.querySelector('.cbh-pad--duck')
+    const r = duckPadEl?.getBoundingClientRect()
+    return !!r && r.width > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+  }
   function padDown(kind: HudPad, e: PointerEvent): void {
     audio.unlock()
     if (paused() || !padTracker.down(kind, e.pointerId, e.button)) return
@@ -834,10 +841,13 @@ export async function startApp(): Promise<void> {
     if (mode === 'replay') return skipReplay()
     if (round.state.phase === 'over') return tapAfterRound(tOf(e))
     if (round instanceof BeginnerRound) {
-      // the arena: a tap outside the HUD's controls is BAP
-      if (!padTracker.down('arena', e.pointerId, e.button)) return
+      // the arena: a tap outside the HUD's controls is BAP, except where the DUCK pad stands (GAME.md): until the pads
+      // land (they take taps from the frame after a title tap, a rematch, a resume or a closed Help card on, and under
+      // load that frame is late) a tap on the DUCK pad's place reached the arena and was a BAP (R3C2-12, C3-07)
+      const zone = onDuckPad(e.clientX, e.clientY) ? 'duck' : 'arena'
+      if (!padTracker.down(zone, e.pointerId, e.button)) return
       frameEl.setPointerCapture(e.pointerId)
-      v2Press('bap', tOf(e))
+      v2Press(zone === 'duck' ? 'duck' : 'bap', tOf(e))
       return
     }
     if (!e.isPrimary && gestures.activeGesture !== null) return
