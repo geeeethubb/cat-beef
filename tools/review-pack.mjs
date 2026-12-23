@@ -93,6 +93,8 @@ writeFileSync(join(out, 'events.json'), JSON.stringify(events, null, 1))
 const first = (type, pred = () => true) => events.find((e) => e.type === type && pred(e))
 const end = first('roundEnd')
 const endT = end ? end.t : 12000
+/** An event's time plus `dt`, or NaN when the plan has no such event (that beat is skipped). */
+const at = (e, dt) => (e ? e.t + dt : Number.NaN)
 
 // ── beats ────────────────────────────────────────────────────────────────
 const beatDefs = [
@@ -102,6 +104,13 @@ const beatDefs = [
   ['charged', () => (first('charged')?.t ?? 1900) + 90],
   ['tell', () => (first('tellStart')?.t ?? 3200) + 200],
   ['struck', () => (first('struck')?.t ?? 3700) + 20],
+  // the proactive attack (GAME.md rules 1-2), only when the plan plays it: the RELEASE TO BAP bar with its marker in
+  // the gold zone (concept 12), a landed bap's contact, a blocked bap, Cash's cheap shot and his raised guard
+  ['bapBar', () => at(first('barOpen'), 330)],
+  ['bapHit', () => at(first('bap', (e) => e.outcome === 'hit'), 110)],
+  ['bapBlocked', () => at(first('bap', (e) => e.outcome === 'blocked'), 110)],
+  ['cheapShot', () => at(first('cheapShot'), 60)],
+  ['guardUp', () => at(first('guardUp'), 160)],
   ['dodge', () => (first('dodge')?.t ?? 6300) + 70],
   ['counter1', () => (first('counterTap', (e) => e.n === 1)?.t ?? 6370) + 125],
   ['counter2', () => (first('counterTap', (e) => e.n === 2)?.t ?? 6530) + 125],
@@ -113,7 +122,9 @@ const beatDefs = [
   ['victory', () => endT + 2600],
   ['sleeper', () => endT + 4400],
   ['result', () => endT + 6000],
-].map(([name, f]) => [name, Math.round(f())])
+]
+  .map(([name, f]) => [name, Math.round(f())])
+  .filter(([, t]) => Number.isFinite(t))
 beatDefs.sort((a, b) => a[1] - b[1])
 {
   const { ctx, page } = await open(capUrl)
@@ -128,7 +139,7 @@ beatDefs.sort((a, b) => a[1] - b[1])
   }
   await ctx.close()
 }
-tile(join(out, 'beats'), join(out, 'beats_sheet.png'), 9, 2, `scale=${W}:-2`)
+tile(join(out, 'beats'), join(out, 'beats_sheet.png'), 9, Math.ceil(beatDefs.length / 9), `scale=${W}:-2`)
 
 // ── concept vs game ──────────────────────────────────────────────────────
 const pairs = [
@@ -138,6 +149,9 @@ const pairs = [
   ['05-double-counter', 'counter2'],
   ['06-beef-settled', 'koHit'],
   ['07-hood-stolen', 'sleeper'],
+  ['02-turf-war', 'intro'],
+  ['12-release-to-bap', 'bapBar'],
+  ['08-pick-your-cat', 'victory'],
 ]
 const beatFile = (name) => {
   const i = beatDefs.findIndex((b) => b[0] === name)
@@ -148,7 +162,7 @@ for (const [art, beat] of pairs) {
   if (!existsSync(f)) continue
   ff(['-i', resolve('art', `${art}.png`), '-i', f, '-filter_complex', `[0]scale=-2:${H * 1.5}[a];[1]scale=-2:${H * 1.5}[b];[a][b]hstack`, join(out, 'compare', `${art}.png`)])
 }
-tile(join(out, 'compare'), join(out, 'compare_sheet.png'), 3, 2, 'scale=-2:900')
+tile(join(out, 'compare'), join(out, 'compare_sheet.png'), 3, Math.ceil(pairs.length / 3), 'scale=-2:900')
 
 // ── recordings ───────────────────────────────────────────────────────────
 async function record(file, from, to, fps, simHzPerFrame, withAudio = false) {
