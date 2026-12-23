@@ -5,8 +5,9 @@
 //   still lit after that press read as "tap again", and a second playful bap was still mid-swing as the warning
 //   step began), DUCK in the duck step, BAP in the reply step.
 // * R1-02: after a lesson (a device's first fight, Help > Practice) the DUCK pad glows softly through each real
-//   warning until beginner.duckPromptDucks real perfect ducks, rematches included. Only live events count: the
-//   driver never feeds it replays or title demos.
+//   warning until beginner.duckPromptDucks real perfect ducks, rematches and reloads included (C3-03: the driver
+//   stores the count, localStorage catbeef.duckPromptLeft, and starts the next load from it). Only live events count:
+//   the driver never feeds it replays or title demos.
 import { beginner as B2 } from '../tuning.ts'
 import type { BeginnerPhase, GameEvent, LessonStep } from './types.ts'
 
@@ -19,8 +20,10 @@ export class PadPrompts {
   private bapTaken = false
   private readonly ducks: number
 
-  constructor(ducks: number = B2.duckPromptDucks) {
+  /** `left`: real perfect ducks still to go from an earlier visit (stored by the driver); clamped to 0..ducks. */
+  constructor(ducks: number = B2.duckPromptDucks, left = 0) {
     this.ducks = ducks
+    this.ducksLeft = Number.isFinite(left) ? Math.max(0, Math.min(ducks, Math.floor(left))) : 0
   }
 
   /** Feed one live game event. */

@@ -45,6 +45,8 @@ const LS = {
   lessonDone: 'catbeef.lessonDone',
   /** '1' once the dodge-twice challenge is won: the small crown on Mango's plate. */
   crown: 'catbeef.crown',
+  /** Real perfect ducks still to go before the DUCK pad stops glowing in warnings (src/sim/prompts.ts; C3-03). */
+  duckPrompt: 'catbeef.duckPromptLeft',
 }
 /** The V2 title reel (src/sim/bot-v2.ts plans), in order, then round again. */
 const V2_REEL = ['v2win', 'v2double', 'v2loss', 'v2big'] as const
@@ -507,7 +509,7 @@ export async function startApp(): Promise<void> {
    * soft DUCK nudge in real warnings until B2.duckPromptDucks real perfect ducks (across rematches). Live fight events
    * only: replays and title demos never touch it.
    */
-  const prompts = new PadPrompts()
+  const prompts = new PadPrompts(B2.duckPromptDucks, Number(localStorage.getItem(LS.duckPrompt) ?? 0))
 
   /**
    * A tap on the game area after the round: a rematch request, never game input. R1-09: on a win with HOOD STOLEN
@@ -672,7 +674,12 @@ export async function startApp(): Promise<void> {
       if (v2) {
         if (e.type === 'lessonStep' && e.step === 'done' && mode === 'fight') localStorage.setItem(LS.lessonDone, '1')
         if (mode === 'fight') challengeEvent(e)
-        if (mode === 'fight') prompts.event(e)
+        if (mode === 'fight') {
+          const left = prompts.left
+          prompts.event(e)
+          // the glow's count survives a reload (C3-03): a lesson arms it, each real perfect duck counts down
+          if (prompts.left !== left) localStorage.setItem(LS.duckPrompt, String(prompts.left))
+        }
         if (e.type === 'lessonStep') lessonWaitFrom = e.t
         // the instant replay shows its callouts too, but not in bursts while a skip runs silently to the end; the
         // title reel's go to the HUD as the reel's (no callouts over the title)

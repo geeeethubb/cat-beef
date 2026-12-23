@@ -105,3 +105,18 @@ describe('the DUCK nudge after a lesson (R1-02: beginner.duckPromptDucks real pe
     assert.equal(q.nudge(plain.state.phase, plain.state.lesson), null)
   })
 })
+
+test('C3-03: the glow resumes from a stored count after a reload, clamped; a lesson re-arms it', () => {
+  const ev = (e: object) => e as never
+  const p = new PadPrompts(2, 1)
+  assert.equal(p.left, 1, 'one real perfect duck to go from the last visit')
+  assert.equal(p.nudge('warning', null), 'duck', 'the glow is on in the first warning after the reload')
+  p.event(ev({ type: 'roundStart', t: 0, seed: 1, introMs: 0, controls: 'beginner', lesson: false }))
+  assert.equal(p.left, 1, 'a plain round keeps the count')
+  p.event(ev({ type: 'dodge', t: 10, dodgeMs: 300 }))
+  assert.equal(p.left, 0)
+  assert.equal(p.nudge('warning', null), null, 'two real perfect ducks: no glow')
+  p.event(ev({ type: 'roundStart', t: 20, seed: 1, introMs: 0, controls: 'beginner', lesson: true }))
+  assert.equal(p.left, 2, 'Help > Practice (a lesson) re-arms it')
+  for (const bad of [-3, 9, Number.NaN, 1.7]) assert.ok(new PadPrompts(2, bad).left >= 0 && new PadPrompts(2, bad).left <= 2 && Number.isInteger(new PadPrompts(2, bad).left), `stored ${bad}`)
+})
