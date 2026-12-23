@@ -1126,8 +1126,8 @@
 /* the gag title on a red brush stripe with ragged ends and a thin rule either side of the words */
 .cbh-v3ban__stripe {
   position: absolute;
-  left: calc(var(--u) * 70);
-  right: calc(var(--u) * 70);
+  left: calc(var(--u) * 104);
+  right: calc(var(--u) * 104);
   bottom: calc(var(--u) * 246);
   height: calc(var(--u) * 60);
   background: linear-gradient(180deg, #c01a12 0%, #9a0f0a 55%, #6e0806 100%);
@@ -1229,8 +1229,8 @@
 /* ------------------------------------------------------------------ the top bar (V3, after 02-Duck) */
 /* Beginner duel only (classic keeps its plates): Mango's portrait, name and gold bar on the left, the clock in the
    middle, Cash's on the right, mirrored. Art units from the top safe inset: portraits 14-106 (92u: 35 px at 360),
-   names 40u in their colours, bars 30u tall with the six nerve pips, the clock 404-537. The pause disc stays under
-   the clock. */
+   names 42u in their colours, bars 32u tall with the six nerve pips (Mango's 126-388u, Cash's 553-815u: clear of
+   the clock plate's 402-539u and of the portraits), the clock in the middle. The pause disc stays under it. */
 .cbh-v3face {
   display: none;
   position: absolute;
@@ -1275,7 +1275,7 @@
 .cbh[data-controls='beginner'] .cbh-side .cbh-track {
   left: calc(var(--u) * 8) !important;
   top: calc(var(--u) * 52) !important;
-  width: calc(var(--u) * 280) !important;
+  width: calc(var(--u) * 262) !important;
   height: calc(var(--u) * 32) !important;
   transform: skewX(-14deg) !important;
   outline: calc(var(--u) * 3) solid rgba(236, 233, 226, 0.9);
@@ -1287,6 +1287,10 @@
   height: calc(var(--u) * 42) !important;
   font-size: calc(var(--u) * 42) !important;
   letter-spacing: 0.04em;
+}
+/* Cash's bar keeps the same 10u of street from the clock as Mango's (the clock plate spans 402-539u) */
+.cbh[data-controls='beginner'] .cbh-side--cash .cbh-track {
+  left: calc(var(--u) * 26) !important;
 }
 .cbh[data-controls='beginner'] .cbh-side--mango .cbh-name {
   left: calc(var(--u) * 10) !important;
