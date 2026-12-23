@@ -316,6 +316,8 @@ export function createV2(ctx: V2Ctx): V2Part {
   /** The hint line's text and until when it shows (HUD clock; Infinity: until replaced). */
   let hintUntil = -Infinity
   let hintText = ''
+  /** Which lost-point hint the line shows (null: another line or none): the shield's advice goes when he drops it. */
+  let hintId: HintId | null = null
   let lessonLine = ''
 
   /** Layout width (art units, at 46u) of each hint line seen so far. */
@@ -333,14 +335,17 @@ export function createV2(ctx: V2Ctx): V2Part {
     hintTxt.style.fontSize = w > 901 ? `calc(var(--u) * ${Math.floor((46 * 901) / w)})` : ''
   }
 
-  function setHint(text: string, until: number): void {
+  function setHint(text: string, until: number, id: HintId | null = null): void {
     hintUntil = until
+    hintId = text ? id : null
     if (text !== hintText) {
       hintText = text
+      // an emptied line keeps its words while it fades out (data-hint 0); the next line replaces them
+      if (!text) return
       const s = hintTxt.firstElementChild as HTMLElement
       s.textContent = text
       fitHint(s, text)
-      if (text && !ctx.rm()) play(hint, [{ opacity: 0, transform: 'translateY(18%)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' })
+      if (!ctx.rm()) play(hint, [{ opacity: 0, transform: 'translateY(18%)' }, { opacity: 1, transform: 'none' }], { duration: 180, easing: 'cubic-bezier(.2,.8,.3,1)' })
     }
   }
 
@@ -407,10 +412,16 @@ export function createV2(ctx: V2Ctx): V2Part {
         return
       case 'hint': {
         const text = HINT_TEXT[e.id]
-        setHint(text, t + 2600)
+        setHint(text, t + 2600, e.id)
         announce(text)
         return
       }
+      case 'shieldDown':
+      case 'tellStart':
+        // "Paw up front: wait, then duck" is stale once the shield drops or the paw pulls back: the line fades
+        // (the lost-point hints keep their time)
+        if (hintId === 'shield') setHint(lessonStep ? lessonLine : '', Infinity)
+        break
       case 'playBap':
         // the lesson's free bap landed (the title tap is one): its "Bap him!" line has done its job and would read as
         // "bap again" for the rest of the beat; the callout answers it
