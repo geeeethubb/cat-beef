@@ -847,8 +847,8 @@ export const ending = {
     pelvis: [0, -68, 0],
     spine: [0, 54, 0],
     chest: [-12, 52, 0],
-    neck: [40, 50, 0],
-    head: [20, 38, -6],
+    neck: [22, 50, 0],
+    head: [4, 38, -28],
     upperarm: [-70, 0, 0],
     upperarmR: [6, 0, 0],
     forearm: [25, 0, 0],
@@ -879,7 +879,19 @@ export const ending = {
    * one slow shared blink (ms after the cut). They have locked eyes about 2.9 s after the cut; the title reel holds
    * HOOD STOLEN through the blink (attract.holdMs.sleeper).
    */
-  sleeperGag: { pushAtMs: 1050, pushMs: 850, eyesAtMs: 1550, eyesMs: 180, turnAtMs: 1950, turnMs: 850, cashLagMs: 90, extraYawDeg: 0, chestYawDeg: 6, blinkAtMs: 3150, blinkMs: 420, earsAtMs: 2950 },
+  sleeperGag: { takeAtMs: 260, cashTakeLagMs: 300, pushAtMs: 1050, pushMs: 850, eyesAtMs: 1550, eyesMs: 180, turnAtMs: 1950, turnMs: 850, cashLagMs: 90, extraYawDeg: 0, chestYawDeg: 6, blinkAtMs: 3150, blinkMs: 420, earsAtMs: 2950, stirAtMs: 2300, downDeg: 22 },
+  /**
+   * V3 (art 03): the sleeper is a kitten built at runtime from cat_base (the 'sleeper' grey tabby coat), so it follows
+   * any rebuild of the base mesh: the whole body at `scale`, then by bone scale a bigger head (head, ears and eyes with
+   * it), shorter legs (`legs` on the upper limb bones, the lower ones with them) and a shorter tail (`tail` on its root).
+   */
+  kitten: { scale: 0.48, head: 1.34, legs: 0.82, tail: 0.72 },
+  /**
+   * V3 (art 03): one soft contact shadow under each resting contact on the hood (each rival's two forepaws and its
+   * haunch, the kitten's belly), laid on the hood heightfield along the hood's slope: width across the cat, length
+   * along it (m), how far it rides above the metal (m) and its centre forward of the anchor along the cat's facing (m).
+   */
+  contactShadow: { paw: [0.075, 0.105], haunch: [0.22, 0.24], belly: [0.2, 0.17], liftM: 0.0025, pawForwardM: 0.012 },
   /**
    * R1-09: on a win with HOOD STOLEN planned, a tap this long (sim ms) after the KO skips straight to the reveal (the
    * KO flight, the victory sit and the judge's insert run on silently); skipHorizonMs: the skip's safety stop if the

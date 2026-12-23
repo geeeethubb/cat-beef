@@ -26,10 +26,10 @@
     "mango": { "pos": [-0.33, 0.985, 0.32], "yawDeg": 70, "duelPos": [-0.275, 0.985, 0.32], "duelYawDeg": 46 },
     "cash": { "pos": [0.33, 0.985, 0.32], "yawDeg": -70, "duelPos": [0.275, 0.985, 0.32], "duelYawDeg": -46 }
   },
-  "sleeper": { "pos": [0.03, 0.975, 0.36], "yawDeg": -56 },
+  "sleeper": { "pos": [0.0, 0.975, 0.15], "yawDeg": -102 },
   "ending": {
-    "_doc": "HOOD STOLEN seats (both rivals fully on the hood either side of the sleeper; heights come from the hood heightfield), the deli bag on the sidewalk beside the car (loss gag) and the spectator who holds the scorecard (victory gag).",
-    "seats": { "mango": { "pos": [-0.2, -0.06], "yawDeg": 32 }, "cash": { "pos": [0.2, -0.06], "yawDeg": -32 } },
+    "_doc": "HOOD STOLEN seats (art 03: both rivals seated fully on the hood, square to the lens, either side of the kitten curled in front between their forepaws; heights come from the hood heightfield), the deli bag on the sidewalk beside the car (loss gag) and the spectator who holds the scorecard (victory gag).",
+    "seats": { "mango": { "pos": [-0.17, -0.04], "yawDeg": 25 }, "cash": { "pos": [0.17, -0.04], "yawDeg": -25 } },
     "bag": { "pos": [-1.45, 0.15, 1.12], "yawDeg": 22 },
     "judge": "door"
   },
@@ -84,8 +84,8 @@
     "koStillB": { "pos": [0.2, 1.45, 2.2], "target": [1.0, 0.9, 0.5], "fovDeg": 50 },
     "koStillC": { "pos": [0.95, 1.35, 1.9], "target": [1.4, 0.2, 0.5], "fovDeg": 50 },
     "victory": { "pos": [0.45, 1.3, 1.6], "target": [-0.94, 1.35, -0.9], "fovDeg": 46 },
-    "sleeper": { "pos": [0.0, 1.27, 1.7], "target": [0.0, 1.13, -0.02], "fovDeg": 50 },
-    "sleeperTwo": { "pos": [0.0, 1.34, 1.24], "target": [0.0, 1.25, -0.06], "fovDeg": 50 },
+    "sleeper": { "pos": [0.0, 1.27, 1.55], "target": [0.0, 1.15, 0.0], "fovDeg": 56 },
+    "sleeperTwo": { "pos": [0.0, 1.29, 1.2], "target": [0.0, 1.19, 0.0], "fovDeg": 54 },
     "lossKnock": { "pos": [-0.4, 1.15, 2.0], "target": [-0.2, 1.28, 0.38], "fovDeg": 55 },
     "lossGloat": { "pos": [-0.55, 1.25, 1.45], "target": [0.1, 1.26, 0.38], "fovDeg": 40 },
     "tie": { "pos": [-0.12, 1.25, 1.95], "target": [-0.04, 1.42, 0.35], "fovDeg": 52 },

@@ -2,12 +2,13 @@
 // • P0"). The director calls in at its round-end beats; everything here is anchored to those beats' timestamps and
 // recomputed from the time each frame, so a replay, a catch-up or a seek lands on the same picture.
 //
-//  * HOOD STOLEN: a cut to the sleeper curled on the hood with both rivals seated fully on the hood either side of
-//    it (no real surface beside the car reaches the lip, so the side-edge peek is not staged). Every resting body is
-//    fitted once, at the cut's own timestamp, by the contact solve: its lowest skinned vertex over the hood is put
-//    `ending.clearanceM` above the hood heightfield baked from the real hood_surface mesh, in the car body's frame
-//    (the suspension moves the hood and the cats' ground together, once). Planted soles are put on the metal one by
-//    one. Gag: the double take and the glare, then both rivals slowly turn to look at each other.
+//  * HOOD STOLEN (V3, art 03): a cut to a tiny grey tabby kitten curled asleep on the hood (cat_base at kitten size and
+//    proportions, built at runtime) with both rivals seated fully on the hood either side of it, square to the lens.
+//    Every resting body is fitted once, at the cut's own timestamp, by the contact solve: its lowest skinned vertex
+//    over the hood is put `ending.clearanceM` above the hood heightfield baked from the real hood_surface mesh, in the
+//    car body's frame (the suspension moves the hood and the cats' ground together, once). Planted soles are put on
+//    the metal one by one, and one soft contact shadow lies under each resting contact. Gag: a closed-mouth double
+//    take and the glare down at the kitten, then both rivals slowly turn to look at each other; it sleeps through it.
 //  * Victory: an insert of the judge (the calico at the deli door, turned to the lens) deadpan raising a score paddle,
 //    a 10 with a fish on it, then back on the smug winner.
 //  * Loss: Mango slides off the hood and the lens finds him falling into a paper deli bag on the sidewalk; his ears pop
@@ -23,7 +24,7 @@ import { bakeHoodField, buildTopIndex, hoodHeight, type HoodField, type ShellPar
 import { GROUP_NAMES, bodySampler, groupGaps, shellGaps, type BodySampler, type ContactGroup } from '../render/ending/contact.ts'
 import { BAG, createDeliBag, createPropKit, createScorecard, type DeliBag, type Scorecard } from '../render/ending/props.ts'
 import { blobShadow } from '../render/cat/culling.ts'
-import { ending as E } from '../tuning.ts'
+import { acting, ending as E } from '../tuning.ts'
 import layout from '../render/layout.json'
 
 export interface EndingHost {
@@ -44,6 +45,8 @@ type Planted = 'paw_L' | 'paw_R' | 'hock_L' | 'hock_R'
 /** The car shell the checks measure against (every mesh the suspension carries, the hood's shadow decal aside). */
 export const SHELL_PARTS = ['hood_surface', 'sedan_glass', 'sedan_body', 'sedan_fender', 'sedan_front', 'headlight_L', 'headlight_R'] as const
 type Who = 'mango' | 'cash' | 'sleeper'
+/** One HOOD STOLEN timeline (E.sleeperGag): ms after the cut, and degrees. */
+type SleeperGag = { readonly [K in keyof typeof E.sleeperGag]: number }
 /** One cat against the whole shell (Ending.info(true)): mm, rounded to 0.1. */
 export interface ShellReport {
   lowMm: number | null
@@ -51,6 +54,27 @@ export interface ShellReport {
   part: string | null
   under2mm: number
 }
+/** Where a HOOD STOLEN contact shadow sits (pose-specific anchors: a seated rival's forepaws and haunch, the curl's belly). */
+type Anchor = 'pawL' | 'pawR' | 'haunch' | 'belly'
+interface ContactBlob {
+  mesh: THREE.Mesh
+  who: Who
+  at: Anchor
+}
+const BLOB_SPOTS: ReadonlyArray<readonly [Who, Anchor]> = [
+  ['mango', 'pawL'],
+  ['mango', 'pawR'],
+  ['mango', 'haunch'],
+  ['cash', 'pawL'],
+  ['cash', 'pawR'],
+  ['cash', 'haunch'],
+  ['sleeper', 'belly'],
+]
+const _up = new THREE.Vector3(0, 1, 0)
+const _n = new THREE.Vector3()
+const _fwd = new THREE.Vector3()
+const _qa = new THREE.Quaternion()
+const _at = new THREE.Vector3()
 const PLANT_GROUP: Record<Planted, ContactGroup> = { paw_L: 'pawL', paw_R: 'pawR', hock_L: 'footL', hock_R: 'footR' }
 const DEG = Math.PI / 180
 /** The victory sit's pivot (model frame): the body pitches back about the front paws, which stay where they stand. */
@@ -164,10 +188,14 @@ export class Ending {
   lossAt = Number.NaN
   private readonly bag: DeliBag
   private readonly card: Scorecard
+  /** HOOD STOLEN's contact shadows (E.contactShadow), hidden outside the reveal. */
+  private readonly blobs: ContactBlob[] = []
   private judge: CatActor | null = null
   /** The judge's own yaw (deg) on the sidewalk, restored after the insert turned it to the lens. */
   private judgeYawDeg = 0
   private judgeTurned = false
+  /** HOOD STOLEN's timeline this reveal (tuning.ending.sleeperGag). */
+  private gag: SleeperGag = E.sleeperGag
   private readonly v = new THREE.Vector3()
   private readonly v2 = new THREE.Vector3()
 
@@ -182,6 +210,19 @@ export class Ending {
     this.bag = createDeliBag(kit)
     this.card = createScorecard(kit)
     this.scene?.add(this.bag.root, this.card.root)
+    for (const [who, at] of BLOB_SPOTS) {
+      const mesh = kit.shadow()
+      if (!mesh) continue
+      mesh.name = `contact_shadow_${who}_${at}`
+      mesh.visible = false
+      // placed from the cats' final pose of the frame: just before it draws, after every cat has posed and solved its
+      // contacts (Ending.update runs before they pose), so the cut frame and every seek land on the frame's own paws
+      mesh.frustumCulled = false
+      const blob: ContactBlob = { mesh, who, at }
+      mesh.onBeforeRender = () => this.placeBlob(blob)
+      this.scene?.add(mesh)
+      this.blobs.push(blob)
+    }
   }
 
   private get scene(): THREE.Object3D | null {
@@ -336,6 +377,7 @@ export class Ending {
     this.lossAt = Number.NaN
     this.bag.root.visible = false
     this.card.root.visible = false
+    for (const b of this.blobs) b.mesh.visible = false
     if (this.judge && this.judgeTurned) {
       this.judge.holder.rotation.y = this.judgeYawDeg * DEG
       this.judge.plant()
@@ -366,23 +408,31 @@ export class Ending {
   }
 
   // ── HOOD STOLEN ────────────────────────────────────────────────────────
-  /** Cut to the sleeper on the hood, both rivals seated either side of it, glaring (sim time t). */
+  /**
+   * Cut to the kitten asleep on the hood, both rivals seated either side of it (art 03), glaring down at it, then at
+   * each other (sim time t).
+   */
   sleeper(t: number): void {
     const { mango, cash, sleeper } = this.host.cast
     const st = this.host.show(t)
     this.sleeperAt = st
     this.victoryAt = Number.NaN
     this.card.root.visible = false
+    this.gag = E.sleeperGag
     const sl = layout.sleeper
     sleeper.clearClips()
     sleeper.holder.visible = true
     sleeper.stance = 'curl'
+    // the kitten: cat_base at the kitten's size, its proportions by bone scale (kittenLayer), before plant() reads its
+    // rest soles
+    sleeper.holder.scale.setScalar(E.kitten.scale)
+    sleeper.layer = (p, n) => this.kittenLayer(p, n - st)
     this.lift.delete(sleeper)
     sleeper.holder.position.set(sl.pos[0]!, this.hoodY(sl.pos[0]!, sl.pos[2]!), sl.pos[2]!)
     sleeper.holder.rotation.y = sl.yawDeg * DEG
     sleeper.plant()
     this.pendingFits.push({ a: sleeper, t, planted: [] })
-    const seat = (a: CatActor, s: { pos: number[]; yawDeg: number }, delay: number): void => {
+    const seat = (a: CatActor, s: { pos: number[]; yawDeg: number }): void => {
       a.clearClips()
       a.chew = null
       a.stance = 'fight'
@@ -399,34 +449,50 @@ export class Ending {
       // snapped, not eased: clearClips() put the fight stance's face-off back to full, and a 1 ms ease from it left the
       // cut frame itself arched (the pelvis tipped 6 to 8 degrees, both tails 60 to 90 mm into the windshield)
       a.setFaceOff(0, st, 0)
-      // a double take at the sleeper, then the glare (their eyes stay open on the thief)
-      this.host.act(a, 'outraged', t, { delay })
+      // the double take and the glare are posed in rivalLayer, mouth shut (art 03)
       const other = a === mango ? cash : mango
       a.layer = (p, n) => this.rivalLayer(p, n - st, a, other)
       this.pendingFits.push({ a, t, planted: ['paw_L', 'paw_R'] })
     }
-    seat(mango, layout.ending.seats.mango, 0)
-    seat(cash, layout.ending.seats.cash, 370)
-    // art 07: the low lens at the hood's front edge, the sleeper in the middle of the metal, a rival either side; then
-    // it pushes in to the two of them (heads about twice the size) for the side-eye and the turn
+    seat(mango, layout.ending.seats.mango)
+    seat(cash, layout.ending.seats.cash)
+    // art 03: the lens in front of the car above the hood, both rivals whole with the kitten between them and the banner
+    // over the grille below; then it eases in on the three of them for the side-eye and the turn
     this.host.cam.cut('sleeper', st)
-    const G = E.sleeperGag
+    const G = this.gag
     this.host.at(t + G.pushAtMs, () => this.host.cam.move('sleeperTwo', this.host.show(t + G.pushAtMs), G.pushMs, 'inOut'))
     this.host.cue('sleeperSnore', t + 200)
   }
 
   /** The head's turn (0..1) of a rival toward the other, ms after the cut (Cash answers a beat later). */
   private turnK(a: CatActor, ms: number): number {
-    const G = E.sleeperGag
+    const G = this.gag
     const lag = a === this.host.cast.cash ? G.cashLagMs : 0
     return ramp(ms, G.turnAtMs + lag, G.turnAtMs + lag + G.turnMs, 'inOut')
   }
 
   /** The eyes' shift (0..1) to the other rival: they go first, a side-eye, before the head follows. */
   private eyesK(a: CatActor, ms: number): number {
-    const G = E.sleeperGag
+    const G = this.gag
     const lag = a === this.host.cast.cash ? G.cashLagMs : 0
     return ramp(ms, G.eyesAtMs + lag, G.eyesAtMs + lag + G.eyesMs, 'out')
+  }
+
+  /**
+   * The kitten's own layer (after the curl stance): its proportions by bone scale (E.kitten), parametric on whatever
+   * cat_base is; and, while the rivals glare, one sleepy ear flick and a paw kneading the air, asleep through it all.
+   */
+  private kittenLayer(p: Pose, ms: number): void {
+    const K = E.kitten
+    p.scl('head', K.head).scl('tail_1', K.tail)
+    for (const s of ['L', 'R'] as const) p.scl(`upperarm_${s}`, K.legs).scl(`thigh_${s}`, K.legs)
+    const stir = ms - this.gag.stirAtMs
+    const flick = envelope(stir, 50, 40, 160, 'snap')
+    p.ears(0.3 * flick, 0.1 * flick, 16 * flick, 1, 'L')
+    // one slow knead of the right forepaw on the metal, then still
+    const knead = envelope(stir - 320, 260, 120, 420)
+    p.rot('paw_R', -18 * knead).rot('forearm_R', 8 * knead)
+    p.morph('smug', 0.25 * knead)
   }
 
   /** Yaw and pitch (deg, model frame, clamped like the actor's head aim) from a's head toward a world point. */
@@ -440,11 +506,12 @@ export class Ending {
   }
 
   private rivalLayer(p: Pose, ms: number, a: CatActor, other: CatActor): void {
-    const G = E.sleeperGag
+    const G = this.gag
+    const cash = a === this.host.cast.cash
     hoodSit(p, E.sitDeg)
-    // the head is posed here, not by the actor's aim (that would follow the eyes): on the sleeper through the double
+    // the head is posed here, not by the actor's aim (that would follow the eyes): down on the kitten through the double
     // take and the glare; the eyes slide to the other rival first (a side-eye), then the whole head turns after them,
-    // further than the aim alone would (G.extraYawDeg, a profile at phone size), the chest a little with it
+    // further than the aim alone would (G.extraYawDeg), the chest a little with it
     p.headAim = 0
     p.eyeLimit = Math.max(p.eyeLimit, 40)
     const s = this.aimTo(a, this.host.cast.sleeper.headPos(this.v2))
@@ -455,19 +522,91 @@ export class Ending {
     const pitch = s.pitch + (o.pitch - s.pitch) * k
     p.rot('chest', 0, side * G.chestYawDeg * k, 0)
     p.rot('neck', pitch * 0.35, yaw * 0.4, 0).rot('head', pitch * 0.55, yaw * 0.6, 0)
+    // the double take, mouth shut (art 03): a first glance, then the head snaps back with the eyes popping, brows up and
+    // ears pricked (Cash a beat later); it settles into the glare that stays: head low, lids down and tilted angry,
+    // brows down, ears turned back, whiskers forward, the tail tip lashing
+    const tt = ms - G.takeAtMs - (cash ? G.cashTakeLagMs : 0)
+    const take = curve(tt, [
+      [0, 0],
+      [70, 1, 'snap'],
+      [360, 0.8, 'out'],
+      [760, 0, 'inOut'],
+    ])
+    const glare = ramp(tt, 260, 760, 'inOut')
+    p.rot('neck', -7 * take + 4 * glare).rot('head', -10 * take + 6 * glare)
+    // the glare looks down at the kitten (art 03), past the aim's clamp; it eases off as the head turns to the rival
+    const down = glare * (1 - k)
+    p.rot('neck', 0.45 * G.downDeg * down).rot('head', 0.55 * G.downDeg * down)
+    p.ears(-0.3 * take + 0.45 * glare, 0.1 * take + 0.35 * glare, 10 * take)
+    p.morph('brow_up', 0.85 * take).morph('brow_angry', 0.9 * glare - 0.6 * take).morph('nose_wrinkle', 0.3 * glare)
+    p.lidTilt += 14 * glare
+    p.whisker.fan += 14 * take + 8 * glare
+    p.whisker.lift += 5 * take
+    const lash = Math.sin(ms * 0.011) * glare
+    p.rot('tail_5', 0, 0, 14 * lash).rot('tail_6', 0, 0, 20 * lash)
     // eyes wide on the side-eye, then the ear flick as they lock, a slow shared blink, ears easing back (deadpan)
     const wide = this.eyesK(a, ms) * (1 - ramp(ms, G.blinkAtMs - 200, G.blinkAtMs, 'inOut'))
     const bt = ms - G.blinkAtMs
-    p.lids(bt >= 0 ? 0.85 * envelope(bt, G.blinkMs * 0.45, 80, G.blinkMs * 0.55, 'inOut', 'inOut') : -0.25 * wide)
+    // the glare narrows the lids past the duel's open-eyed cap; the take and the side-eye open them wide
+    p.lidCap = 1
+    p.lids(bt >= 0 ? 0.85 * envelope(bt, G.blinkMs * 0.45, 80, G.blinkMs * 0.55, 'inOut', 'inOut') : 0.22 * glare * (1 - wide) - 0.6 * take - 0.25 * wide)
     p.morph('brow_up', 0.5 * wide)
-    const lockAt = G.turnAtMs + G.turnMs + (a === this.host.cast.cash ? G.cashLagMs : 0)
+    const lockAt = G.turnAtMs + G.turnMs + (cash ? G.cashLagMs : 0)
     const flick = envelope(ms - lockAt, 50, 60, 140)
     const ears = ramp(ms, G.earsAtMs, G.earsAtMs + 400, 'inOut')
     p.ears(0.25 * ears - 0.35 * flick, 0.2 * ears, 18 * flick)
+    // mouths closed for the whole glare (art 03): no stance or clip opens the jaw or bares the teeth here
+    p.jawOpen = -acting.chew.shutDeg
+    p.jawSide = 0
+    for (const m of ['snarl', 'mouth_wu', 'smug']) p.m.delete(m)
+  }
+
+  /** Lay one contact shadow on the hood under its anchor as the cat is posed now (E.contactShadow). */
+  private placeBlob(b: ContactBlob): void {
+    const a = this.host.cast[b.who]
+    const C = E.contactShadow
+    const r = a.rig
+    // its own vector: hoodY works in this.v
+    const at = _at
+    let size: readonly number[]
+    if (b.at === 'pawL' || b.at === 'pawR') {
+      const s = b.at === 'pawL' ? 'L' : 'R'
+      // between the paw's joint and its pads, a little forward along the cat's facing (the toes)
+      at.copy(r.worldPos(`paw_${s}`, this.v2)).lerp(r.worldPos(`socket_paw_${s}`, _n), 0.5)
+      size = C.paw
+    } else if (b.at === 'haunch') {
+      // the seated haunch rests on the folded hind legs: between the pelvis and the two hocks
+      at.copy(r.worldPos('pelvis', this.v2)).add(r.worldPos('hock_L', _n)).add(r.worldPos('hock_R', _n)).multiplyScalar(1 / 3)
+      size = C.haunch
+    } else {
+      // the curl's belly: between the hips and the chest
+      at.copy(r.worldPos('pelvis', this.v2)).add(r.worldPos('chest', _n)).multiplyScalar(0.5)
+      size = C.belly
+    }
+    const yaw = a.holder.rotation.y
+    _fwd.set(Math.sin(yaw), 0, Math.cos(yaw))
+    if (b.at === 'pawL' || b.at === 'pawR') at.addScaledVector(_fwd, C.pawForwardM)
+    const y = this.hoodY(at.x, at.z)
+    const m = b.mesh
+    if (Number.isNaN(y)) {
+      m.scale.set(1e-6, 1, 1e-6)
+      m.updateMatrixWorld()
+      return
+    }
+    // the hood's slope here (its heightfield a centimetre either side), so the shadow lies on the metal
+    const d = 0.01
+    const gx = (this.hoodY(at.x + d, at.z) - this.hoodY(at.x - d, at.z)) / (2 * d)
+    const gz = (this.hoodY(at.x, at.z + d) - this.hoodY(at.x, at.z - d)) / (2 * d)
+    _n.set(Number.isNaN(gx) ? 0 : -gx, 1, Number.isNaN(gz) ? 0 : -gz).normalize()
+    m.quaternion.setFromUnitVectors(_up, _n).multiply(_qa.setFromAxisAngle(_up, yaw))
+    m.position.set(at.x, y, at.z).addScaledVector(_n, C.liftM)
+    m.scale.set(size[0]!, 1, size[1]!)
+    m.updateMatrixWorld()
   }
 
   private updateSleeperGag(ms: number): void {
     const { mango, cash, sleeper } = this.host.cast
+    for (const b of this.blobs) b.mesh.visible = this.host.cast[b.who].holder.visible
     for (const [a, other] of [
       [mango, cash],
       [cash, mango],
