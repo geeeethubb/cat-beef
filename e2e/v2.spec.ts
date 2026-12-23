@@ -148,7 +148,8 @@ test.describe('V2 pads and HUD (beginner controls, real touch, paused page clock
     const { width: W, height: H } = viewport(page)
     expect(await hudScreen(page)).toBe('title')
     await padsHidden(page, 'on the title')
-    for (const sel of ['.cbh-toggle--help', '.cbh-toggle--classic', '.cbh-toggle--sound']) expect(await box(page, sel), `${sel} on the title`).not.toBeNull()
+    // the toggles fade in on the wall clock (0.12 s): wait for each
+    for (const sel of ['.cbh-toggle--help', '.cbh-toggle--classic', '.cbh-toggle--sound']) await seen(page, sel, `${sel} on the title`)
     const rs = await startFight(page, touch)
     const chew = await intoFirstChew(page, clock, rs)
     const p = await pads(page)
@@ -196,7 +197,7 @@ test.describe('V2 pads and HUD (beginner controls, real touch, paused page clock
     await expect.poll(() => isPaused(page), { message: 'the pause button pauses' }).toBe(true)
     await page.clock.runFor(48)
     await padsHidden(page, 'on the pause screen')
-    for (const sel of ['.cbh-toggle--sound', '.cbh-toggle--motion', '.cbh-toggle--hand', '.cbh-toggle--classic', '.cbh-toggle--help']) expect(await box(page, sel), `${sel} on the pause screen`).not.toBeNull()
+    for (const sel of ['.cbh-toggle--sound', '.cbh-toggle--motion', '.cbh-toggle--hand', '.cbh-toggle--classic', '.cbh-toggle--help']) await seen(page, sel, `${sel} on the pause screen`)
   })
 
   test('touch: a pointerdown presses once and at once; a second finger on the same pad is ignored, on the other pad it presses; a double tap is two presses', async ({ page, clock, touch }) => {
