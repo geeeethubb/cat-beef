@@ -341,6 +341,13 @@ export const actingV2 = {
   big: { windupMs: 130, swingMs: 85, rearMs: 560, rearK: 0.75, punchInMs: 180, punchHoldMs: 620 },
   /** Lesson: Cash licks his paw (period lickMs); the playful bap reaches his cheek at contactMs. */
   lesson: { lickMs: 520, contactMs: 110 },
+  /**
+   * KO crash: the open box Cash lands in (box_1) skids and turns under him instead of tumbling. Its random pitch
+   * and roll spin is scaled by tumbleK and its turn by turnK (same draws: the rest of the scatter is unchanged).
+   * Unscaled, a simulation of the same draws ends it tipped past 45 degrees in about 80% of KOs, and in the v2big
+   * capture its walls hid him in 3 of 8 seeds (half in 2 more); scaled, he lies in the upright box in all 8.
+   */
+  koBox: { tumbleK: 0.15, turnK: 0.4 },
 } as const
 
 /** Rendering budget. */

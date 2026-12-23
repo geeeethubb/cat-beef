@@ -17,7 +17,7 @@ import { chewPattern, mangoTaunt, phrasePlan, type ChewBeat } from '../audio/pat
 import { PHRASE_LENGTHS, PhraseQueue, chewMode, jawTrack } from '../audio/chew.ts'
 import { Rng } from '../sim/rng.ts'
 import { Spring } from '../render/cat/springs.ts'
-import { rules, round as R, feel, acting, bap as BAP, flow, ending as ENDING } from '../tuning.ts'
+import { rules, round as R, feel, acting, actingV2, bap as BAP, flow, ending as ENDING } from '../tuning.ts'
 import layout from '../render/layout.json'
 import { Ending } from './ending.ts'
 import { V2Director, type V2Port } from './director-v2.ts'
@@ -1117,12 +1117,19 @@ export class Director {
   }
 
   private knockBoxes(): void {
+    const crashBox = this.set?.named.get('box_1') ?? null
     for (const [i, b] of this.boxes.entries()) {
       const r = (k: number) => this.rng.range(-k, k)
       b.active = true
       b.rest = false
       b.vel.set(0.9 + r(0.5), 1.3 + r(0.6) + (i % 2) * 0.4, -0.3 + r(0.7))
       b.spin.set(r(7), r(5), -4 + r(5))
+      // V2: the box Cash rides skids and turns instead of tumbling, so its walls never hide him in the box shot
+      // (classic keeps its tumble)
+      if (this.v2 && b.obj === crashBox) {
+        const K = actingV2.koBox
+        b.spin.set(b.spin.x * K.tumbleK, b.spin.y * K.turnK, b.spin.z * K.tumbleK)
+      }
     }
   }
 
