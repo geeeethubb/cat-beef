@@ -256,6 +256,21 @@ frames or on the shipped meshes; "by eye" marks a judgement from the images.
   (they keep their chipped, notched planes). Positions, weights, morphs and UVs are the export's, so silhouettes,
   contacts, `HEAD_PROXY` and the rig contract do not move; the geometry is shared, so clones are softened once.
   `cbFacet` (0.2) still adds the deformed triangle's own normal on top.
+- **Painted fur instead of flat bands** (`catlib/paint.py`, hero keys `stripe_flame`, `band_break`, `locks`,
+  `white_flame`; Blender build of `--only base,mango,cash --dump_maps`, geometry, UVs, weights and morphs
+  byte-identical to the shipped cats4 GLBs, only the coats change). Mango: every band edge (torso bands, leg rings,
+  tail rings) is pushed up to 6.5 mm back and forth along the fur flow by streaks that change fast across it
+  (`stroke_noise` at 85 / m, 4x along the flow), so the edges become combs of fur tips; the torso bands break into
+  dashes where a 11 / m fbm dips (up to 50% weaker); the band edge smoothstep is softer (0.34-0.66, was 0.40-0.60);
+  and fur locks (`locks`, clumps about 12 mm across and 4 cm long along the flow, ±12% value, 40% of that on the head)
+  read at game framing, where the 2.3 mm hair strokes average out. Cash: fur locks at ±20% on the black and the
+  white's edge broken into fur tips (`white_flame`, 0.22 at 85 / m). Sleeper: fur-tip bar edges (6 mm), broken bars
+  (55%) and locks (±11%). The spectators' coats are unchanged. All procedural from the bakes (no image sources).
+  Files: `mango.glb` 1,564,800 → 1,588,108 bytes, `cash.glb` 1,430,512 → 1,440,052, `cat_base.glb` 933,428 → 934,004,
+  `coat_mango.jpg` 447,643 → 470,951, `coat_cash.jpg` 293,413 → 302,955, `coat_sleeper.jpg` 206,195 → 210,032
+  (same sizes in pixels, so the same GPU memory); `coats.json` and every other coat byte-identical; `HEAD_PROXY`
+  unchanged (`head_proxy.py --check`: the same points to within the file's 1 mm rounding). At game framing the black
+  silhouettes in the lab are pixel-identical (0 of 740,610 pixels differ, Mango and Cash, turntable).
 - **Pupils and catchlights that read** (`src/render/cat/eyes.ts`, `PUPIL`, `CATCHLIGHT`). The eye program now paints
   a wider pupil over the iris texture's slit: a lens 0.064 UV across at the centre (about 6.4 mm of arc on the
   15.8 mm eyeball, the texture's slit is 4 mm), pointed 0.088 UV above and below, that takes 96% of the iris colour

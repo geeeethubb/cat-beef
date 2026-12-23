@@ -467,18 +467,24 @@ HERO_COATS = {
     # toward grey (rendered head S 0.713 against art 03's 0.622), broken leg and tail rings
     "mango": dict(base="#a6743e", back="#8c5c32", stripe="#5c3317", cream="#d6ba93", belly_tint="#cdb28b",
                   head_base="#b4804a", head_lift=0.62, head_stripe=0.64, head_desat=0.30, ring_break=1.0, bib_w=0.75, belly=0.8, inner_legs=0.45,
-                  stripe_w=0.52, edge=(0.40, 0.60), stripe_break=0.18, plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
+                  stripe_w=0.52, edge=(0.34, 0.66), stripe_break=0.18, plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
                   jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.010, mottle=0.03, strokes=0.09, dry=0.10,
                   hair=(0.12, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#b65a5e",
-                  mouth_ao=0.88, ear_tuft="#ecd8bc"),
+                  mouth_ao=0.88, ear_tuft="#ecd8bc",
+                  # v2fixd (C2R2-01): fur-tip band edges, broken torso bands, softer edges, fur locks at phone scale
+                  stripe_flame=(0.0065, 85.0, 4.0), band_break=(0.5, 11.0), locks=(0.12, 80.0, 3.2)),
     # cool charcoal instead of warm brown-black (art 08: a grey-black coat with brushwork and a cool sheen)
     "cash": dict(base="#24272d", back="#1b1d22", sheen="#5b5e66", white="#ece9e2", white_break=0.06, white_edge=(0.26, 0.74), bib_front=True,
                  plane_light=(0.06, 0.03), ao_k=0.6,
                  ao_plane=0.0, jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
                  hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#ad5358",
-                 mouth_ao=0.88, ear_tuft="#cfcdc8"),
+                 mouth_ao=0.88, ear_tuft="#cfcdc8",
+                 # v2fixd (C2R2-01): fur locks on the black and fur-tip edges on the white, at phone scale
+                 locks=(0.2, 80.0, 3.2), white_flame=(0.22, 85.0, 4.0)),
     # cats4 (c4-4, art 07): the sleeper's stripes soft and broken, 70% strength
-    "sleeper": dict(stripe_k=0.58, stripe_break=0.16, edge=(0.16, 0.84), ring_break=0.7),
+    # v2fixd: fur-tip bar edges, broken bars and fur locks (the review read "a faceted striped loaf")
+    "sleeper": dict(stripe_k=0.58, stripe_break=0.16, edge=(0.16, 0.84), ring_break=0.7,
+                    stripe_flame=(0.006, 80.0, 4.0), band_break=(0.55, 10.0), locks=(0.11, 75.0, 3.2)),
 }
 
 # Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
@@ -564,7 +570,8 @@ def _bold_face(R, P, seed):
     return np.maximum(m_fore, m_cheek)
 
 
-def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False, tail_r=0.030, ring_break=0.0):
+def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False, tail_r=0.030, ring_break=0.0,
+                   flame=None, band_break=None):
     """Stripe intensity (0..1) for a mackerel/bold tabby, from 3D position P (glTF).
 
     Torso, shoulders and haunches share one set of broad bands that wrap the barrel (curving back
@@ -573,18 +580,31 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=F
     no segment seams (which read as scribbles at a distance). seamless=True also cross-fades the
     regions (torso / limbs / tail by distance to their bones, head by the head mask) instead of
     switching on the nearest bone's label; face="bold" draws the concept head (_bold_face).
+
+    v2fixd (C2R2-01: "Mango's stripes are flat geometric bands that wrap the body"): flame=(metres, freq, stretch)
+    pushes every band edge back and forth along the fur flow with streaks that change fast across the flow, so the
+    edges become combs of fur tips pointing down the coat (art 02) at a size that survives phone framing (teeth about
+    1/freq apart); band_break=(amount, freq) breaks the torso bands into dashes and blotches like a mackerel tabby's.
     """
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     ax = np.abs(x)
     J = R.J
     warp = (fbm(P, 13.0, 3, seed) - 0.5) * 0.030
     warp2 = (fbm(P, 38.0, 2, seed + 1) - 0.5) * 0.009
+    if flame is not None:
+        f_m, f_freq, f_str = flame
+        # streaks along the flow (head to tail on the torso, down the legs, out along the tail), shifting each edge
+        # along the flow by up to f_m: the torso bands and the leg rings take it through warp2, the tail rings below
+        fl = f_m * np.tanh(2.0 * (stroke_noise(P, R.flow, f_freq, f_str, seed + 51) - 0.5) * 2)
+        warp2 = warp2 + fl
     # torso bands
     phi = np.arctan2(ax, y - 0.205)                  # 0 at the spine top, ~pi/2 at the flank
     period = 0.066 / freq
     phase_t = (z - 0.023 * phi ** 1.6 + warp + warp2) / period
     band_t = 0.5 + 0.5 * np.cos(2 * math.pi * phase_t)
     bands = sstep(1 - width - 0.14, 1 - width + 0.14, band_t)
+    if band_break is not None:
+        bands = bands * (1 - band_break[0] * sstep(0.50, 0.30, fbm(P, band_break[1], 2, seed + 52)))
     torso = bands * (1 - sstep(1.95, 2.45, phi))
     dorsal = sstep(0.020, 0.007, ax + warp2) * sstep(0.22, 0.25, y) * sstep(-0.26, -0.2, z) * sstep(0.17, 0.12, z)
     torso = np.maximum(torso, dorsal * 0.8)
@@ -617,6 +637,8 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=F
     tw = 0.006 * (fbm(P, 30, 2, seed + 9) - 0.5)
     if ring_break > 0:   # cats4 (c4-4): the tail rings wander and break round the tube (art 02, 08)
         tw = tw + ring_break * 0.016 * (fbm(P, 9.0, 2, seed + 21) - 0.5) * 2
+    if flame is not None:
+        tw = tw - fl
     ring = 0.5 + 0.5 * np.cos(2 * math.pi * (smin_ + tw) / (0.045 / freq))
     if ring_break > 0:
         ring = ring * (1 - ring_break * 0.45 * sstep(0.50, 0.28, fbm(P, 13.0, 2, seed + 22)))
@@ -693,7 +715,7 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         col = mix(col, np.tile(hex_lin(cfg["back"]), (M, 1)), top * 0.75)
     if kind == "tabby":
         sargs = (cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed, cfg.get("face", "classic"), cfg.get("seamless", False),
-                 cfg.get("tail_r", 0.030), cfg.get("ring_break", 0.0))
+                 cfg.get("tail_r", 0.030), cfg.get("ring_break", 0.0), cfg.get("stripe_flame"), cfg.get("band_break"))
         st = _tabby_stripes(R, P, *sargs)
         if snap > 0:
             st_c = _tabby_stripes(R, C, *sargs)
@@ -749,6 +771,10 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         if cfg.get("white_break", 0.0) > 0:   # hero: soft fur edges on the white (strokes along the fur flow)
             brk = (stroke_noise(P, R.flow, 210.0, 6.0, seed + 17) - 0.5) * 2
             w = w + cfg["white_break"] * brk * sstep(0.10, 0.4, w) * sstep(0.9, 0.6, w)
+        if "white_flame" in cfg:   # v2fixd: the white's edge breaks into fur tips along the flow at phone scale
+            wf_amp, wf_freq, wf_str = cfg["white_flame"]
+            wfl = np.tanh(2.0 * (stroke_noise(P, R.flow, wf_freq, wf_str, seed + 54) - 0.5) * 2)
+            w = w + wf_amp * wfl * sstep(0.02, 0.35, w) * sstep(0.98, 0.65, w)
         w = sstep(*cfg.get("white_edge", (0.35, 0.65)), w)
         pale = w
         # sheen on the black: warm brown lift on the up / key facing planes only
@@ -795,6 +821,10 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         h_amp, h_freq, h_str = cfg["hair"]
         hair = (stroke_noise(P, R.flow, h_freq, h_str, seed + 15) - 0.5) * 2
         lum = lum + h_amp * np.tanh(2.2 * hair)
+    if "locks" in cfg:   # v2fixd: fur clumps along the flow (about 1/freq across, stretch x longer), read at phone size
+        l_amp, l_freq, l_str = cfg["locks"]
+        lk = np.tanh(1.8 * (stroke_noise(P, R.flow, l_freq, l_str, seed + 53) - 0.5) * 2)
+        lum = lum + l_amp * lk * (1 - 0.6 * R.head) * (1 - lidm)
     if cfg.get("grain", 0.0) > 0:
         lum = lum + cfg["grain"] * (vnoise(P, 620.0, seed + 16) - 0.5) * 2
     col = col * lum[:, None]
