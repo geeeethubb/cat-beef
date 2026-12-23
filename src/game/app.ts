@@ -789,6 +789,9 @@ export async function startApp(): Promise<void> {
     if (ph === 'over' || ph === 'idle') return false
     pressRing?.press(kind, t, ph, stamp, performance.now())
     feed([{ kind, t, g: ++v2G }])
+    // V3 pass 1: a press the round answers with no event (a second DUCK in the reply: 8ff159c keeps the counter and
+    // emits nothing) still shows on Mango as his renewed squash (Director.press; null when the events acted it)
+    director.press(kind, t)
     pressRing?.settle(performance.now())
     hud.pad(kind)
     lessonWaitFrom = t
