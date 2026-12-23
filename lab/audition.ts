@@ -1,11 +1,15 @@
 // Blind A/B/C audition of Cash's chew voice (dev server only: lab/ is not in the production build). Reads the clips
 // tools/abc-audition.mjs rendered into captures/v2sound/abc/ (git-ignored) and plays them under shuffled letters.
-// The picks are kept in this tab only; nothing is recorded or sent.
+// The clips have opaque names and abc.json says only which kind each is, so nothing the page loads before the reveal
+// (its network log included) tells the versions apart; Reveal fetches key.json. The picks are kept in this tab only;
+// nothing is recorded or sent.
 
 interface Clip {
-  version: 'A' | 'B' | 'C'
   kind: 'voice' | 'mix'
   file: string
+}
+interface Keyed extends Clip {
+  version: 'A' | 'B' | 'C'
   lufs: number
   gainDb: number
 }
@@ -22,15 +26,16 @@ const DIR = '/captures/v2sound/abc/'
 const LETTERS = ['X', 'Y', 'Z'] as const
 const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T
 
-/** Each kind's own shuffle: knowing a letter in one says nothing about the other. */
-const order: Record<Clip['kind'], Array<Clip['version']>> = { voice: [], mix: [] }
+/** Each kind's own shuffle of its clips (files): knowing a letter in one says nothing about the other. */
+const order: Record<Clip['kind'], string[]> = { voice: [], mix: [] }
+let manifest: Manifest | null = null
 const picks: Partial<Record<Clip['kind'], string>> = {}
 let current: HTMLAudioElement | null = null
 let queue: Array<() => void> = []
 
 function shuffle(): void {
   for (const kind of ['voice', 'mix'] as const) {
-    const v: Array<Clip['version']> = ['A', 'B', 'C']
+    const v = (manifest?.clips ?? []).filter((c) => c.kind === kind).map((c) => c.file)
     for (let i = v.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       ;[v[i], v[j]] = [v[j]!, v[i]!]
@@ -61,9 +66,9 @@ function span(m: Manifest): { from: number; to: number } {
 
 function play(m: Manifest, kind: Clip['kind'], letter: number, done?: () => void): void {
   stop()
-  const clip = m.clips.find((c) => c.kind === kind && c.version === order[kind][letter])
-  if (!clip) return
-  const a = new Audio(DIR + clip.file)
+  const file = order[kind][letter]
+  if (!file) return
+  const a = new Audio(DIR + file)
   const { from, to } = span(m)
   const btn = document.querySelector(`button.play[data-kind="${kind}"][data-i="${letter}"]`)
   btn?.classList.add('on')
@@ -90,10 +95,21 @@ function playAll(m: Manifest, kind: Clip['kind']): void {
   steps[0]!()
 }
 
-function reveal(m: Manifest): void {
+async function reveal(): Promise<void> {
+  let key: Keyed[]
+  try {
+    const r = await fetch(DIR + 'key.json', { cache: 'no-store' })
+    if (!r.ok) throw new Error(String(r.status))
+    key = ((await r.json()) as { clips: Keyed[] }).clips
+  } catch {
+    $('#table').innerHTML = '<tr><td>No key.json next to the clips: run tools/abc-audition.mjs again.</td></tr>'
+    $('#answer').classList.remove('hidden')
+    return
+  }
   const rows = (['voice', 'mix'] as const).flatMap((kind) =>
     LETTERS.map((L, i) => {
-      const c = m.clips.find((x) => x.kind === kind && x.version === order[kind][i])!
+      const c = key.find((x) => x.file === order[kind][i])
+      if (!c) return `<tr><td>${kind}</td><td>${L}</td><td colspan="4">not in key.json</td></tr>`
       const picked = picks[kind] === L ? 'your pick' : ''
       return `<tr><td>${kind}</td><td>${L}</td><td><b>${c.version}</b></td><td>${c.lufs.toFixed(1)} LUFS</td><td>${c.gainDb.toFixed(1)} dB</td><td>${picked}</td></tr>`
     }),
@@ -108,6 +124,7 @@ async function main(): Promise<void> {
     const r = await fetch(DIR + 'abc.json', { cache: 'no-store' })
     if (!r.ok) throw new Error(String(r.status))
     m = (await r.json()) as Manifest
+    manifest = m
   } catch {
     const e = $('#err')
     e.classList.remove('hidden')
@@ -147,7 +164,7 @@ async function main(): Promise<void> {
     stop()
     shuffle()
   }
-  $('#reveal').onclick = () => reveal(m)
+  $('#reveal').onclick = () => void reveal()
 }
 
 void main()

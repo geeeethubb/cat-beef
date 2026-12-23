@@ -11,15 +11,19 @@
 // measured with ffmpeg's EBU R128 filter and attenuated to the quietest clip's integrated loudness of its kind, so no
 // version wins by being louder.
 // The clips, a loudness table and the manifest lab/audition.html reads are written to captures/v2sound/abc/
-// (git-ignored; nothing here is committed).
+// (git-ignored; nothing here is committed). The clips get opaque random names (clip-<hex>.wav) and abc.json lists
+// them in a shuffled order with no version or gain, so neither the page nor its network log can unblind them; the
+// answer is in key.json, which the page fetches only when Reveal is pressed. The raw renders, the calls and the
+// debug logs go to the work/ folder under it.
 //
 //   npx vite --port 5173            (the dev server; lab/audition.html is served by it only)
 //   node tools/abc-audition.mjs [--base http://localhost:5173] [--plan loss] [--seed 7] [--to 17000]
 //   then open http://localhost:5173/lab/audition.html
 import { chromium } from '@playwright/test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => {
@@ -32,7 +36,10 @@ const plan = args.plan ?? 'loss'
 const seed = Number(args.seed ?? 7)
 const to = Number(args.to ?? 17000)
 const out = args.out ?? 'captures/v2sound/abc'
-mkdirSync(out, { recursive: true })
+const work = join(out, 'work')
+mkdirSync(work, { recursive: true })
+// the last run's clips (and any named by their version) would give the answer away
+for (const f of readdirSync(out)) if (/\.wav$/.test(f)) rmSync(join(out, f))
 
 /** Cash's chew voice in each version (the isolated render keeps only these cues). */
 const VOICE = { A: ['lawu'], B: ['cashPhrase'], C: ['cashPhrase'] }
@@ -53,7 +60,7 @@ for (const v of ['A', 'B', 'C']) {
   const calls = await page.evaluate(() => window.__catbeef.audioCalls())
   const ids = new Set(calls.filter((c) => c.m === 'play' && VOICE[v].includes(c.cue)).map((c) => c.id))
   const voiceCalls = calls.filter((c) => (c.m === 'play' && ids.has(c.id)) || (c.m === 'stop' && ids.has(c.id)) || c.m === 'tell' || c.m === 'stopAll')
-  writeFileSync(join(out, `calls-${plan}-s${seed}-${v}.json`), JSON.stringify(voiceCalls, null, 1))
+  writeFileSync(join(work, `calls-${plan}-s${seed}-${v}.json`), JSON.stringify(voiceCalls, null, 1))
   const voiceB64 = await lab.evaluate(async ([ms, log]) => {
     const off = await import('/src/audio/offline.ts')
     const rec = await import('/src/audio/record.ts')
@@ -65,7 +72,7 @@ for (const v of ['A', 'B', 'C']) {
   }, [to, voiceCalls])
   const mixB64 = await page.evaluate(async ([a, b]) => window.__catbeef.renderAudio(a, b), [0, to])
   for (const [kind, b64] of [['voice', voiceB64], ['mix', mixB64]]) {
-    const raw = join(out, `raw-${plan}-s${seed}-${v}-${kind}.wav`)
+    const raw = join(work, `raw-${plan}-s${seed}-${v}-${kind}.wav`)
     writeFileSync(raw, Buffer.from(b64, 'base64'))
     clips.push({ version: v, kind, raw })
   }
@@ -76,7 +83,7 @@ for (const v of ['A', 'B', 'C']) {
   }
   const debug = await page.evaluate(() => (window.__catbeefAudioDebug?.log ?? []).filter((l) => l.ctx === 'offline'))
   const voice = debug.filter((l) => VOICE[v].includes(l.cue) && !l.skipped)
-  writeFileSync(join(out, `debug-${plan}-s${seed}-${v}.json`), JSON.stringify(debug, null, 1))
+  writeFileSync(join(work, `debug-${plan}-s${seed}-${v}.json`), JSON.stringify(debug, null, 1))
   clips.filter((c) => c.version === v).forEach((c) => (c.voices = voice.length))
   await page.close()
 }
@@ -98,7 +105,7 @@ for (const kind of ['voice', 'mix']) {
   const target = Math.min(...set.map((c) => c.before.I))
   for (const c of set) {
     c.gainDb = target - c.before.I
-    c.file = `${plan}-s${seed}-${c.version}-${kind}.wav`
+    c.file = `clip-${randomBytes(6).toString('hex')}.wav`
     spawnSync('ffmpeg', ['-hide_banner', '-v', 'error', '-y', '-i', c.raw, '-af', `volume=${c.gainDb.toFixed(2)}dB`, '-c:a', 'pcm_s16le', join(out, c.file)])
     c.after = r128(join(out, c.file))
     rows.push(`| ${c.version} | ${kind} | ${c.before.I.toFixed(1)} | ${c.gainDb.toFixed(1)} | ${c.after.I.toFixed(1)} | ${c.after.LRA.toFixed(1)} | ${c.after.peak.toFixed(1)} | ${c.voices} |`)
@@ -112,9 +119,10 @@ const table = [
   '|---|---|---|---|---|---|---|---|',
   ...rows,
 ].join('\n')
-writeFileSync(join(out, 'loudness.md'), table + '\n')
-writeFileSync(
-  join(out, 'abc.json'),
-  JSON.stringify({ plan, seed, toMs: to, made: new Date().toISOString(), chews, clips: clips.map((c) => ({ version: c.version, kind: c.kind, file: c.file, lufs: c.after.I, gainDb: c.gainDb })) }, null, 1),
-)
+writeFileSync(join(work, 'loudness.md'), table + '\n')
+// what the page may know before the reveal: the round and the clips (kind and opaque file), in a random order
+const blind = clips.map((c) => ({ kind: c.kind, file: c.file, r: randomBytes(4).readUInt32LE(0) })).sort((a, b) => a.r - b.r)
+writeFileSync(join(out, 'abc.json'), JSON.stringify({ plan, seed, toMs: to, made: new Date().toISOString(), chews, clips: blind.map(({ kind, file }) => ({ kind, file })) }, null, 1))
+// the answer, fetched on Reveal
+writeFileSync(join(out, 'key.json'), JSON.stringify({ clips: clips.map((c) => ({ file: c.file, version: c.version, kind: c.kind, lufs: c.after.I, gainDb: c.gainDb })) }, null, 1))
 console.log(table)
