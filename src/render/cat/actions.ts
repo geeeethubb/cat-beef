@@ -725,6 +725,12 @@ const defs = {
       // longer foreleg
       if (hits) p.rear = Math.max(p.rear, Bp.riseK * (mode === 'play' ? 0.7 : 1) * Math.max(antic * 0.5, into))
       p.rot('spine', 0, 6 * into, 0)
+      // neck and head turn back against the chest's twist and the chin comes down onto his target, so his face stays
+      // open to the lens through the reach (the cat you play: eyes and the grin on screen, not the back of his head
+      // with the nose to the sky)
+      const face = into * actingV2.bap.faceLensK
+      const lens = a.lensSide * face
+      p.rot('neck', 10 * face, 10 * lens, 0).rot('head', 8 * face, 14 * lens, 0)
       if (mode === 'play') p.morph('smug', 0.6 * into).lids(0.25 * into).ears(-0.2 * into, 0, 6 * into)
       else p.morph('snarl', 0.8 * into).lids(0.15 * into).ears(0.5 * into, 0.2 * into)
       if (mode === 'clack') {

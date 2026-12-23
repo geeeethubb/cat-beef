@@ -411,6 +411,14 @@ export function createV2(ctx: V2Ctx): V2Part {
         announce(text)
         return
       }
+      case 'playBap':
+        // the lesson's free bap landed (the title tap is one): its "Bap him!" line has done its job and would read as
+        // "bap again" for the rest of the beat; the callout answers it
+        if (e.first && lessonStep === 'bap') {
+          lessonLine = ''
+          setHint('', -Infinity)
+        }
+        break
       case 'struck':
         play(vignette, [{ opacity: 0 }, { opacity: 1, offset: 0.14 }, { opacity: 0 }], { duration: 460, easing: 'ease-out' })
         break

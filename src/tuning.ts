@@ -318,9 +318,10 @@ export const actingV2 = {
    * at contactMs, holdMs on the cheek (the pose pause is the light preset), retract by retractMs, settled by resumeMs.
    * Clack: the pad meets the shield and bounces back over bounceMs, the body staggers. Whiff: the paw reaches
    * reachMs, holds (the whiff event's holdMs) and drops. A hitting swat draws up drawUpM and arcs over arcUpM (m) so it
-   * comes down onto the cheek, and the front of the body rises into it (riseK of the rear-up).
+   * comes down onto the cheek, and the front of the body rises into it (riseK of the rear-up). faceLensK: how far his
+   * neck and head turn back to the lens (and the chin down onto the target) through the reach (0: none).
    */
-  bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.035, arcUpM: 0.08, riseK: 0.35 },
+  bap: { anticipationMs: 40, contactMs: 90, holdMs: 40, retractMs: 280, resumeMs: 520, bounceMs: 130, reachMs: 95, drawUpM: 0.035, arcUpM: 0.08, riseK: 0.35, faceLensK: 1 },
   /** Pancake (perfect and early duck): flat in squashMs, held for holdMs, up in riseMs; chest and haunches drop (m). */
   pancake: { squashMs: 50, holdMs: 360, riseMs: 180, dropM: 0.112, pelvisDropM: 0.08 },
   /**
