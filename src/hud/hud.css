@@ -586,7 +586,12 @@
 }
 
 /* Title prewarm (Hud.warm): the fight widgets painted once at 1 % so the GPU builds their pipelines before the
-   fight (the finisher ring's first open stalled the GPU thread 100-110 ms on them at 4x CPU). */
+   fight (the finisher ring's first open stalled the GPU thread 100-110 ms on them at 4x CPU). The nerve bar too
+   (R2-05/R3-05): its first raster after the title tap was most of the V2 fight's start stall. Warmed, the GPU raster
+   in the 1.2 s after the tap fell from 670-970 ms to 170-310 ms (largest flush 160-290 ms to 65-105 ms) and the cold
+   first tap's worst frame gap from 267-283 ms to 117-200 ms (headless Edge on a shared desktop GPU, interleaved runs,
+   three or four each; not a phone). */
+.cbh[data-warm='1'] .cbh-bar,
 .cbh[data-warm='1'] .cbh-counter,
 .cbh[data-warm='1'] .cbh-bap,
 .cbh[data-warm='1'] .cbh-fin,
