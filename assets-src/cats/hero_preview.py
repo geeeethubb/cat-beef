@@ -46,7 +46,7 @@ node, L = anatomy.build_body(J, variant, round_body=opt["round"], round_head=bui
 if head_only:
     grid = sdf.Grid((-0.095, 0.235, 0.15), (0.095, 0.45, 0.345), voxel)
 else:
-    grid = sdf.Grid((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34), voxel)
+    grid = sdf.Grid(*build.HERO_GRID, voxel)
 f = sdf.evaluate(node, grid)
 print("[preview] grid", grid.shape, "eval %.1fs" % (time.perf_counter() - t0))
 high, _ = mesher.build_high("high", f, grid, smooth_iters=3)
@@ -62,9 +62,20 @@ if smooth:
     bl.shade_smooth(high.data)
 else:
     tris = int(opt["hero_tris"]) if not head_only else int(int(opt["hero_tris"]) * 0.45)
-    w = build.hero_detail_weights(mesher.verts_gl(high))
+    w = build.hero_detail_weights(mesher.verts_gl(high), L, build.hero_weight_cfg(opt))
     n = mesher.decimate(high, tris, detail=w, detail_factor=float(opt["hero_detail"]), symmetric=False)
     bl.shade_flat(high.data)
     print("[preview] tris", n, "facets", mesher.facet_stats(high))
+    import numpy as np
+    Pg = mesher.verts_gl(high)
+    cen = Pg[bl.tris_np(high.data)].mean(1)
+    area = 0.5 * np.linalg.norm(np.cross(*(Pg[bl.tris_np(high.data)][:, 1:] - Pg[bl.tris_np(high.data)][:, :1]).transpose(1, 0, 2)), axis=1)
+    head = (cen[:, 2] > 0.17) & (cen[:, 1] > 0.24)
+    paws = cen[:, 1] < 0.04
+    tail = (cen[:, 2] < -0.215) & (cen[:, 1] > 0.2)
+    rest = ~(head | paws | tail)
+    for k, m in (("head", head), ("paws", paws), ("tail", tail), ("body", rest)):
+        print("[preview] region %-5s tris %5d  area cm2 median %.3f p90 %.3f max %.2f" % (
+            k, m.sum(), np.median(area[m]) * 1e4, np.percentile(area[m], 90) * 1e4, area[m].max() * 1e4))
 preview.render_views(out, tag, views=tuple(views), res=(640, 640))
 print("[preview] wrote", os.path.join(out, tag + "_sheet.png"))

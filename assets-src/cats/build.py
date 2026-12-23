@@ -2,16 +2,17 @@
 
   blender -b --factory-startup --python-exit-code 1 -P assets-src/cats/build.py -- [--only mango,cash,base] [--voxel 1.5] [--tris 6800]
           [--dump_maps]   (also cache the bakes in _build/cache/ for repaint.py)
-          [--profile hero|classic] [--hero_tris 12000] [--hero_res 2048] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
-          [--round_head_cash 0.32] [--tail_fluff 0.8] [--facet 0.8] [--hero_detail 0.15] [--hero_mesh facets|planes]
-          [--base_profile hero|classic] [--base_tris 9000] [--base_res 1024] [--base_ss 2]
+          [--profile hero|classic] [--hero_tris 7000] [--hero_res 1536] [--hero_ss 1] [--round 0.85] [--round_head 0.45]
+          [--round_head_cash 0.22] [--tail_fluff 0.8] [--facet 0.9] [--hero_detail 0.40] [--hero_mesh facets|planes]
+          [--hero_w "body=0.02,face=0.45"] [--base_profile hero|classic] [--base_tris 6000] [--base_res 512] [--base_ss 2]
 
 Profiles: with --profile hero (the default) every cat is built on rounded volumes cut into irregular facets: about
 --hero_tris body triangles for mango.glb and cash.glb (--hero_res coats), --base_tris for cat_base.glb (the sleeper
 and the spectators, --base_res coats). The decimation is asymmetric, the face and ears densest; every triangle is
 its own facet, shaded from smooth normals that the runtime blends with the facet normal (primitive extras cbFacet).
-The hero anatomy adds a soft brow, round forehead and face mass, cheek ruffs, a tufted tail and (the fighters
-only) the fight hackles; Cash keeps crisper head planes (--round_head_cash) and a wedge face. --hero_mesh planes
+The hero anatomy is lean and leggy (a deep narrow chest, a tucked waist, slim tapering legs, round paws) with a
+soft brow, round forehead and face mass, cheek and chest ruffs, a bushy tail of fur locks and (the fighters only)
+hackle fins that the 'hackles' morph raises; Cash keeps crisper head planes (--round_head_cash) and a wedge face. --hero_mesh planes
 restores the earlier planarized small-plane hero mesh; --base_profile classic or --profile classic the designed-plane
 meshes (cat_base then shares its UV layout with a classic mango.glb).
 
@@ -49,9 +50,9 @@ def tick(key, t0):
 def parse_args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     opt = {"only": "base,mango,cash", "voxel": 1.5, "tris": 6800, "res": 1024, "ss": 2, "profile": "hero",
-           "hero_tris": 12000, "hero_res": 2048, "hero_ss": 1, "base_tris": 9000, "base_res": 1024, "base_ss": 2,
-           "base_profile": "hero", "round": 0.85, "round_head": 0.45, "round_head_cash": 0.32, "tail_fluff": 0.8,
-           "facet": 0.8, "hero_detail": 0.15, "hero_mesh": "facets"}
+           "hero_tris": 7000, "hero_res": 1536, "hero_ss": 1, "base_tris": 6000, "base_res": 512, "base_ss": 2,
+           "base_profile": "hero", "round": 0.85, "round_head": 0.45, "round_head_cash": 0.22, "tail_fluff": 0.8,
+           "facet": 0.9, "hero_detail": 0.40, "hero_mesh": "facets", "hero_w": ""}
     i = 0
     while i < len(a):
         k = a[i].lstrip("-")
@@ -88,20 +89,96 @@ def hero_round_head(opt, variant):
     return opt["round_head_cash"] if variant == "cash" else opt["round_head"]
 
 
-def hero_detail_weights(P, L=None):
-    """Keep-detail weights of the hero facets (glTF): the face and ears densest, then the head, the paws (toes), the
-    body the coarsest, so the body planes are big enough to read at the game's lenses (art 02, 08, 12). With the
+# keep-detail weights of the hero facets by region (--hero_w "face=0.7,body=0.1" overrides for experiments)
+HERO_DETAIL = {"body": 0.02, "paws": 0.20, "head": 0.30, "face": 0.45, "ears": 0.50, "slot": 0.92, "eyes": 0.80}
+
+
+def hero_weight_cfg(opt):
+    cfg = dict(HERO_DETAIL)
+    for kv in str(opt.get("hero_w") or "").split(","):
+        if "=" in kv:
+            k, v = kv.split("=")
+            cfg[k.strip()] = float(v)
+    return cfg
+
+
+def hero_detail_weights(P, L=None, cfg=None):
+    """Keep-detail weights of the hero facets (glTF): the face densest (eye windows and the mouth slot at full
+    density, so the eyeballs, lids and teeth fit), then the head and ears, the paws, the body the coarsest: the
+    body planes are a few square centimetres, big enough to read at the game's lenses (art 02, 08, 12). With the
     landmarks L the mouth slot keeps full density to its corners: coarse triangles there bridged the slot, and the
     open jaw stretched them into dark fur walls at the corners of the gape."""
-    w = mesher.detail_weights(P)
+    c = dict(HERO_DETAIL, **(cfg or {}))
+    hc = np.array([0.0, 0.337, 0.25])
+    d = np.linalg.norm((P - hc) / np.array([0.075, 0.07, 0.08]), axis=1)
+    head = mesher._sstep(1.05, 0.85, d)
+    face = mesher._sstep(0.235, 0.27, P[:, 2]) * head
+    ears = (P[:, 1] > 0.375) * mesher._sstep(0.015, 0.03, np.abs(P[:, 0])) * (P[:, 2] > 0.17)
     paws = mesher._sstep(0.05, 0.03, P[:, 1])
-    w = np.maximum(w, paws * 0.55)
+    w = np.maximum.reduce([np.full(len(P), c["body"]), paws * c["paws"], head * c["head"], face * c["face"], ears * c["ears"]])
     if L is not None:
         rel = P - L["slot_H"]
         sa, sb = rel @ L["slot_n"], rel @ L["slot_f"]
         slot = (np.abs(sa) < 0.007) & (np.abs(P[:, 0]) < L["slot_w"] + 0.008) & (sb > L["slot_back"] - 0.004) & (P[:, 2] > 0.2)
-        w = np.where(slot, 0.92, w)
+        w = np.where(slot, c["slot"], w)
+        x, y, z = P[:, 0], P[:, 1], P[:, 2]
+        win = np.minimum(anatomy.Almond(L, "L").fn(x, y, z), anatomy.Almond(L, "R").fn(x, y, z))
+        w = np.maximum(w, c["eyes"] * mesher._sstep(0.006, 0.0025, win))
     return np.minimum(0.92, w)
+
+
+def make_hackle_fins(sample, variant):
+    """The fight-hackle fins (parts.hackle_fins) as their own object, standing (raised) for the UV atlas and the
+    attribute bakes; join_hackle_fins puts them into the body at rest before the rig. Their raised positions, base
+    skin points and fin ids ride along as POINT attributes (fin_up, fin_base, fin) for the weights and the 'hackles'
+    shape key; strip_fin_attrs removes them before export."""
+    d = parts.hackle_fins(sample, variant)
+    fo = bl.obj_from_gl("hackles", d["up"], d["faces"])
+    me = fo.data
+    a = me.attributes.new("fin", "FLOAT", "POINT")
+    a.data.foreach_set("value", np.ascontiguousarray(d["ids"], np.float32))
+    bake.add_point_vec_attr(fo, "fin_up", gl_to_bl(d["up"]))
+    bake.add_point_vec_attr(fo, "fin_base", gl_to_bl(d["base"]))
+    bake.add_point_vec_attr(fo, "fin_rest", gl_to_bl(d["verts"]))
+    bake.add_point_vec_attr(fo, "aux", np.zeros((len(d["verts"]), 3)))
+    planes.set_smooth_normals(fo)
+    return fo, {"fins": int(d["count"]), "tris": len(d["faces"]), "verts": int(len(d["verts"]))}
+
+
+def _fin_rest(fo):
+    me = fo.data
+    r = np.empty(len(me.vertices) * 3, np.float32)
+    me.attributes["fin_rest"].data.foreach_get("vector", r)
+    return r.reshape(-1, 3).astype(np.float64)
+
+
+def fins_to_rest(fo):
+    """Fins back inside the back (before the AO bake and the join)."""
+    bl.set_verts(fo.data, _fin_rest(fo))
+
+
+def join_hackle_fins(body, fo):
+    """Join the fins (at rest) into the body mesh: one primitive, one draw call, the 'hackles' key raises them."""
+    fins_to_rest(fo)
+    a = fo.data.attributes.get("fin_rest")
+    if a is not None:
+        fo.data.attributes.remove(a)
+    bl.make_active(body, also_select=[fo])
+    bpy.ops.object.join()
+    return body
+
+
+def strip_fin_attrs(body):
+    for nm in ("fin", "fin_up", "fin_base"):
+        a = body.data.attributes.get(nm)
+        if a is not None:
+            body.data.attributes.remove(a)
+
+
+# SDF sampling boxes (glTF metres, lo and hi corners). The hero tail plume reaches z -0.388 and y 0.580 at rest: the
+# classic box cut it off flat there (two 30-37 cm² caps on the back and top of the tail)
+CLASSIC_GRID = ((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34))
+HERO_GRID = ((-0.1, -0.004, -0.405), (0.1, 0.60, 0.34))
 
 
 def build_geometry(J, geo_variant, opt, anat=None, hero=False):
@@ -109,12 +186,25 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
     anat = anat or geo_variant
     if hero:
         node, L = anatomy.build_body(J, anat, round_body=opt["round"], round_head=hero_round_head(opt, anat), tail_fluff=opt["tail_fluff"],
-                                     hero=True, hackles=geo_variant in ("mango", "cash"))
+                                     hero=True)
     else:
         node, L = anatomy.build_body(J, anat)
-    grid = sdf.Grid((-0.1, -0.004, -0.355), (0.1, 0.54, 0.34), opt["voxel"])
+    grid = sdf.Grid(*(HERO_GRID if hero else CLASSIC_GRID), opt["voxel"])
     f = sdf.evaluate(node, grid)
     tick(geo_variant + ".sdf_eval", t0)
+
+    # sampler for the chain guide and the hackle fins (trilinear on the grid)
+    def sample(Q):
+        g = (Q - grid.lo[None, :]) / grid.h
+        i0 = np.clip(np.floor(g).astype(int), 0, np.array(grid.shape) - 2)
+        fr = g - i0
+        acc = 0.0
+        for dx in (0, 1):
+            for dy in (0, 1):
+                for dz in (0, 1):
+                    wgt = (fr[:, 0] if dx else 1 - fr[:, 0]) * (fr[:, 1] if dy else 1 - fr[:, 1]) * (fr[:, 2] if dz else 1 - fr[:, 2])
+                    acc = acc + wgt * f[i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
+        return acc
     t0 = time.perf_counter()
     high, _ = mesher.build_high("high_" + geo_variant, f, grid, smooth_iters=3)
     tick(geo_variant + ".extract", t0)
@@ -128,7 +218,7 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
         # irregular facets: collapse decimation without the X mirror (the mirror left non-manifold fins on the
         # midline), the face, ears and toes densest, the body the coarsest, so the planes differ in angle enough
         # for the runtime facet blend to show them (art 02, 08, 12: big crisp planes on the body)
-        w = hero_detail_weights(mesher.verts_gl(low), L)
+        w = hero_detail_weights(mesher.verts_gl(low), L, hero_weight_cfg(opt))
         n = mesher.decimate(low, hero_profile(opt, geo_variant)["tris"], detail=w, detail_factor=float(opt["hero_detail"]),
                             symmetric=False)
     else:
@@ -155,19 +245,6 @@ def build_geometry(J, geo_variant, opt, anat=None, hero=False):
         REPORT[geo_variant]["planes"] = planes.planarize_body(low, L)
         planes.set_region_normals(low)      # one shared normal per designed plane (custom split normals)
     tick(geo_variant + ".planes", t0)
-
-    # sampler for the chain guide (trilinear on the grid)
-    def sample(Q):
-        g = (Q - grid.lo[None, :]) / grid.h
-        i0 = np.clip(np.floor(g).astype(int), 0, np.array(grid.shape) - 2)
-        fr = g - i0
-        acc = 0.0
-        for dx in (0, 1):
-            for dy in (0, 1):
-                for dz in (0, 1):
-                    wgt = (fr[:, 0] if dx else 1 - fr[:, 0]) * (fr[:, 1] if dy else 1 - fr[:, 1]) * (fr[:, 2] if dz else 1 - fr[:, 2])
-                    acc = acc + wgt * f[i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
-        return acc
 
     return low, L, sample
 
@@ -444,6 +521,11 @@ def set_material(ob, mat):
 def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=False):
     """Everything up to (and including) bakes for one geometric variant."""
     body, L, sample = build_geometry(J, geo_variant, opt, anat=anat, hero=hero)
+    # the fighters' hackle fins: their own UV islands, standing for the attribute bakes (at rest they are slivers
+    # inside the back); back to rest before the AO bake, so the back's AO never sees them
+    fins = None
+    if hero and geo_variant in ("mango", "cash"):
+        fins, REPORT[geo_variant]["hackle_fins"] = make_hackle_fins(sample, anat)
     t0 = time.perf_counter()
     eyes = {s: make_part("eye_" + s, parts.eyeball(L, s), smooth=True) for s in ("L", "R")}
     lids = {s: make_part("lid_" + s, parts.lid(L, s), smooth=True) for s in ("L", "R")}
@@ -465,21 +547,25 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
     bake.add_face_centroid_attr(body)
     if body.data.attributes.get("cc") is None:   # hero facets: every triangle is its own plane for the painter
         bake.add_face_centroid_attr(body, "cc")
-    for o in (lids["L"], lids["R"], mouth):
+    for o in (lids["L"], lids["R"], mouth) + ((fins,) if fins is not None else ()):
         bake.add_face_centroid_attr(o)
         bake.add_face_centroid_attr(o, "cc")
-    uvinfo = unwrap_atlas(body, [(lids["L"], 1.6), (lids["R"], 1.6), (mouth, 1.4)], L)
+    extras = [(lids["L"], 1.6), (lids["R"], 1.6), (mouth, 1.4)] + ([(fins, 1.0)] if fins is not None else [])
+    uvinfo = unwrap_atlas(body, extras, L)
     REPORT[geo_variant]["uv"] = uvinfo
     tick(geo_variant + ".uv", t0)
     # bakes
     t0 = time.perf_counter()
-    targets = [body, lids["L"], lids["R"], mouth]
+    targets = [body, lids["L"], lids["R"], mouth] + ([fins] if fins is not None else [])
     occl = [eyes["L"], eyes["R"]]
     wh.hide_render = True
     ss = hero_profile(opt, geo_variant)["ss"] if hero else opt["ss"]
     res = hero_profile(opt, geo_variant)["res"] if hero else opt["res"]
+    before_ao = (lambda: fins_to_rest(fins)) if fins is not None else None
     maps, bt = bake.bake_maps(targets, occl, res=res * ss, margin=12 * ss * res // 1024, ao_samples=int(opt.get("ao_spp", 128)),
-                              ao_distance=0.055)
+                              ao_distance=0.055, before_ao=before_ao)
+    if fins is not None:
+        REPORT[geo_variant]["fin_texels"] = fin_texel_ao(fins, maps)
     wh.hide_render = False
     T.update({geo_variant + "." + k: v for k, v in bt.items()})
     tick(geo_variant + ".bakes", t0)
@@ -487,7 +573,37 @@ def build_variant_geometry(J, C, geo_variant, opt, with_chain, anat=None, hero=F
         t0 = time.perf_counter()
         coatpaint.dump_maps(geo_variant, maps, L)   # _build/cache/: repaint.py paints from these
         tick(geo_variant + ".dump_maps", t0)
-    return dict(body=body, L=L, eyes=eyes, lids=lids, mouth=mouth, whiskers=wh, chain=chain, maps=maps)
+    return dict(body=body, L=L, eyes=eyes, lids=lids, mouth=mouth, whiskers=wh, chain=chain, maps=maps, fins=fins)
+
+
+def fin_texel_ao(body, maps):
+    """The AO of the fin texels (baked at rest, inside the back: black) from their height on the raised fin: dark at
+    the base where the fin leaves the fur, light at the tip. Fin texels are found by their baked face centroid
+    (the fc attribute, stored at rest)."""
+    fid, up, base = rig.fin_data(body)
+    me = body.data
+    tri = bl.tris_np(me)
+    fin_face = np.nonzero(fid[tri[:, 0]] > 0)[0]
+    fcs = np.empty(len(me.polygons) * 3, np.float32)
+    me.attributes["fc"].data.foreach_get("vector", fcs)
+    fcs = fcs.reshape(-1, 3)
+    key = {tuple(np.round(fcs[f] * 2e4).astype(np.int64)): f for f in fin_face.tolist()}
+    fc = maps["fc"][..., :3].reshape(-1, 3)
+    mask = maps["mask"].ravel()
+    cand = np.nonzero(mask)[0]
+    q = np.round(fc[cand] * 2e4).astype(np.int64)
+    face = np.array([key.get(tuple(v), -1) for v in q])
+    hit = cand[face >= 0]
+    if len(hit) == 0:
+        return 0
+    pos = bl_to_gl(maps["position"][..., :3].reshape(-1, 3)[hit].astype(np.float64))
+    b = base[tri[face[face >= 0], 0]]
+    h = np.linalg.norm(pos - b, axis=1)
+    t = np.clip(h / 0.022, 0.0, 1.0)
+    ao = maps["ao"].reshape(-1, 4).copy()
+    ao[hit, :3] = (0.50 + 0.48 * t)[:, None]
+    maps["ao"] = ao.reshape(maps["ao"].shape)
+    return int(len(hit))
 
 
 def rig_variant(G, J, C, smooth_iters=2):
@@ -497,6 +613,7 @@ def rig_variant(G, J, C, smooth_iters=2):
     tick("weights", t0)
     t0 = time.perf_counter()
     rig.shape_keys(G["body"], G["L"], J)
+    strip_fin_attrs(G["body"])
     tick("shape_keys", t0)
     for o in [G["body"], G["eyes"]["L"], G["eyes"]["R"], G["lids"]["L"], G["lids"]["R"], G["mouth"], G["whiskers"]]:
         rig.bind(o, rg)
@@ -581,6 +698,10 @@ def main():
                                     "glb": "cash.glb" if coat == "cash" else ("mango.glb" if coat == "mango" else "cat_base.glb")}
             tick("paint." + coat, t1)
         tick(geo + ".paint_all", t0)
+        if G.get("fins") is not None:   # the fins join the body at rest (one primitive, one draw call)
+            join_hackle_fins(G["body"], G["fins"])
+            G["fins"] = None
+            REPORT[geo]["body_tris"] = bl.tri_count(G["body"].data)
         rg = rig_variant(G, J, C, smooth_iters=5 if hero else 2)
         # materials + export per output
         for out_name in outs:

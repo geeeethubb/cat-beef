@@ -183,13 +183,13 @@ def mouth(L, hidden_rest=False):
     for s in (1.0, -1.0):
         base = _slot_point(L, s * 0.0118, t / 2 + 0.0022 + 0.0006 * hr, 0.0598 - 0.0030 * hr)
         tip = _slot_point(L, s * 0.0112, -t / 2 - 0.0026 + 0.0024 * hr, 0.0590 - 0.0030 * hr)
-        v, f, a = _cone(L, base, tip, 0.00235, seg=6, flat=0.8)
-        pieces.append((v, f, a, "head", a[:, 1] * 0.20 * hr))
+        v, f, a = _cone(L, base, tip, 0.00235 + 0.0004 * hr, seg=6, flat=0.8)
+        pieces.append((v, f, a, "head", a[:, 1] * 0.27 * hr))
         # lower canines
         base = _slot_point(L, s * 0.0090, -t / 2 - 0.0020 - 0.0006 * hr, 0.0560 - 0.0030 * hr)
         tip = _slot_point(L, s * 0.0094, t / 2 + 0.0012 - 0.0030 * hr, 0.0566 - 0.0030 * hr)
-        v, f, a = _cone(L, base, tip, 0.0019, seg=6, flat=0.8)
-        pieces.append((v, f, a, "jaw", a[:, 1] * 0.14 * hr))
+        v, f, a = _cone(L, base, tip, 0.0019 + 0.0003 * hr, seg=6, flat=0.8)
+        pieces.append((v, f, a, "jaw", a[:, 1] * 0.19 * hr))
     # incisors: small blocks between the canines
     for i in range(6):
         x = -0.0064 + i * 0.00256
@@ -273,8 +273,11 @@ def whiskers(L, per_side=4, seg=6):
             fk = k / (per_side - 1) - 0.5           # -0.5 .. 0.5 (top .. bottom)
             root = pad + np.array([s * 0.0105, 0.0042 - 0.0062 * (fk + 0.5), 0.0085 - 0.0018 * abs(fk)])
             length = 0.068 - 0.010 * abs(fk) + (0.006 if k == 1 else 0.0)
-            elev = math.radians(14 - 22 * (fk + 0.5))           # fan from up to down
-            yaw = math.radians(16 + 8 * (fk + 0.5))             # outward, slightly forward
+            # a fan from a little above level to down, swept out to the side: a whisker pointing forward and up off
+            # the pad was foreshortened toward the camera in 3/4 close-ups into a short pale stroke under the eye
+            # (a tear); swept to the side it reaches out past the cheek instead
+            elev = math.radians(6 - 22 * (fk + 0.5))
+            yaw = math.radians(-6 + 10 * (fk + 0.5))            # out to the side: the top one a little back
             d0 = normalize(np.array([s * math.cos(elev) * math.cos(yaw), math.sin(elev), math.cos(elev) * math.sin(yaw)]))
             droop = np.array([0.0, -1.0, -0.25])
             pts = []
@@ -337,3 +340,82 @@ def chain_guide(L, J, sdf_sample, n=24, offset=0.0068):
     for _ in range(2):
         pts = 0.5 * pts + 0.25 * (np.roll(pts, 1, 0) + np.roll(pts, -1, 0))
     return pts
+
+
+# ----------------------------------------------------------------------------- hackles
+
+def top_line(sample, x, z, y_hi=0.40, y_lo=0.16, step=0.0005):
+    """Height of the body's top surface over (x, z) from the SDF sampler (highest y inside)."""
+    x = np.atleast_1d(np.asarray(x, np.float64))
+    z = np.atleast_1d(np.asarray(z, np.float64))
+    ys = np.arange(y_hi, y_lo, -step)
+    Q = np.stack([np.repeat(x, len(ys)), np.tile(ys, len(x)), np.repeat(z, len(ys))], 1)
+    f = sample(Q).reshape(len(x), len(ys))
+    inside = f < 0
+    first = np.argmax(inside, axis=1)
+    return ys[first]
+
+
+def _fin_rows(variant):
+    """(x, z0, z1, count, height scale, outward tilt deg) of each row of fight hackles (art 02): a centre crest
+    from the withers back over the croup, a lower row either side of it."""
+    if variant == "cash":   # art 02: a tall ragged crest from behind the neck over the whole back
+        return [(0.0, 0.168, -0.178, 15, 1.0, 0.0), (0.018, 0.150, -0.150, 11, 0.72, 24.0), (-0.018, 0.137, -0.163, 11, 0.72, -24.0)]
+    return [(0.0, 0.142, -0.150, 12, 1.0, 0.0), (0.017, 0.122, -0.118, 8, 0.70, 22.0), (-0.017, 0.108, -0.132, 8, 0.70, -22.0)]
+
+
+def _fin_height(variant, z):
+    """Raised height of the crest along the back (m): tallest over the shoulders and mid-back."""
+    if variant == "cash":
+        return float(np.interp(z, [-0.18, -0.10, 0.0, 0.08, 0.17], [0.020, 0.032, 0.040, 0.036, 0.022]))
+    return float(np.interp(z, [-0.15, -0.08, 0.0, 0.07, 0.14], [0.012, 0.020, 0.027, 0.025, 0.015]))
+
+
+def hackle_fins(sample, variant, sink=0.0050, seed=5):
+    """Fight hackles (art 02) as fins of fur that the 'hackles' shape key raises out of the back.
+
+    Each fin is a closed, thin triangular blade: a base edge along the spine sunk `sink` under the skin and a tip.
+    At rest (key 0) the tip lies on the base edge, inside the body, so the back is flat and smooth; at 1 the
+    tip stands up and leans back out of the fur. Returns verts (rest), up (raised), faces, base (the skin point
+    over each fin's base, for the weights) and fin ids, all glTF."""
+    rng = np.random.default_rng(seed)
+    verts, up, faces, base, ids = [], [], [], [], []
+    k = 0
+    for x0, z0, z1, n, hs, tilt in _fin_rows(variant):
+        zs = np.linspace(z0, z1, n)
+        spacing = abs(z1 - z0) / max(n - 1, 1)
+        for i, zc in enumerate(zs):
+            zc = zc + rng.uniform(-0.18, 0.18) * spacing
+            x = x0 + (0.0035 * (1 if i % 2 else -1) if x0 == 0.0 else rng.uniform(-0.002, 0.002))
+            half = 0.5 * spacing * (1.15 if x0 == 0.0 else 1.0)
+            h = _fin_height(variant, zc) * hs * rng.uniform(0.82, 1.12)
+            lean = rng.uniform(0.45, 0.70)          # tip offset back / height (about 25-35 degrees)
+            ta = math.radians(tilt + rng.uniform(-6.0, 6.0))
+            out = np.array([math.sin(ta), math.cos(ta), 0.0])
+            ya, yb, ym = top_line(sample, [x, x, x], [zc + half, zc - half, zc])
+            A = np.array([x, ya - sink, zc + half])
+            B = np.array([x, yb - sink, zc - half])
+            S = np.array([x, ym, zc])                # skin over the middle of the base
+            T = S + out * h + np.array([0.0, 0.0, -lean * h])
+            T_rest = 0.5 * (A + B) - np.array([0.0, 0.003, 0.0])
+            lat = normalize(np.cross(B - A, T - A))
+            tb, tt = 0.0060, 0.0016
+            rest = [A + lat * tb / 2, A - lat * tb / 2, B + lat * tb / 2, B - lat * tb / 2, T_rest + lat * tt / 2, T_rest - lat * tt / 2]
+            raised = rest[:4] + [T + lat * tt / 2, T - lat * tt / 2]
+            o = len(verts)
+            verts += rest
+            up += raised
+            base += [S] * 6
+            ids += [k + 1] * 6
+            # A+ 0, A- 1, B+ 2, B- 3, T+ 4, T- 5; outward winding checked on the raised blade
+            tri = [(0, 2, 4), (1, 5, 3), (1, 0, 4), (1, 4, 5), (2, 3, 5), (2, 5, 4), (0, 1, 3), (0, 3, 2)]
+            Rr = np.array(raised)
+            cen = Rr.mean(0)
+            for a, b, c in tri:
+                nrm = np.cross(Rr[b] - Rr[a], Rr[c] - Rr[a])
+                if np.dot(nrm, (Rr[a] + Rr[b] + Rr[c]) / 3 - cen) < 0:
+                    b, c = c, b
+                faces.append((o + a, o + b, o + c))
+            k += 1
+    return {"verts": np.array(verts), "up": np.array(up), "faces": faces, "base": np.array(base), "ids": np.array(ids, np.float64),
+            "count": k}

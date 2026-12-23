@@ -105,8 +105,8 @@ def landmarks(J):
         L["ear_up_" + side] = up
         L["ear_fwd_" + side] = fwd
         L["ear_v_" + side] = v
-    L["ear_h"] = 0.0475
-    L["ear_pts"] = [(0.0, -0.0232), (0.0, 0.0282), (L["ear_h"], -0.0012)]  # (u, v): inner base, outer base, tip
+    L["ear_h"] = 0.0530
+    L["ear_pts"] = [(0.0, -0.0246), (0.0, 0.0298), (L["ear_h"], -0.0012)]  # (u, v): inner base, outer base, tip
     return L
 
 
@@ -208,9 +208,9 @@ def ear_node(L, side, variant):
     ear = Node("ear_" + side)
     ear.add(EarPlate(L, side, t_base=0.0124, t_tip=0.0058, rnd=0.0018))
     # inner-ear hollow (pink): deep cup that leaves a thick rim around it (art 01)
-    Bc = L["ear_B_" + side] + L["ear_up_" + side] * 0.0212 + L["ear_fwd_" + side] * 0.0098 + L["ear_v_" + side] * 0.0024
+    Bc = L["ear_B_" + side] + L["ear_up_" + side] * 0.0234 + L["ear_fwd_" + side] * 0.0101 + L["ear_v_" + side] * 0.0026
     R_c = np.stack([L["ear_v_" + side], L["ear_up_" + side], L["ear_fwd_" + side]])
-    ear.sub(Ellipsoid(Bc, (0.0138, 0.0245, 0.0098), R_c), 0.0022)
+    ear.sub(Ellipsoid(Bc, (0.0150, 0.0272, 0.0101), R_c), 0.0022)
     if variant == "cash" and side == "L":
         # the ragged double bite out of the outer edge near the tip (art 01)
         (u0, v0), (u1, v1) = L["ear_pts"][1], L["ear_pts"][2]
@@ -277,25 +277,221 @@ def _paw(paw, c, scale, toe_z, toe_r, toe_dx, toe_y, s, fore=True):
         paw.add(Gem(tc, toe_r, dirs=toe_dirs, shrink=0.97, k=0.001), 0.0022)
 
 
-def build_body(J, variant="base", round_body=0.0, round_head=None, tail_fluff=0.0, hero=False, hackles=None):
+def build_body(J, variant="base", round_body=0.0, round_head=None, tail_fluff=0.0, hero=False):
     """round_body / round_head: softening of the faceted primitives (sdf.ROUND) for the body and the head
     (0 = the authored planes; the hero cats use rounded volumes). tail_fluff: the tail keeps more of its girth
-    toward the tip (0 = the authored taper, 1 = the tip radius grows by about 60%). hero: the hero head and fur
-    (a soft brow shelf instead of the brow bars, no forehead knob, filled under-eyes, cheek ruffs, a tufted tail).
-    hackles: the fight crest along the spine (default: with hero; the fighters only, not the sleeper or spectators)."""
+    toward the tip (0 = the authored taper, 1 = the tip radius grows by about 60%; classic anatomy only). hero: the
+    lean hero anatomy (_build_hero_body): slim legs, a deep narrow chest, a bushy tail of fur locks, chest and cheek
+    ruffs and the hero head. The fight hackles are not part of the surface: build.make_hackle_fins adds fur fins to
+    the fighters that the 'hackles' morph raises out of the back."""
     try:
         _sdf.ROUND = float(round_body)
-        return _build_body(J, variant, float(round_body if round_head is None else round_head), float(tail_fluff), bool(hero),
-                           bool(hero if hackles is None else hackles))
+        return _build_body(J, variant, float(round_body if round_head is None else round_head), float(tail_fluff), bool(hero))
     finally:
         _sdf.ROUND = 0.0
 
 
-def _build_body(J, variant, round_head, tail_fluff, hero=False, hackles=False):
+# lean hero tail (art 02, 03, 08): a full brush to the end, the tip rounding off into a short plume
+HERO_TAIL_RADII = [0.0300, 0.0385, 0.0450, 0.0490, 0.0495, 0.0460, 0.0345]
+
+
+def _hero_torso(hv):
+    """Lean torso (art 02, 06, 08): a narrow chest whose keel sits at the elbows, the ribs rising into a tucked
+    waist, slim hips under a level back. The rest pose shows the legs from the elbow and the stifle down."""
+    torso = Node("torso")
+    rib_dirs = [((1, 0.05, 0), 0.985), ((-1, 0.05, 0), 0.985), (0, 1, 0), (0, -1, 0.1), (0, 0.2, 1), (0, 0.2, -1),
+                (0.72, 0.7, 0), (-0.72, 0.7, 0), (0.7, -0.7, 0.05), (-0.7, -0.7, 0.05),
+                (0.7, 0.1, 0.7), (-0.7, 0.1, 0.7), (0.7, 0.1, -0.7), (-0.7, 0.1, -0.7),
+                (0, 0.7, 0.7), (0, 0.7, -0.7), (0, -0.7, 0.7), (0, -0.7, -0.7),
+                (0.55, 0.55, 0.62), (-0.55, 0.55, 0.62), (0.55, -0.55, 0.62), (-0.55, -0.55, 0.62),
+                (0.55, 0.55, -0.62), (-0.55, 0.55, -0.62), (0.55, -0.55, -0.62), (-0.55, -0.55, -0.62)]
+    torso.add(Gem((0, 0.2150, 0.056), (0.0640 * hv, 0.0800, 0.110), dirs=rib_dirs, shrink=0.965, k=0.002))   # ribs
+    # the keel of the chest: deep and narrow between the elbows, its front the breastbone under the throat
+    keel = [((1, 0.0, 0), 0.97), ((-1, 0.0, 0), 0.97), (0, -1, 0.05), (0, 0.3, 1), (0, 1, 0), (0, 0, -1),
+            (0.7, -0.7, 0.1), (-0.7, -0.7, 0.1), (0.6, -0.45, 0.65), (-0.6, -0.45, 0.65), (0.7, 0.2, 0.7), (-0.7, 0.2, 0.7),
+            (0, -0.6, 0.8), (0, -0.7, -0.7)]
+    torso.add(Gem((0, 0.1720, 0.136), (0.0440 * hv, 0.0600, 0.0520), dirs=keel, shrink=0.965, k=0.002), 0.024)
+    torso.add(Gem((0, 0.2225, -0.068), (0.0520 * hv, 0.0500, 0.0900), dirs=26, shrink=0.965, k=0.002), 0.030)   # waist
+    torso.add(Gem((0, 0.1880, -0.110), (0.0360, 0.0205, 0.0500), dirs=14, shrink=0.95, k=0.002), 0.022)      # small pouch
+    torso.add(Gem((0, 0.2330, -0.182), (0.0575 * hv, 0.0485, 0.0780), dirs=rib_dirs, shrink=0.965, k=0.002), 0.030)  # croup
+    torso.add(TaperPrism((0, 0.2470, 0.118), (0, 0.2440, -0.212), 0.0320, 0.0280, n=6, up=(0, 1, 0), phase=0.0), 0.022)  # back
+    for s, side in _sides():   # flat flanks: long side planes over the ribs (art 02, 06)
+        torso.sub(Chisel((s * 0.0595 * hv, 0.212, 0.045), (s, 0.06, 0.03), (s * 0.0640 * hv, 0.212, 0.045), (0.014, 0.050, 0.080)), 0.004)
+    return torso
+
+
+def _hero_foreleg(J, s, side, hv):
+    """Slim foreleg (art 02, 03, 06): shoulder and triceps close to the ribs, a long straight forearm that
+    tapers to the wrist, a round paw with four toes."""
+    sc_top = J["scapula_" + side]
+    sh = J["upperarm_" + side]
+    el = J["forearm_" + side]
+    wr = J["paw_" + side]
+    blade_axis = normalize(sh - sc_top)
+    R_blade = rot_from_axes(np.array([s, 0.0, 0.0]), -blade_axis)
+    leg = Node("fore_" + side)
+    leg.add(Gem((sc_top + sh) / 2 + np.array([s * 0.0040, 0.004, -0.006]), (0.0205 * hv, 0.050, 0.034), R_blade, dirs=14, shrink=0.95))
+    leg.add(Gem(np.array([s * 0.0565, 0.1965, 0.1215]), (0.0275 * hv, 0.0440, 0.0360), dirs=18, shrink=0.95), 0.012)   # shoulder
+    leg.add(TaperPrism(sh, el, 0.0310 * hv, 0.0215, n=6, up=(0, 0, 1), phase=0.0), 0.010)                         # upper arm
+    tri_c = np.array([s * 0.0565, 0.1560, 0.1030])
+    leg.add(Gem(tri_c, (0.0215 * hv, 0.0420, 0.0235), rot_from_axes(np.array([s, 0, 0.0]), normalize(sh - el)), dirs=14, shrink=0.95), 0.010)
+    leg.add(Gem(np.array([s * 0.0570, 0.1180, 0.1060]), (0.0120, 0.0130, 0.0125), dirs=14, shrink=0.97), 0.005)   # elbow point
+    # forearm: six-sided, flat front, tapering to the wrist
+    leg.add(TaperPrism(el + np.array([0, 0, 0.002]), wr + np.array([0, 0.006, -0.002]), 0.0218, 0.0162, n=6, up=(0, 0, 1), phase=0.0), 0.0)
+    leg.add(Gem(np.array([s * 0.0575, 0.0905, 0.1205]), (0.0200, 0.0340, 0.0185), dirs=14, shrink=0.95), 0.010)
+    leg.add(Gem(wr + np.array([0, 0.0045, 0.004]), (0.0168, 0.0105, 0.0172), dirs=14, shrink=0.96), 0.007)   # wrist
+    paw = Node("forepaw_" + side)
+    cx = s * 0.0565
+    _paw(paw, np.array([cx, 0.0210, 0.1430]), (0.0272, 0.0210, 0.0325), 0.1625, (0.0084, 0.0122, 0.0134),
+         ((-0.0200, -0.0040), (-0.0067, 0.0036), (0.0067, 0.0036), (0.0200, -0.0040)), 0.0128, s)
+    leg.add(paw, 0.011)
+    return leg
+
+
+def _hero_hindleg(J, s, side, hv):
+    """Slim hind leg (art 02, 06): a flat-sided haunch, a lean gaskin, a fine hock and a long metatarsus."""
+    hip = J["thigh_" + side]
+    kn = J["shin_" + side]
+    hk = J["hock_" + side]
+    ft = J["foot_" + side]
+    leg = Node("hind_" + side)
+    femur = normalize(kn - hip)
+    R_th = rot_from_axes(np.array([s, 0, 0.0]), -femur)
+    haunch_dirs = [((1, 0, 0), 0.96), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1),
+                   (0.7, 0.7, 0), (-0.7, 0.7, 0), (0.7, -0.7, 0), (-0.7, -0.7, 0), (0.7, 0, 0.7), (0.7, 0, -0.7),
+                   (-0.7, 0, 0.7), (-0.7, 0, -0.7), (0, 0.7, 0.7), (0, 0.7, -0.7), (0, -0.7, 0.7), (0, -0.7, -0.7)]
+    leg.add(Gem(np.array([s * 0.0500, 0.1930, -0.1680]), (0.0325 * hv, 0.0590, 0.0600), R_th, dirs=haunch_dirs, shrink=0.95))
+    leg.add(TaperPrism(hip + np.array([s * 0.002, 0.0, -0.004]), kn + np.array([0, 0.0, 0.002]), 0.0350, 0.0212, n=6, up=(0, 0, 1)), 0.014)
+    leg.add(TaperPrism(kn, hk, 0.0232, 0.0140, n=6, up=(0, 0, -1)), 0.0)
+    shin = normalize(hk - kn)
+    leg.add(Gem(np.array([s * 0.0500, 0.1050, -0.1600]), (0.0185, 0.0320, 0.0210), rot_from_axes(np.array([s, 0, 0.0]), -shin), dirs=14, shrink=0.95), 0.009)
+    leg.add(Gem(hk + np.array([0, 0.002, 0.0]), (0.0108, 0.0108, 0.0108), dirs=14, shrink=0.97), 0.0)
+    leg.add(TaperPrism(hk, ft + np.array([0, 0.006, 0.002]), 0.0132, 0.0150, n=6, up=(0, 0, 1)), 0.0)
+    paw = Node("hindpaw_" + side)
+    cx = s * 0.0505
+    _paw(paw, np.array([cx, 0.0195, -0.1585]), (0.0250, 0.0195, 0.0300), -0.1405, (0.0076, 0.0110, 0.0120),
+         ((-0.0184, -0.0034), (-0.0062, 0.0032), (0.0062, 0.0032), (0.0184, -0.0034)), 0.0122, s)
+    leg.add(paw, 0.009)
+    return leg
+
+
+def _hero_neck(hv, variant):
+    """Neck under a fur ruff (art 02, 03): a slimmer column, the scruff lower, the throat full; Mango's chest ruff
+    fluffs out under the chain (the chain guide is traced on the neck without the ruff tips, so it sinks in)."""
+    neck = Node("neck")
+    neck.add(TaperPrism((0, 0.2335, 0.118), (0, 0.3100, 0.205), 0.0505 * hv, 0.0465 * hv, n=8, up=(0, 1, 0), phase=22.5))
+    neck.add(Gem((0, 0.2990, 0.1640), (0.0445 * hv, 0.0340, 0.0490), dirs=18, shrink=0.95), 0.018)    # scruff
+    neck.add(Gem((0, 0.2560, 0.2010), (0.0420 * hv, 0.0330, 0.0380), dirs=18, shrink=0.95), 0.018)    # throat
+    neck.add(Gem((0, 0.2700, 0.2230), (0.0410 * hv, 0.0250, 0.0380), dirs=18, shrink=0.95), 0.020)    # under the jowls
+    return neck
+
+
+def _lock(base, tip, half_w, thick=0.0055, rnd=0.0014, normal=None):
+    """A lock of fur: a thin triangular plate from a base edge (half width half_w across `normal` x the lock's
+    direction) to a pointed tip. Locks overlap like shingles; their lifted tips break the outline into soft
+    spikes (art 02, 03, 08)."""
+    base = np.asarray(base, np.float64)
+    tip = np.asarray(tip, np.float64)
+    d = normalize(tip - base)
+    n = normalize(np.asarray(normal, np.float64) if normal is not None else np.cross(d, (1.0, 0.0, 0.0)))
+    side = normalize(np.cross(n, d))
+    return _tuft(base - side * half_w, base + side * half_w, tip, thick=thick, rnd=rnd)
+
+
+def _chest_ruff(hv, heavy):
+    """Fluffy chest ruff (art 03): a full bib of fur on the breastbone, thick locks combed down over the chest that
+    melt into it, only their ends lifting a little (a soft, broken lower edge, not a fringe)."""
+    ruff = Node("ruff")
+    ruff.add(Ellipsoid((0, 0.2290, 0.1890), (0.0400 * hv, 0.0450, 0.0255), rot_euler(rx=-28.0)))
+    fwd = normalize(np.array([0.0, 0.42, 0.91]))      # the bib's outward normal (front and a little up)
+    for x, y, z, ln in ((0.000, 0.236, 0.206, 0.036), (0.020, 0.240, 0.202, 0.034), (0.035, 0.246, 0.193, 0.030),
+                        (0.010, 0.216, 0.210, 0.032), (0.028, 0.222, 0.203, 0.030)):
+        for s in ((1.0,) if x == 0.0 else (1.0, -1.0)):
+            base = np.array([s * x * hv, y, z])
+            out = normalize(np.array([s * x * 1.6, 0.0, 0.0]) + fwd * 0.04) if x else fwd
+            tip = base + np.array([s * x * 0.30, -ln, 0.0]) + out * 0.0035
+            ruff.add(_lock(base, tip, 0.0120, thick=0.0090, rnd=0.0022, normal=out), 0.0070)
+    return ruff
+
+
+def _hero_tail(J, heavy, brush=1.0):
+    """Big bushy tail (art 02, 03, 08): a thick tube full to the end, covered in locks of fur combed toward the
+    tip in staggered rings, their lifted tips a soft spiky outline, a plume at the end. Cash's bottle brush is
+    fuller and lifts its locks further."""
+    tail = Node("tail")
+    tb = 1.03 if heavy else 1.0
+    tail.add(RoundCone((0, 0.243, -0.232), J["tail_1"] + np.array([0, -0.002, 0.004]), 0.0290 * tb, HERO_TAIL_RADII[0] * tb))
+    P = [J[n] for n in TAIL_NAMES]
+    tip = P[-1] + normalize(P[-1] - P[-2]) * 0.010
+    P = P[:-1] + [tip]
+    pts = catmull_rom(P, 5)
+    seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    sl = np.concatenate([[0], np.cumsum(seg)])
+    knots = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(np.array(P), axis=0), axis=1))])
+    knots = knots / knots[-1] * sl[-1]
+    rad = np.interp(sl, knots, HERO_TAIL_RADII) * tb
+    frames = _tube_frames(pts)
+    for i in range(len(pts) - 1):
+        tail.add(TaperPrism(pts[i], pts[i + 1], rad[i] * 0.97, rad[i + 1] * 0.97, n=6, up=frames[i], phase=0.0, end_round=1.02), 0.003)
+    total = float(sl[-1])
+    n_ring = 11
+    per = 6 if heavy else 5
+    lift = (0.28 if heavy else 0.24) * brush
+    rng = np.random.default_rng(11 if heavy else 7)
+    for k in range(n_ring):
+        u = 0.05 + 0.88 * k / (n_ring - 1)
+        s0 = u * total
+        c = np.array([np.interp(s0, sl, pts[:, j]) for j in range(3)])
+        i = int(np.clip(np.searchsorted(sl, s0) - 1, 0, len(pts) - 2))
+        t = normalize(pts[i + 1] - pts[i])
+        up = normalize(frames[i] - t * float(np.dot(frames[i], t)))
+        sd = np.cross(t, up)
+        r = float(np.interp(s0, sl, rad))
+        ln = (0.034 + 0.012 * u) * (1.05 if heavy else 1.0)
+        for j in range(per):
+            th = 2 * math.pi * (j + 0.5 * (k % 2)) / per + rng.uniform(-0.22, 0.22)
+            d = up * math.cos(th) + sd * math.sin(th)
+            base = c + d * r * 0.78
+            tipp = c + d * r * (1.0 + lift * (0.8 + 0.4 * u)) + t * ln
+            tail.add(_lock(base, tipp, r * 0.52, thick=0.0060, rnd=0.0016, normal=d), 0.0040)
+    end, d_end = pts[-1], normalize(pts[-1] - pts[-2])
+    up = normalize(frames[-1])
+    sd = np.cross(d_end, up)
+    r_end = float(rad[-1])
+    tail.add(RoundCone(end - d_end * 0.008, end + d_end * 0.024, r_end * 0.85, 0.0030), 0.006)
+    for j in range(5):
+        th = 2 * math.pi * j / 5 + 0.3
+        d = up * math.cos(th) + sd * math.sin(th)
+        tail.add(_lock(end - d_end * 0.012 + d * r_end * 0.6, end + d_end * 0.020 + d * r_end * (0.9 + lift), r_end * 0.55,
+                       thick=0.0058, rnd=0.0016, normal=d), 0.004)
+    return tail
+
+
+def _hero_cheek_ruffs(heavy):
+    """Cheek ruffs (art 03, 08): a full fan of fur behind each jowl, under the ear: one mass per side under
+    locks combed out, back and down (no crevice under the eye for the AO to darken)."""
+    node = Node("ruffs")
+    w = 1.03 if heavy else 1.0
+    for s, side in _sides():
+        R = rot_euler(ry=s * 24.0, rz=s * 12.0)
+        node.add(Ellipsoid(np.array([s * 0.0520 * w, 0.2990, 0.2195]), (0.0185, 0.0265, 0.0195), R))
+        for base, tip, hw in (((0.0570, 0.3135, 0.2190), (0.0830, 0.3080, 0.2025), 0.0100),
+                              ((0.0585, 0.2960, 0.2185), (0.0840, 0.2850, 0.2015), 0.0105),
+                              ((0.0555, 0.2805, 0.2200), (0.0750, 0.2640, 0.2070), 0.0095)):
+            b = _sx(base, s, w)
+            tp = _sx(tip, s, w)
+            out = normalize(np.array([s * 1.0, 0.0, -0.35]))
+            node.add(_lock(b, tp, hw, thick=0.0085, rnd=0.0020, normal=out), 0.0065)
+    return node
+
+
+def _build_body(J, variant, round_head, tail_fluff, hero=False):
     L = landmarks(J)
     root = Node("cat")
     heavy = variant == "cash"          # Cash: heavier neck, shoulders, jowls and tail base (art 01/02)
     hv = 1.10 if heavy else 1.0
+    if hero:
+        return _build_hero_body(J, L, variant, round_head, heavy, 1.07 if heavy else 1.0, chest_ruff=True)
 
     # ---------------------------------------------------------------- torso (faceted masses, tight blends)
     torso = Node("torso")
@@ -385,7 +581,7 @@ def _build_body(J, variant, round_head, tail_fluff, hero=False, hackles=False):
     # ---------------------------------------------------------------- head
     body_round = _sdf.ROUND
     _sdf.ROUND = round_head
-    root.add(head_node(L, J, variant, hero=hero), 0.026)
+    root.add(head_node(L, J, variant), 0.026)
     _sdf.ROUND = body_round
 
     # ---------------------------------------------------------------- tail (faceted sweep)
@@ -400,39 +596,38 @@ def _build_body(J, variant, round_head, tail_fluff, hero=False, hackles=False):
     frames = _tube_frames(pts)
     for i in range(len(pts) - 1):
         tail.add(TaperPrism(pts[i], pts[i + 1], rad[i] * 0.97, rad[i + 1] * 0.97, n=6, up=frames[i], phase=0.0, end_round=1.02), 0.003)
-    if hero:
-        # tufted tail tip (art 02, 08): the end draws out into a pointed brush with a tuft either side of it
-        end, d = pts[-1], normalize(pts[-1] - pts[-2])
-        up = normalize(frames[-1])
-        r_end = float(rad[-1]) * 0.97
-        tail.add(RoundCone(end - d * 0.004, end + d * 0.024, r_end * 0.92, 0.0022), 0.005)
-        for sgn in (1.0, -1.0):
-            base = end - d * 0.012 + up * sgn * r_end * 0.45
-            tip = end + d * 0.012 + up * sgn * r_end * 1.25
-            side = normalize(np.cross(d, up))
-            tail.add(_tuft(base - side * 0.004, base + side * 0.004, tip, thick=0.0050, rnd=0.0012), 0.004)
     root.add(tail, 0.02)
-
-    if hero and hackles:
-        # fight hackles (art 02): an uneven crest of broad fur tufts along the spine from the withers to mid-back,
-        # tips swept back, tallest over the shoulders, staggered a little either side of the midline
-        crest = ((0.082, 0.009, 0.000), (0.058, 0.013, 0.004), (0.036, 0.011, -0.004), (0.012, 0.014, 0.003), (-0.012, 0.012, -0.003),
-                 (-0.036, 0.013, 0.004), (-0.060, 0.010, -0.004), (-0.084, 0.009, 0.003), (-0.108, 0.006, 0.0))
-        for zc, h, dx in crest:
-            # the back's top line (probed on the hero body: y of the surface over the midline)
-            top = float(np.interp(zc, [-0.14, -0.10, -0.06, -0.02, 0.02, 0.06, 0.09],
-                                  [0.2838, 0.2822, 0.2829, 0.2835, 0.2878, 0.2931, 0.2960]))
-            hh = h * (1.08 if heavy else 1.0)
-            a = np.array([dx, top - 0.008, zc + 0.016])
-            b = np.array([dx, top - 0.008, zc - 0.014])
-            tip = np.array([dx * 1.8, top + hh, zc - 0.022])
-            root.add(_tuft(a, b, tip, thick=0.0065, rnd=0.0014), 0.0055)
 
     # ---------------------------------------------------------------- carves (after every union)
     for s, side in _sides():
         root.sub(Almond(L, side), 0.0012)
     root.sub(SlotBox(L), 0.0)
     # ground clip (flat soles)
+    root.sub(RoundBox((0, -0.05, 0), (0.2, 0.05, 0.5), 0.0), 0.002)
+    return root, L
+
+
+def _build_hero_body(J, L, variant, round_head, heavy, hv, chest_ruff=True):
+    """The hero anatomy (every shipped cat): lean and leggy (art 02, 06), big fur volumes (tail, cheek and chest
+    ruffs), the head of head_node(hero=True). The fight hackles are not in the surface: they are fur fins the
+    'hackles' shape key raises out of the back (build.py)."""
+    root = Node("cat")
+    root.add(_hero_torso(hv))
+    for s, side in _sides():
+        root.add(_hero_foreleg(J, s, side, hv), 0.020)
+    for s, side in _sides():
+        root.add(_hero_hindleg(J, s, side, hv), 0.024)
+    root.add(_hero_neck(hv, variant), 0.028)
+    if chest_ruff:
+        root.add(_chest_ruff(hv, heavy), 0.012)
+    body_round = _sdf.ROUND
+    _sdf.ROUND = round_head
+    root.add(head_node(L, J, variant, hero=True), 0.026)
+    _sdf.ROUND = body_round
+    root.add(_hero_tail(J, heavy), 0.020)
+    for s, side in _sides():
+        root.sub(Almond(L, side), 0.0012)
+    root.sub(SlotBox(L), 0.0)
     root.sub(RoundBox((0, -0.05, 0), (0.2, 0.05, 0.5), 0.0), 0.002)
     return root, L
 
@@ -496,13 +691,9 @@ def head_node(L, J, variant, hero=False):
         else:
             head.add(Gem(np.array([s * 0.0405, 0.3325, 0.2575]), (0.0192, 0.0122, 0.0212), dirs=14, shrink=0.95), 0.008)
     if hero:
-        # cheek ruffs (art 03, 08): two broad, short wedges of fur per side flaring out and back from behind the
-        # jowls under the ears (behind the jaw hinge, so the jaw never pulls on them)
-        for s, side in _sides():
-            w = 1.03 if heavy else 1.0
-            for a, b, tip, th in (((0.057, 0.320, 0.216), (0.060, 0.291, 0.222), (0.0795, 0.303, 0.205), 0.0085),
-                                  ((0.058, 0.297, 0.220), (0.056, 0.276, 0.216), (0.0745, 0.280, 0.206), 0.0075)):
-                head.add(_tuft(_sx(a, s, w), _sx(b, s, w), _sx(tip, s, w), thick=th, rnd=0.0015), 0.0060)
+        # cheek ruffs (art 03, 08): behind the jowls under the ears (behind the jaw hinge, so the jaw never pulls
+        # on them), one mass per side with soft spikes
+        head.add(_hero_cheek_ruffs(heavy), 0.008)
     # muzzle block: flat front, angled sides, sloping top
     mz = [((0, -0.1, 1), 0.95), (0, 1, 0.35), (0.95, 0.05, 0.3), (-0.95, 0.05, 0.3), (0.6, 0.1, 0.8), (-0.6, 0.1, 0.8),
           (0, -1, 0.1), (0, 0, -1), (0.6, 0.6, 0.5), (-0.6, 0.6, 0.5)]

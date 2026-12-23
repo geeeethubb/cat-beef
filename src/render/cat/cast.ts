@@ -26,8 +26,9 @@ export interface Cast {
 
 type V3 = [number, number, number]
 const DEG = Math.PI / 180
-/** Whisker emissive as a share of their colour: the floor they keep when seen from the unlit side. */
-export const WHISKER_GLOW = 0.45
+/** Whisker emissive as a share of their colour: the floor they keep when seen from the unlit side (0.45 lit a
+ * foreshortened whisker crossing the cheek in shade into a pale streak under Mango's eye in the growl close-up). */
+export const WHISKER_GLOW = 0.3
 
 const DEBUG_COLORS: Record<string, string> = {
   mango: '#d8873a',

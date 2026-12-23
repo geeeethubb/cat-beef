@@ -153,6 +153,41 @@ def ear_weight(P, L, side):
     return np.where(inside, t, 0.0)
 
 
+def fin_data(body):
+    """(fin ids (N,) int, raised positions (N,3) glTF, base skin points (N,3) glTF) of a body carrying hackle fins
+    (build.add_hackle_fins), or None."""
+    me = body.data
+    a = me.attributes.get("fin")
+    if a is None:
+        return None
+    n = len(me.vertices)
+    fid = np.empty(n, np.float32)
+    a.data.foreach_get("value", fid)
+    up = np.empty(n * 3, np.float32)
+    me.attributes["fin_up"].data.foreach_get("vector", up)
+    bs = np.empty(n * 3, np.float32)
+    me.attributes["fin_base"].data.foreach_get("vector", bs)
+    return np.round(fid).astype(np.int64), bl_to_gl(up.reshape(-1, 3).astype(np.float64)), bl_to_gl(bs.reshape(-1, 3).astype(np.float64))
+
+
+def fin_weights(P, W, fd):
+    """Each hackle fin moves with the skin it grows from: its vertices copy the weights of the body vertex nearest
+    the skin point over the fin's base (heat weights inside the body are meaningless)."""
+    fid, _, base = fd
+    fin = fid > 0
+    if not fin.any():
+        return W
+    W = W.copy()
+    body_idx = np.nonzero(~fin)[0]
+    Pb = P[body_idx]
+    for f in np.unique(fid[fin]):
+        vs = np.nonzero(fid == f)[0]
+        b = base[vs[0]]
+        j = body_idx[int(np.argmin(np.linalg.norm(Pb - b, axis=1)))]
+        W[vs] = W[j]
+    return W
+
+
 def body_weights(body, J, L, contract, smooth_iters=2):
     names, W = heat_weights(body, J, contract)
     P = bl_to_gl(bl.verts_np(body.data))
@@ -198,6 +233,13 @@ def body_weights(body, J, L, contract, smooth_iters=2):
     # deform alike; the export flags the primitive (extras.limbWeightsLimited) so the runtime skips it
     W = limit_limb_weights(P, W, names, J)
     W = brisket_weights(P, W, names)
+    # and the weights over the chest front are smoothed once more along the surface, so the hand-over from the
+    # raised forelegs to the chest is spread over several rows of facets (a steep step folded into a crease)
+    reg = brisket_region(P)[:, None]
+    W = W * (1 - reg) + bl.laplacian_smooth_values(W, rows, cols, n, iters=3, lam=0.5) * reg
+    fd = fin_data(body)
+    if fd is not None:
+        W = fin_weights(P, W, fd)
     # top-4 influences, renormalise
     idx = np.argsort(-W, axis=1)[:, 4:]
     np.put_along_axis(W, idx, 0.0, axis=1)
@@ -217,18 +259,24 @@ LIMB_RULES = [(b + s, e + s, par, r0, r1) for s in ("_L", "_R")
                                         ("thigh", "shin", "pelvis", 0.042, 0.068))]
 
 
+def brisket_region(P):
+    """0..1 mask of the chest front between the forelegs (the brisket)."""
+    y, z = P[:, 1], P[:, 2]
+    return np.clip((y - 0.095) / 0.025, 0, 1) * np.clip((0.245 - y) / 0.025, 0, 1) * np.clip((z - 0.09) / 0.03, 0, 1)
+
+
 def brisket_weights(P, W, names):
     """The brisket between the forelegs follows the chest: the scapula, upper-arm and forearm weights fade out toward
-    the midline of the chest front (full at |x| >= 3 cm, none within 8 mm; the heat weights left 0.2-0.33 of each
+    the midline of the chest front (full at |x| >= 4 cm, none within 10 mm; the heat weights left 0.2-0.33 of each
     forearm on the midline), so two raised forelegs (the finisher wind-up) no longer both pull the middle of the chest
     and crumple it."""
     col = {nm: i for i, nm in enumerate(names)}
     if "chest" not in col:
         return W
     W = W.copy()
-    x, y, z = np.abs(P[:, 0]), P[:, 1], P[:, 2]
-    region = (np.clip((y - 0.095) / 0.025, 0, 1) * np.clip((0.245 - y) / 0.025, 0, 1) * np.clip((z - 0.09) / 0.03, 0, 1))
-    keep = np.clip((x - 0.008) / 0.022, 0.0, 1.0)
+    x = np.abs(P[:, 0])
+    region = brisket_region(P)
+    keep = np.clip((x - 0.010) / 0.030, 0.0, 1.0)
     keep = keep * keep * (3 - 2 * keep)
     keep = 1 - region * (1 - keep)
     for s in ("_L", "_R"):
@@ -297,6 +345,55 @@ def vertex_normals_gl(ob):
     except AttributeError:
         me.vertices.foreach_get("normal", nn)
     return bl_to_gl(nn.reshape(-1, 3).astype(np.float64))
+
+
+MORPH_NAMES = ("cheek_puff_L", "cheek_puff_R", "snarl", "mouth_wu", "smug", "brow_angry", "brow_up", "nose_wrinkle", "hackles")
+
+
+def _polyline_closest(P, pts):
+    """Closest point on a polyline for each P: (point (N,3), arc length (N,))."""
+    best_d = np.full(len(P), np.inf)
+    best_q = np.zeros_like(P)
+    best_s = np.zeros(len(P))
+    acc = 0.0
+    for a, b in zip(pts[:-1], pts[1:]):
+        ab = b - a
+        L2 = max(float(ab @ ab), 1e-12)
+        t = np.clip(((P - a) @ ab) / L2, 0.0, 1.0)
+        q = a + t[:, None] * ab
+        d = np.linalg.norm(P - q, axis=1)
+        m = d < best_d
+        best_d[m], best_q[m], best_s[m] = d[m], q[m], acc + t[m] * math.sqrt(L2)
+        acc += math.sqrt(L2)
+    return best_q, best_s, best_d
+
+
+def hackles_key(body, P, N, J):
+    """'hackles' (fight, art 02): the fur stands up along the spine and the tail. The fins hidden in the back
+    (fighters) stand up and out, the back's fur lifts a little, the tail puffs into a bottle brush (its locks
+    move out furthest, so the outline gets spikier). Zero everywhere at rest."""
+    from .anatomy import TAIL_NAMES, catmull_rom
+    d = np.zeros_like(P)
+    fd = fin_data(body)
+    fin = np.zeros(len(P), bool)
+    if fd is not None:
+        fid, up, _ = fd
+        fin = fid > 0
+        d[fin] = up[fin] - P[fin]
+    # the tail puffs out from its curve, from nothing at the root to full by tail_2
+    Tj = [J[n] for n in TAIL_NAMES]
+    Tj = Tj[:-1] + [Tj[-1] + normalize(Tj[-1] - Tj[-2]) * 0.010]
+    pts = catmull_rom(Tj, 8)
+    q, sl, dist = _polyline_closest(P, pts)
+    wt = np.clip(sl / 0.05, 0.0, 1.0) * (dist < 0.115) * (P[:, 2] < -0.200) * ~fin
+    wt = wt * wt * (3 - 2 * wt)
+    d += (P - q) * (0.30 * wt)[:, None]
+    # the back's fur lifts (withers to croup, top of the body)
+    x, y, z = P[:, 0], P[:, 1], P[:, 2]
+    band = np.clip(1.0 - np.abs(x) / 0.055, 0.0, 1.0) * np.clip((N[:, 1] - 0.15) / 0.35, 0.0, 1.0)
+    band = band * np.clip((z + 0.215) / 0.04, 0.0, 1.0) * np.clip((0.175 - z) / 0.04, 0.0, 1.0) * (y > 0.2) * ~fin
+    d += N * (0.0035 * band)[:, None]
+    return d
 
 
 def shape_keys(body, L, J):
@@ -376,11 +473,13 @@ def shape_keys(body, L, J):
     d = np.array([0, -0.0022, -0.0008])[None, :] * w[:, None] + N * (0.0013 * ridge * w)[:, None]
     keys["nose_wrinkle"] = d
 
-    # write shape keys
+    keys["hackles"] = hackles_key(body, P, N, J)
+
+    # write shape keys (contract order)
     if body.data.shape_keys is None:
         body.shape_key_add(name="Basis", from_mix=False)
     base = bl.verts_np(body.data)
-    for name in ("cheek_puff_L", "cheek_puff_R", "snarl", "mouth_wu", "smug", "brow_angry", "brow_up", "nose_wrinkle"):
+    for name in MORPH_NAMES:
         sk = body.shape_key_add(name=name, from_mix=False)
         sk.value = 0.0
         co = base + gl_to_bl(keys[name])

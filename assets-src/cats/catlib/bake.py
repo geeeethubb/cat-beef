@@ -114,10 +114,11 @@ def extend_margin(maps, cover, px):
     return out
 
 
-def bake_maps(targets, occluders, res=1024, margin=10, ao_samples=96, ao_distance=0.06):
+def bake_maps(targets, occluders, res=1024, margin=10, ao_samples=96, ao_distance=0.06, before_ao=None):
     """targets: objects sharing UVs in one atlas. Returns dict of (res,res,4) float arrays.
 
-    Baked without a Cycles margin; extend_margin adds the gutter afterwards (see there)."""
+    Baked without a Cycles margin; extend_margin adds the gutter afterwards (see there). before_ao runs between
+    the attribute bakes and the AO bake (the hackle fins go back inside the body there)."""
     sc = _cycles(1)
     out = {}
     timings = {}
@@ -144,6 +145,8 @@ def bake_maps(targets, occluders, res=1024, margin=10, ao_samples=96, ao_distanc
         out[key] = _pixels(img).copy()
         _restore(targets, saved)
     # AO with occluders visible
+    if before_ao is not None:
+        before_ao()
     for o in occluders:
         o.hide_render = False
     sc.cycles.samples = ao_samples

@@ -398,14 +398,14 @@ HERO_COATS = {
     # cream about #d9ac83), brushed: dry-brush streaks and hair strokes along the fur flow, a small per-facet value
     # step (every triangle is its own plane) so the facets read inside the smooth light, the painted key on the
     # smooth normal, no plane-mean AO, softer AO round the eyes (no eye bags) and on the cream throat
-    "mango": dict(base="#b77a48", back="#9e6336", stripe="#7f4621", cream="#dcbf98", belly_tint="#d2b58e",
-                  stripe_w=0.52, edge=(0.30, 0.70), plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
-                  jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.008, mottle=0.03, strokes=0.09, dry=0.08,
-                  hair=(0.10, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#a34b4f",
+    "mango": dict(base="#966f44", back="#825c35", stripe="#684323", cream="#d6ba93", belly_tint="#cdb28b",
+                  stripe_w=0.52, edge=(0.30, 0.70), stripe_break=0.28, plane_light=(0.07, 0.035), ao_k=0.62, ao_plane=0.0,
+                  jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.010, mottle=0.03, strokes=0.09, dry=0.10,
+                  hair=(0.12, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#a34b4f",
                   mouth_ao=0.75, ear_tuft="#ecd8bc"),
     # cool charcoal instead of warm brown-black (art 08: a grey-black coat with brushwork and a cool sheen)
-    "cash": dict(base="#27282b", back="#1d1e21", sheen="#5b5e66", white="#ece9e2", plane_light=(0.06, 0.03), ao_k=0.6,
-                 ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
+    "cash": dict(base="#24272d", back="#1b1d22", sheen="#5b5e66", white="#ece9e2", white_break=0.18, plane_light=(0.06, 0.03), ao_k=0.6,
+                 ao_plane=0.0, jit=0.045, jit_q=0, jit_tri=0.0, jit_temp=0.01, mottle=0.08, strokes=0.11, dry=0.10,
                  hair=(0.10, 430.0, 5.0), grain=0.035, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
                  mouth_ao=0.75, ear_tuft="#cfcdc8"),
 }
@@ -413,7 +413,7 @@ HERO_COATS = {
 # Every other coat painted on a hero mesh (cat_base.glb: the sleeper and the spectators): the hero treatment
 # without per-coat colour changes (soft painted key, no plane AO, gentle per-facet jitter, hair strokes, no eye
 # bags, pink gape walls; the ear tufts need ear_tuft and stay off)
-HERO_DEFAULT = dict(plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
+HERO_DEFAULT = dict(tail_r=0.115, gape="#a2464c", plane_light=(0.07, 0.035), ao_plane=0.0, jit=0.03, jit_q=0, jit_tri=0.0, jit_temp=0.01,
                     hair=(0.09, 430.0, 5.0), grain=0.03, eye_ao=0.75, throat_ao=0.85, mouth_corner="#9a474c",
                     mouth_ao=0.75)
 
@@ -486,7 +486,7 @@ def _bold_face(R, P, seed):
     return np.maximum(m_fore, m_cheek)
 
 
-def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False):
+def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=False, tail_r=0.030):
     """Stripe intensity (0..1) for a mackerel/bold tabby, from 3D position P (glTF).
 
     Torso, shoulders and haunches share one set of broad bands that wrap the barrel (curving back
@@ -531,7 +531,7 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=F
         smin_ = np.where(better, acc + t * L_, smin_)
         acc += L_
     ring = 0.5 + 0.5 * np.cos(2 * math.pi * (smin_ + 0.006 * (fbm(P, 30, 2, seed + 9) - 0.5)) / (0.045 / freq))
-    tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * (dmin < 0.03)
+    tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * (dmin < tail_r)
     # neck necklace rings (faint)
     neck_phase = (y * 0.6 - z * 0.8) / 0.028
     neck = sstep(0.6, 0.85, 0.5 + 0.5 * np.cos(2 * math.pi * neck_phase)) * 0.6
@@ -540,7 +540,7 @@ def _tabby_stripes(R, P, freq=1.0, width=0.5, seed=3, face="classic", seamless=F
         # cross-fade by distance to each region's bones (12 mm), not by the nearest bone's label
         up_w = np.where(z > 0, sstep(0.122, 0.17, y), sstep(0.105, 0.15, y))
         leg = legs * (1 - up_w) + bands * up_w
-        tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * sstep(0.034, 0.026, dmin)
+        tail = sstep(1 - width - 0.08, 1 - width + 0.08, ring) * sstep(tail_r + 0.004, tail_r - 0.004, dmin)
         labels = np.array(R.labels)
         kinds = (np.char.startswith(labels, "fore") | np.char.startswith(labels, "hind"), labels == "tail", labels == "torso")
         dk = np.stack([R.D[:, k].min(1) for k in kinds], 1)
@@ -584,7 +584,7 @@ def _classic_face(R, P, seed):
 def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     """Return linear RGB (M,3). ao_plane: each texel's plane-mean AO (coatpaint), for cfg["ao_plane"].
     hero: apply HERO_COATS (the dense hero meshes with runtime facet shading)."""
-    cfg = dict(COATS[coat_name], **(HERO_COATS.get(coat_name, HERO_DEFAULT) if hero else {}))
+    cfg = dict(COATS[coat_name], **(dict(HERO_DEFAULT, **HERO_COATS.get(coat_name, {})) if hero else {}))
     P, N = R.P, R.N
     M = len(P)
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
@@ -603,11 +603,15 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
     if "back" in cfg:
         col = mix(col, np.tile(hex_lin(cfg["back"]), (M, 1)), top * 0.75)
     if kind == "tabby":
-        sargs = (cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed, cfg.get("face", "classic"), cfg.get("seamless", False))
+        sargs = (cfg.get("stripe_freq", 1.0), cfg["stripe_w"], seed, cfg.get("face", "classic"), cfg.get("seamless", False),
+                 cfg.get("tail_r", 0.030))
         st = _tabby_stripes(R, P, *sargs)
         if snap > 0:
             st_c = _tabby_stripes(R, C, *sargs)
             st = st * (1 - snap * 0.55) + st_c * snap * 0.55   # cleaner bands; facets still nudge the edge
+        if cfg.get("stripe_break", 0.0) > 0:   # hero: the bars' edges break into brush strokes along the fur flow
+            brk = (stroke_noise(P, R.flow, 210.0, 6.0, seed + 17) - 0.5) * 2
+            st = st + cfg["stripe_break"] * brk * sstep(0.08, 0.35, st) * sstep(0.92, 0.65, st)
         st = sstep(*cfg.get("edge", (0.25, 0.75)), st)
         stripe = hex_lin(cfg["stripe"])
         cream = hex_lin(cfg["cream"])
@@ -638,6 +642,9 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
                                np.clip(R.paws(*cfg["paw_h"], soft=0.006), 0, 1)])
         wC = np.maximum.reduce([R.muzzle(C, width=1.18), R.bib(C, width=1.2)])
         w = np.clip(w * (1 - snap * 0.6) + wC * snap * 0.6, 0, 1)
+        if cfg.get("white_break", 0.0) > 0:   # hero: soft fur edges on the white (strokes along the fur flow)
+            brk = (stroke_noise(P, R.flow, 210.0, 6.0, seed + 17) - 0.5) * 2
+            w = w + cfg["white_break"] * brk * sstep(0.10, 0.4, w) * sstep(0.9, 0.6, w)
         w = sstep(0.35, 0.65, w)
         pale = w
         # sheen on the black: warm brown lift on the up / key facing planes only
@@ -732,7 +739,7 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         # the gape's corner walls are gum pink (art 03): only the throat behind the tongue goes dark, and the lip
         # band is the front 4 mm, so the walls the open jaw stretches at the corners read pink, not black
         corner = sstep(0.010, 0.020, R.ax)
-        gum = mix(np.tile(hex_lin("#8a3a3a"), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth * (1 - corner))
+        gum = mix(np.tile(hex_lin(cfg.get("gape", "#8a3a3a")), (M, 1)), np.tile(hex_lin("#2a0e10"), (M, 1)), depth * (1 - corner))
         gum = mix(gum, np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), corner * (1 - 0.5 * depth))
         # the lip band stops short of the slot's end walls: sbf curves back to the corners, so the band used to
         # cover the end walls, and the open jaw stretched them into dark striped panels at the corners of the gape
@@ -741,7 +748,17 @@ def paint(R, coat_name, aux, ao, P_snap=None, ao_plane=None, hero=False):
         # along the two lips (|sa| near slot_t / 2) and toward the lip line, a maroon fold between (art 03); all gum
         # pink it read as a bright red panel. It still reads as a maroon panel in profile (README, known gaps)
         lit = np.maximum(sstep(0.7, 0.98, np.abs(R.sa) / (R.L["slot_t"] / 2)), 0.1 * sstep(sbf - 0.018, sbf - 0.005, R.sb))
-        wall = mix(np.tile(hex_lin(cfg.get("mouth_deep", "#2c0d10")), (M, 1)), np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), lit)
+        if cfg.get("commissure", True):
+            # the commissure (art 03): the end walls are the cheek skin the gape stretches at the corners of the mouth.
+            # They wear the fur round them along both lips and fall into a deep fold down their middle (a shadowed
+            # crease, not a plate), with the dark lip margin at the lips: one flat maroon read as a panel in the growl
+            # profile, and the fur all the way across read as a pale box wall on Cash's white muzzle
+            h = np.abs(R.sa) / (R.L["slot_t"] / 2)
+            crease = 0.82 * (1 - sstep(0.12, 0.80, h))
+            wall = mix(col * (1 - 0.25 * (1 - sstep(0.5, 0.95, h)))[:, None], np.tile(hex_lin(cfg.get("fold_dark", "#2e1416")), (M, 1)), crease)
+            wall = mix(wall, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(0.80, 0.98, h) * 0.85)
+        else:
+            wall = mix(np.tile(hex_lin(cfg.get("mouth_deep", "#2c0d10")), (M, 1)), np.tile(hex_lin(cfg["mouth_corner"]), (M, 1)), lit)
         gum = mix(gum, wall, end_wall)
         gum = mix(gum, np.tile(hex_lin(cfg["lip"]), (M, 1)), sstep(sbf - 0.006, sbf - 0.002, R.sb) * (1 - end_wall))
     else:
