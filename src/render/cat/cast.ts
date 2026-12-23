@@ -10,6 +10,7 @@ import { CatActor, type Style } from './actor.ts'
 import { depthMaterial, mergeSkinnedParts, shareSkeletons, splitSharedMaterials } from './batching.ts'
 import { CastCulling, blobShadow } from './culling.ts'
 import { applyFacetShadingTo } from './facets.ts'
+import { applyCoatLookTo, coatKindOf } from './coatLook.ts'
 import { applyCatchlightTo, applyLidShadingTo, prepareLidEdges } from './eyes.ts'
 import type { LoadReporter } from '../loading.ts'
 import { acting } from '../../tuning.ts'
@@ -241,7 +242,7 @@ function reportModel(file: string, root: THREE.Object3D): void {
   else console.info(`[cast] ${file}: GLB loaded, ${tris} triangles, ${BONES.length} contract bones, ${MORPHS.length} morphs`)
 }
 
-function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
+function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null, coat: string, style: Style): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh
     if (!m.isMesh) return
@@ -277,6 +278,8 @@ function prepModel(root: THREE.Object3D, envMap: THREE.Texture | null): void {
   applyCatchlightTo(root)
   // shut lids read as lids: a lash line on the free edge and lit fur above it (src/render/cat/eyes.ts)
   applyLidShadingTo(root)
+  // coat contrast and rim (src/render/cat/coatLook.ts): after the lid patch so body programs stay chained
+  applyCoatLookTo(root, coatKindOf(style, coat))
 }
 
 function applyCoat(root: THREE.Object3D, tex: THREE.Texture): void {
@@ -351,7 +354,7 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
       }
     }
     splitSharedMaterials(model)
-    prepModel(model, opts.envMap)
+    prepModel(model, opts.envMap, coat, style)
     const holder = new THREE.Group()
     holder.name = `cat:${name}`
     holder.position.set(...pos)
@@ -388,12 +391,14 @@ export async function createCast(scene: THREE.Scene, opts: CastOptions): Promise
   const culling = new CastCulling()
   for (const a of all) {
     const spectator = spectators.includes(a)
-    // spectators: a contact blob instead of shadow-map draws
+    // spectators: a contact blob instead of shadow-map draws. Fighters and the sleeper keep the key shadow
+    // and also get a darker hood contact blob so the paws sit on the dented metal.
     if (spectator)
       a.rig.root.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) o.castShadow = false
       })
-    culling.add(a, spectator ? blobShadow() : null)
+    const blob = spectator ? blobShadow('sitter') : blobShadow(a.style === 'sleeper' ? 'sleeper' : 'fighter')
+    culling.add(a, blob)
   }
   culling.install(scene)
   return { mango, cash, sleeper, spectators, all, loaded, fallback, culling }

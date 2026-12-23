@@ -146,6 +146,7 @@
 .cbh[data-screen='title'] .cbh-scrim,
 .cbh[data-screen='result'] .cbh-scrim {
   opacity: 1;
+  background: linear-gradient(180deg, rgba(8, 6, 4, 0) 0%, rgba(8, 6, 4, 0.42) 48%, rgba(8, 6, 4, 0.78) 100%);
 }
 .cbh[data-screen='fight'] .cbh-scrim {
   opacity: 0.5;

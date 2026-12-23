@@ -16,6 +16,7 @@ import { createWarmEnv } from '../src/render/envmap.ts'
 import { CatRig, BONES, MORPHS, type Joint } from '../src/render/cat/rig.ts'
 import { WHISKER_GLOW, limitLimbWeights, rebindNeutralWeights } from '../src/render/cat/cast.ts'
 import { applyFacetShadingTo, facetAmount, softenBodyNormals } from '../src/render/cat/facets.ts'
+import { applyCoatLookTo, coatKindOf } from '../src/render/cat/coatLook.ts'
 import { applyCatchlightTo, applyLidShadingTo, prepareLidEdges } from '../src/render/cat/eyes.ts'
 import layout from '../src/render/layout.json'
 
@@ -206,6 +207,7 @@ function prep(root: THREE.Object3D, kind: Kind): void {
     prepareLidEdges(root)
     applyLidShadingTo(root)
   }
+  if (!FORM_MAT && !DEBUG_MAT) applyCoatLookTo(root, coatKindOf(kind, kind === 'base' ? 'grey' : kind))
 }
 
 async function makeCat(kind: Kind, coat?: string): Promise<Cat | null> {

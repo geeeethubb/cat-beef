@@ -22,9 +22,9 @@ import numpy as np
 
 # the V3 set (glTF metres, +Y up, +Z forward): judged against art 01 (the cast) and 02 (the duck) at game framing
 HEAD_SET = {
-    "s": 1.10,                                   # head scale (the 01 heads are big and round against the body)
+    "s": 1.16,                                   # head scale (01-Cast: big round heads against a stout body)
     "c": (0.0, 0.345, 0.245),                    # scale centre: the middle of the skull
-    "D": (0.0, -0.028, -0.006),                  # then down 28 mm and back 6 mm (the neck shortens)
+    "D": (0.0, -0.032, -0.008),                  # then down 32 mm and back 8 mm (the neck shortens)
     "A": (0.0, 0.235, 0.100),                    # the blend axis: from the chest bone ...
     "B": (0.0, 0.330, 0.215),                    # ... to the V2 head bone
     "u0": 0.38,                                  # w = 0 up to here (fraction of |B - A|): the withers, the chest

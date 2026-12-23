@@ -46,11 +46,14 @@ export interface LightRig {
 export const LOOK = {
   exposure: 1.0,
   /** Linear RGB floor added under the ACES curve, fading out by (1 - c)^4 so mid-tones and highlights keep. */
-  toeLift: [0.0052, 0.0044, 0.0034] as [number, number, number],
+  toeLift: [0.0064, 0.0048, 0.0032] as [number, number, number],
   fillColor: '#ffb27a',
-  fillIntensity: 0.78,
+  fillIntensity: 0.8,
   /** Points FROM the light toward the scene (front-right, a little above). */
   fillDir: [-0.6, -0.3, -0.75] as [number, number, number],
+  keyIntensity: 2.95,
+  rimIntensity: 2.25,
+  hemiIntensity: 0.84,
 }
 
 export interface Stage {
@@ -135,12 +138,12 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
   const camera = new THREE.PerspectiveCamera(56, 9 / 19.5, 0.05, 260)
   applyShot(camera, shot('combat'))
 
-  const hemi = new THREE.HemisphereLight(L.skyColor, L.groundColor, 1.1)
+  const hemi = new THREE.HemisphereLight(L.skyColor, L.groundColor, LOOK.hemiIntensity)
   scene.add(hemi)
 
   const hood = v3(layout.fighters.mango.pos).add(v3(layout.fighters.cash.pos)).multiplyScalar(0.5)
 
-  const key = new THREE.DirectionalLight(L.keyColor, 2.4)
+  const key = new THREE.DirectionalLight(L.keyColor, LOOK.keyIntensity)
   key.position.copy(hood).addScaledVector(v3(L.keyDir).normalize(), -6)
   key.target.position.copy(hood)
   key.castShadow = true
@@ -156,7 +159,7 @@ export function createStage(canvas: HTMLCanvasElement, opts: { shadows?: boolean
   key.shadow.normalBias = 0.02
   scene.add(key, key.target)
 
-  const rim = new THREE.DirectionalLight(L.rimColor, 1.5)
+  const rim = new THREE.DirectionalLight(L.rimColor, LOOK.rimIntensity)
   rim.position.copy(hood).addScaledVector(v3(L.rimDir).normalize(), -6)
   rim.target.position.copy(hood)
   scene.add(rim, rim.target)

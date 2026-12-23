@@ -1118,11 +1118,11 @@ const defs = {
       // face: eyes squeeze shut on the hit, then pop open ("you did NOT") before the blinks
       const squeeze = curve(t, [[0, 0], [22, 1, 'snap'], [115, 1], [190, 0, 'out']])
       const pop = curve(t, [[0, 0], [130, 0], [200, 1, 'out'], [520, 0.2, 'inOut'], [700, 0]])
-      p.lids(squeeze - 0.45 * pop)
-      p.jawOpen += 16 * squeeze * big + 8 * pop
+      p.lids(squeeze - 0.55 * pop)
+      p.jawOpen += 20 * squeeze * big + 10 * pop
       p.jawSide += -0.004 * away * squeeze
-      p.morph('snarl', 0.6 * squeeze).morph(side === 'L' ? 'cheek_puff_R' : 'cheek_puff_L', 0.8 * squeeze)
-      p.morph('brow_angry', -0.5 * squeeze + 0.5 * pop).morph('brow_up', 0.5 * squeeze)
+      p.morph('snarl', 0.78 * squeeze).morph(side === 'L' ? 'cheek_puff_R' : 'cheek_puff_L', 0.95 * squeeze)
+      p.morph('brow_angry', -0.55 * squeeze + 0.7 * pop).morph('brow_up', 0.72 * squeeze)
       for (const b of acting.blinksMs) p.lids(envelope(t - b, 30, 20, 40, 'snap', 'out'))
       p.ears(0.9 * neck, 0.8 * neck)
       p.whisker.fan += -14 * squeeze
@@ -1152,11 +1152,11 @@ const defs = {
       const sq = envelope(t, 10, 30, 90)
       p.scl('head', 1 - 0.06 * sq)
       const squeeze = curve(t, [[0, 0], [25, 1, 'snap'], [180, 1], [320, 0.2, 'out']])
-      p.lids(squeeze).morph('snarl', 0.6 * squeeze)
-      p.jawOpen += 16 * squeeze
+      p.lids(squeeze).morph('snarl', 0.78 * squeeze).morph('brow_up', 0.45 * squeeze)
+      p.jawOpen += 20 * squeeze
       // angry glare afterwards
       const glare = ramp(t, 300, 520, 'out')
-      p.lids(0.15 * glare).morph('brow_angry', 0.5 * glare)
+      p.lids(0.15 * glare).morph('brow_angry', 0.72 * glare)
       p.lidTilt += 10 * glare
       p.ears(1 * take, 0.6 * take)
     },
@@ -1490,7 +1490,7 @@ const defs = {
       arm(p, 'R', -30 * f, -84 * f, 34 * f, 1, 4 * f)
       // a slow, smug blink once the fist is up (the cat's "I know")
       const blink = Math.sin(Math.min(1, Math.max(0, (t - 1650) / 520)) * Math.PI)
-      p.lids((0.3 + 0.7 * blink) * k).morph('smug', 0.65 * k).morph('brow_angry', -0.2 * k).morph('brow_up', 0.15 * f)
+      p.lids((0.3 + 0.7 * blink) * k).morph('smug', 0.82 * k).morph('brow_angry', -0.2 * k).morph('brow_up', 0.22 * f)
       // tail lies on the hood and wraps round the front paws (toward the lens)
       p.rot('tail_1', 34 * k, -14 * k, 0)
       for (let i = 2; i <= 6; i++) p.rot(`tail_${i}`, 4 * k, -17 * k, 0)
@@ -1502,7 +1502,7 @@ const defs = {
     exclusive: true,
     fn(p, t) {
       const k = ramp(t, 0, 400)
-      p.lids(0.5 * k).morph('smug', 0.9 * k).morph('brow_up', 0.25 * k)
+      p.lids(0.55 * k).morph('smug', 1 * k).morph('brow_up', 0.32 * k)
       p.rot('head', -6 * k, 0, -10 * k)
     },
   },

@@ -63,7 +63,7 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
       const m = m0 as THREE.MeshStandardMaterial
       let mat: THREE.Material = m
       if (prop<boolean>(o, 'cb_shadowCatcher')) {
-        mat = new THREE.ShadowMaterial({ opacity: prop<number>(o, 'cb_shadowOpacity') ?? 0.45 })
+        mat = new THREE.ShadowMaterial({ opacity: Math.max(prop<number>(o, 'cb_shadowOpacity') ?? 0.45, 0.62) })
         mesh.receiveShadow = true
       } else if (prop<boolean>(o, 'cb_unlit')) {
         mat = new THREE.MeshBasicMaterial({
@@ -94,12 +94,13 @@ function applyConventions(obj: THREE.Object3D, baseUrl: string, named: Map<strin
           t.colorSpace = THREE.SRGBColorSpace
           t.flipY = false
           lam.lightMap = t
-          lam.lightMapIntensity = prop<number>(o, 'cb_lightmapIntensity') ?? 1
+          lam.lightMapIntensity = (prop<number>(o, 'cb_lightmapIntensity') ?? 1) * 1.16
         }
         const em = prop<string>(o, 'cb_emissive')
         if (em) {
           lam.emissive = new THREE.Color(em)
-          lam.emissiveIntensity = prop<number>(o, 'cb_emissiveIntensity') ?? 1
+          // neon, windows and lamps: a hotter glow so the deli storefront reads in a 9:16 reel
+          lam.emissiveIntensity = (prop<number>(o, 'cb_emissiveIntensity') ?? 1) * 1.55
           if (m.emissiveMap) lam.emissiveMap = m.emissiveMap
         }
         lam.fog = fogOn
