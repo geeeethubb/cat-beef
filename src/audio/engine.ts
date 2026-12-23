@@ -71,13 +71,17 @@ export function recordingReady(needs: 'bank' | 'phrases' | undefined): boolean {
 }
 
 export interface AudioEngine {
-  /** Call inside a user gesture: creates (webkit fallback) or resumes the AudioContext. Safe to repeat. */
+  /**
+   * Call inside a user gesture: resumes the AudioContext (creating it, webkit fallback, if prewarm did not). One-shots
+   * asked for until it runs are played on its first running frame, within their late allowance. Safe to repeat.
+   */
   unlock(): void
   /**
    * Call once on the title screen: builds the procedural buffers in short slices before any tap, on an
    * offline context at `tuning.audio.prewarmRate`. Unlock adopts them whatever the live rate (they are
-   * resampled as they play), so the fight builds nothing. No AudioContext is created and nothing sounds.
-   * Also starts the background fetch and decode of the recorded voices (once per page).
+   * resampled as they play), so the fight builds nothing. It also makes the live AudioContext, which a browser
+   * starts suspended outside a gesture (nothing sounds), so the first press only resumes it. Also starts the
+   * background fetch and decode of the recorded voices (once per page).
    */
   prewarm(): void
   readonly muted: boolean
@@ -208,6 +212,14 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
   const lastStart = new Map<string, number>()
   let amb: Voice | null = null
   let ambWanted = false
+  /**
+   * One-shots asked for while the first unlock's resume is still pending (the fight starts on the press, a frame
+   * before the context runs): played on the first running frame, each still subject to its late allowance.
+   */
+  let resuming = false
+  /** The live context has adopted the title prewarm and taken the decodes over (the first unlock). */
+  let liveWarm = false
+  const pending: { cue: string; at: number; params: unknown }[] = []
   let analyser: AnalyserNode | null = null
 
   const canSchedule = (): boolean => offline || (live !== null && live.state === 'running')
@@ -570,13 +582,44 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
   const unknown = new Set<string>()
 
+  /** Make the live context (suspended unless inside a gesture) and its mix; unlock() warms it. False: unsupported. */
+  function createLive(): boolean {
+    const w = globalThis as unknown as WindowAudio
+    const Ctor = w.AudioContext ?? w.webkitAudioContext
+    if (!Ctor) {
+      unsupported = true
+      return false
+    }
+    let c: AudioContext
+    try {
+      c = new Ctor({ latencyHint: 'interactive' })
+    } catch {
+      try {
+        c = new Ctor()
+      } catch {
+        unsupported = true
+        return false
+      }
+    }
+    live = c
+    ctx = c
+    mix = createMix(c, mixOpts)
+    mix.mute.gain.value = muted ? 0 : 1
+    c.onstatechange = onState
+    return true
+  }
+
   const engine: AudioEngine = {
     prewarm() {
       if (!offline && !unsupported) {
         void loadSamples()
         void loadPhrases()
       }
-      if (offline || live || pre || unsupported) return
+      // the live context is made here, at load and outside a gesture, so the browser starts it suspended and the
+      // first press only resumes it and adopts this prewarm (cycle 2: constructing it inside the press was part of
+      // the first-tap stall). Nothing sounds until unlock() resumes it.
+      if (!offline && !unsupported && !live) createLive()
+      if (offline || liveWarm || pre || unsupported) return
       const w = globalThis as unknown as WindowAudio
       const Off = w.OfflineAudioContext ?? w.webkitOfflineAudioContext
       if (!Off) return
@@ -591,32 +634,19 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
 
     unlock() {
       if (offline || unsupported) return
-      if (!live) {
-        const w = globalThis as unknown as WindowAudio
-        const Ctor = w.AudioContext ?? w.webkitAudioContext
-        if (!Ctor) {
-          unsupported = true
-          return
-        }
-        try {
-          live = new Ctor({ latencyHint: 'interactive' })
-        } catch {
-          try {
-            live = new Ctor()
-          } catch {
-            unsupported = true
-            return
-          }
-        }
-        ctx = live
-        mix = createMix(live, mixOpts)
-        mix.mute.gain.value = muted ? 0 : 1
-        live.onstatechange = onState
+      if (!live && !createLive()) return
+      if (!live) return
+      if (!liveWarm) {
+        // adopt the title prewarm and take the decodes over (cheap: the buffers exist, the context exists)
+        liveWarm = true
         warm(live)
         void loadSamples(live)
         void loadPhrases(live)
       }
-      if (live.state !== 'running') live.resume().catch(() => undefined)
+      if (live.state !== 'running') {
+        resuming = true
+        live.resume().catch(() => undefined)
+      }
       try {
         // iOS: a one-sample silent buffer started inside the gesture unlocks the output.
         const b = live.createBuffer(1, 1, live.sampleRate)
@@ -689,6 +719,10 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
       } else offset += (target - offset) * 0.1
       sweep(t)
       amb?.res.tick?.(t + 3)
+      if (resuming) {
+        resuming = false
+        for (const q of pending.splice(0)) engine.play(q.cue as never, q.at, q.params as never)
+      }
     },
 
     ctxTime(simMs) {
@@ -696,7 +730,11 @@ export function createAudio(opts: AudioEngineOptions = {}): AudioEngine {
     },
 
     play(cue, atSimMs, params) {
-      if (!canSchedule()) return null
+      if (!canSchedule()) {
+        // the press that resumes the context has started the fight: keep its one-shots (a held cue needs a handle now)
+        if (resuming && live && CUES[cue as keyof typeof CUES] && !CUES[cue as keyof typeof CUES].held && pending.length < 16) pending.push({ cue, at: atSimMs, params })
+        return null
+      }
       const r = resolveCue(cue, params as Record<string, unknown> | undefined)
       if (!r) {
         if (!unknown.has(cue)) console.warn(`[audio] no cue ${cue}`)
