@@ -203,7 +203,9 @@ export const CUES: Registry = {
   mangoHurt: { synth: mangoHurt, bus: 'voice', gainDb: 3, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 460, needs: 'bank', duck: VOICE_DUCK },
   struck: { synth: struck, bus: 'sfx', gainDb: 0, cooldownMs: 150, maxVoices: 2, pitchVar: 0.8, held: false, renderMs: 320 },
   finisherWindup: { synth: finisherWindup, bus: 'sfx', gainDb: -1, cooldownMs: 200, maxVoices: 1, pitchVar: 0, held: true, maxHoldMs: 2500, renderMs: 900 },
-  finisherSlap: { synth: finisherSlap, bus: 'sfx', gainDb: 0, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
+  // the BIG SLAP on the punch bus (mix.ts): past the limiter, so it stays the biggest hit (-2 dB: about 3 dB over the
+  // loudest counter slap in 300 Hz-4 kHz in whole rounds; peaks near -3 dBFS through the soft clip)
+  finisherSlap: { synth: finisherSlap, bus: 'punch', gainDb: -2, cooldownMs: 300, maxVoices: 1, pitchVar: 0.3, held: false, renderMs: 1000, duck: DUCK.finisher },
   finisherWhiff: { synth: finisherWhiff, bus: 'sfx', gainDb: 1, cooldownMs: 300, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 780 },
   boxCrash: { synth: boxCrash, bus: 'sfx', gainDb: 0, cooldownMs: 1000, maxVoices: 1, pitchVar: 0.5, held: false, renderMs: 2000 },
   carAlarm: { synth: carAlarm, bus: 'sfx', gainDb: -9, cooldownMs: 3000, maxVoices: 1, pitchVar: 0, held: false, renderMs: 3700 },

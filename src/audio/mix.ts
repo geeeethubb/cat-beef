@@ -2,15 +2,21 @@
 //
 //   voice ─┐
 //   sfx   ─┤
-//   ui    ─┼─ master ─ limiter (DynamicsCompressor) ─ makeup trim ─ soft clip (ceiling −1.5 dBFS) ─ mute ─ out
-//   music ─┤
+//   ui    ─┼─ master ─ limiter (DynamicsCompressor) ─ makeup trim ─┬─ soft clip (ceiling −1.5 dBFS) ─ mute ─ out
+//   music ─┤                                                        │
 //   world ─ duck ─┘        (ambience + train: the only bus the tell ducks)
+//   punch ─ master ────────────────────────────────────────────────┘  (the BIG SLAP: past the limiter, into the clip)
 import { dbToGain, memo } from './dsp.ts'
 
-export type Bus = 'voice' | 'sfx' | 'world' | 'ui' | 'music'
+export type Bus = 'voice' | 'sfx' | 'world' | 'ui' | 'music' | 'punch'
 
-/** Bus trims (dB). Cue levels are set per cue in cues.ts. */
-export const BUS_DB: Readonly<Record<Bus, number>> = { voice: 0, sfx: 0, world: 0, ui: -2, music: -1 }
+/**
+ * Bus trims (dB). Cue levels are set per cue in cues.ts. `punch` is the BIG SLAP's: it joins after the limiter, so
+ * the one hit that must be the biggest is not flattened to the counter slaps' level by the limiter's 10:1 (V2 review:
+ * it led the loudest slap by 0.7 to 0.9 dB in the phone band, and 1 dB more or less on either changed that by 0.1 dB).
+ * The soft clip still catches it.
+ */
+export const BUS_DB: Readonly<Record<Bus, number>> = { voice: 0, sfx: 0, world: 0, ui: -2, music: -1, punch: 0 }
 
 /** Limiter settings: transparent below the threshold, catches overlapping hits. */
 export const LIMITER = {
@@ -80,6 +86,7 @@ export function createMix(ctx: BaseAudioContext, o: MixOptions = {}): Mix {
     world: mk(dbToGain(BUS_DB.world)),
     ui: mk(dbToGain(BUS_DB.ui)),
     music: mk(dbToGain(BUS_DB.music)),
+    punch: mk(dbToGain(BUS_DB.punch)),
   }
   bus.world.connect(duck)
   duck.connect(master)
@@ -104,8 +111,12 @@ export function createMix(ctx: BaseAudioContext, o: MixOptions = {}): Mix {
     master.connect(limiter)
     limiter.connect(trim)
     trim.connect(clip)
+    // the punch bus: the master gain, then straight into the soft clip
+    const punchMaster = mk(o.master ?? 0.9)
+    bus.punch.connect(punchMaster)
+    punchMaster.connect(clip)
     tail = clip
-  }
+  } else bus.punch.connect(master)
   const mute = mk(1)
   tail.connect(mute)
   mute.connect(o.destination ?? ctx.destination)
